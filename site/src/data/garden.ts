@@ -445,13 +445,14 @@ export const PACKS: { id: string; label: string; dir: string; rows: { dir: strin
 /* ── What's new: garden 12.67.0 to 12.69.3, from CHANGELOG.md on the v12.69.3 tag (12.68.7 codemod-first and
    mcp-scaffold --rest, 12.69.0 the domain rulings) ──
    Each: a bold lead, an optional command (code), then the rest; spaces live in the
-   strings, so no build step can fuse a word to the next inline tag. An item
+   strings, so no build step can fuse a word to the next inline tag. The domain
+   rulings item links to its domain in the catalog. An item
    is cut, never softened, if it did not ship. */
 export const NEW_RELEASE = "12.69";
 export const NEW_IN: { b: string; code?: string; rest: string; href?: string }[] = [
   { b: "Codemod first:", code: "wicked-garden-codemod-first", rest: " sends upgrade and modernization work through a mechanical transform before any hand edit: count the sites, look for a recipe, try a codemod, then hand-edit only what is left." },
   { b: "MCP servers with a REST API:", code: "mcp-scaffold", rest: " can also serve every tool as POST /api/tools/<name>, with an OpenAPI 3.1 document, behind the same bearer as the MCP call. MCP-only stays the default." },
-  { b: "Your domain rulings carry over:", code: "wicked-garden-domain", rest: " reads what you ruled on the model view on the next run. A confirmed statement is kept as it stands; a rejected one goes back to the writer with your note." },
+  { b: "Your domain rulings carry over:", code: "wicked-garden-domain", rest: " reads what you ruled on the model view on the next run. A confirmed statement is kept as it stands; a rejected one goes back to the writer with your note.", href: "#dom-domain" },
 ];
 
 export const G = {
