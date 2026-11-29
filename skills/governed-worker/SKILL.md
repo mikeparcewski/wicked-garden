@@ -21,10 +21,15 @@ your harness provides.
 Every unit first follows the shared working agreement, read from
 `vendor/wicked-pact/PACT.md` (pinned in `PIN.json` beside it; never edit the
 copy): voice, scope, the smallest complete change, verification, "done", and
-what never to do. This skill adds only what a governed run needs; where they
-differ, the repository's own AGENTS.md wins, then this skill. A governed unit
-does not run the agreement's "Before you finish" check (`check.py`): the run's
-evaluator is the independent reviewer it asks for.
+what never to do. This skill adds only what a governed run needs. The agreement
+yields to the repository's own AGENTS.md, as it says; where the agreement and
+this skill differ, this skill wins. A governed unit does not run the
+agreement's "Before you finish" check (`check.py`, with its `review.md`
+prompt): the run's evaluator is the independent reviewer it asks for, and an
+evaluator keeps this skill's Output contract (its VERDICT line last). The
+evaluator judges the change against the agreement's Never list as well: a
+check suppressed, ignored, skipped or deleted to get to green (`eslint-disable`,
+`@ts-ignore`, `.skip(`, `# noqa`, `--no-verify`, …) is a Critical.
 
 ## Which section applies
 
@@ -298,8 +303,9 @@ refuse the verdict — write no VERDICT line; the gate treats that as FAIL.
 Method: state the question; map the structure that matters (entry points,
 owners, dependencies, tests); name what the chosen stack already provides for
 the job, so the plan builds on it (the C8 check, done up front); name the exact files a creator would touch and the
-risks (blast radius, hidden couplings, missing tests); end with a plan a
-creator can execute without asking you anything.
+risks (blast radius, hidden couplings, missing tests); separate fact from
+inference and say where you found each; end with a plan a creator can execute
+without asking you anything.
 
 ## Output contract
 

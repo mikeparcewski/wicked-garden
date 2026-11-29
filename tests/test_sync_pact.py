@@ -87,6 +87,73 @@ def test_a_moved_tag_fails_the_check(upstream, tmp_path):
     assert f"{dest / 'PACT.md'} differs from agreement/PACT.md at v9.9.9" in problems
 
 
+def test_ci_mode_checks_against_the_default_repo_and_the_pin_cannot_redirect_it(upstream, monkeypatch, tmp_path):
+    source, _, dest = upstream
+    monkeypatch.setattr(sync_pact, "DEFAULT_REPO", source)  # CI's path: no --repo, so DEFAULT_REPO is the source
+    _run("v9.9.9", "--dest", str(dest))
+    assert _run("--check", "--dest", str(dest)) == 0
+    # A fork with its own matching tag, commit and files: the pin names it, the check still clones DEFAULT_REPO.
+    fork = tmp_path / "fork"
+    subprocess.run(["git", "clone", "-q", source, str(fork)], check=True, capture_output=True)
+    fork_commit = _commit(fork, "v9.9.9", "# Forked agreement\n")
+    pin = json.loads((dest / "PIN.json").read_text(encoding="utf-8"))
+    pin.update(repo=fork.as_uri(), commit=fork_commit)
+    (dest / "PIN.json").write_text(json.dumps(pin, indent=2) + "\n", encoding="utf-8")
+    (dest / "PACT.md").write_text("# Forked agreement\n", encoding="utf-8")
+    problems = sync_pact.check(dest)
+    assert any("PIN.json pins " + fork_commit in p for p in problems), problems
+    assert any("is not what sync_pact writes" in p for p in problems), problems
+    assert _run("--check", "--dest", str(dest)) == 1
+    assert _run("--check", "--repo", source, "--dest", str(dest)) == 1  # a mirror does not lift it either
+
+
+@pytest.mark.parametrize("edit", ["extra key", "reordered", "crlf"])
+def test_any_change_to_pin_json_fails_the_check(upstream, edit):
+    source, _, dest = upstream
+    _run("v9.9.9", "--repo", source, "--dest", str(dest))
+    pin_path = dest / "PIN.json"
+    pin = json.loads(pin_path.read_text(encoding="utf-8"))
+    if edit == "extra key":
+        pin_path.write_text(json.dumps({**pin, "note": "x"}, indent=2) + "\n", encoding="utf-8")
+    elif edit == "reordered":
+        pin_path.write_text(json.dumps(dict(reversed(list(pin.items()))), indent=2) + "\n", encoding="utf-8")
+    else:
+        pin_path.write_bytes(pin_path.read_bytes().replace(b"\n", b"\r\n"))
+    assert any("is not what sync_pact writes" in p for p in sync_pact.check(dest, source))
+
+
+def test_a_malformed_pin_is_a_finding_not_a_crash(upstream):
+    source, _, dest = upstream
+    _run("v9.9.9", "--repo", source, "--dest", str(dest))
+    (dest / "PIN.json").write_text("{not json", encoding="utf-8")
+    assert sync_pact.check(dest, source)[0].startswith(f"{dest / 'PIN.json'} is missing or unreadable")
+    assert _run("--check", "--repo", source, "--dest", str(dest)) == 1
+
+
+def test_a_branch_is_not_a_tag(upstream, tmp_path):
+    source, _, dest = upstream
+    _git(tmp_path / "wicked-pact", "branch", "v9.9.10")
+    with pytest.raises(SystemExit, match="v9.9.10 is not a tag"):
+        _run("v9.9.10", "--repo", source, "--dest", str(dest))
+    _run("v9.9.9", "--repo", source, "--dest", str(dest))
+    pin = json.loads((dest / "PIN.json").read_text(encoding="utf-8"))
+    (dest / "PIN.json").write_bytes(sync_pact.pin_bytes("v9.9.10", pin["commit"]))
+    assert "v9.9.10 is not a tag" in " ".join(sync_pact.check(dest, source))
+
+
+def test_a_symlinked_file_fails_the_check_and_is_never_written_through(upstream, tmp_path):
+    source, _, dest = upstream
+    _run("v9.9.9", "--repo", source, "--dest", str(dest))
+    outside = tmp_path / "outside.md"
+    outside.write_bytes((dest / "PACT.md").read_bytes())  # identical bytes, but not inside the copy
+    (dest / "PACT.md").unlink()
+    (dest / "PACT.md").symlink_to(outside)
+    assert sync_pact.check(dest, source) == [f"{dest / 'PACT.md'} is a symlink; the vendored copy must be regular files"]
+    with pytest.raises(SystemExit, match="refusing to write through symlinks"):
+        _run("v9.9.9", "--repo", source, "--dest", str(dest))
+    assert outside.read_bytes() == b"# Working agreement\n"
+
+
 def test_the_shipped_copy_is_pinned_and_complete():
     """The committed copy holds exactly the pinned files (bytes are compared against the tag in CI)."""
     pin = json.loads((sync_pact.VENDOR / "PIN.json").read_text(encoding="utf-8"))

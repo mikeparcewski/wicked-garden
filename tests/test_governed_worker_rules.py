@@ -432,8 +432,12 @@ def test_the_floor_points_at_the_vendored_working_agreement():  # operator 2026-
     assert "Every unit first follows the shared working agreement, read from `vendor/wicked-pact/PACT.md`" in section
     pact = FLOOR.parent / "vendor" / "wicked-pact" / "PACT.md"
     assert pact.read_text(encoding="utf-8").startswith("# Working agreement (wicked-pact)")
-    assert "the repository's own AGENTS.md wins, then this skill" in section
-    assert 'does not run the agreement\'s "Before you finish" check (`check.py`)' in section
+    assert "The agreement yields to the repository's own AGENTS.md" in section
+    assert "where the agreement and this skill differ, this skill wins" in section
+    assert 'does not run the agreement\'s "Before you finish" check (`check.py`, with its `review.md` prompt)' in section
     assert "the run's evaluator is the independent reviewer" in section
+    assert "an evaluator keeps this skill's Output contract (its VERDICT line last)" in section
+    # check.py's mechanical suppression scan is not lost: the evaluator owns it.
+    assert "judges the change against the agreement's Never list" in section and "is a Critical" in section
     # The output contract carries the agreement's Done parts the run shape had no slot for.
     assert "the agreement's \"Done\" items 2 and 3" in " ".join(body.split())
