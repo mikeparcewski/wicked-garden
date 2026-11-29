@@ -1,0 +1,121 @@
+"""Setup step 6.5 (wicked-garden#1642): the CLAUDE.md hint must not hide a project's AGENTS.md.
+
+Claude Code reads a project's AGENTS.md only while no CLAUDE.md exists in the working directory
+or above it, and `.claude/CLAUDE.md` counts. So when setup creates `.claude/CLAUDE.md` in a
+project that keeps its instructions in AGENTS.md (and has no CLAUDE.md), the new file has to
+import AGENTS.md before the hint, or the project's own instructions stop loading. A project
+that already has a CLAUDE.md keeps today's behaviour. An install whose earlier setup created
+the file without the import gets the import added on the next run, and nothing else changes.
+
+The step runs as `wicked-garden run scripts/setup/onboarding.py inject-hint`; the manual path
+in `skills/core/refs/setup.md` carries the same hint block, which the last test pins.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+_REPO = Path(__file__).resolve().parents[2]
+_SCRIPT = _REPO / "scripts" / "setup" / "onboarding.py"
+
+_spec = importlib.util.spec_from_file_location("garden_setup_onboarding", _SCRIPT)
+onboarding = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(onboarding)
+
+IMPORT = "@../AGENTS.md"
+
+
+class InjectHintTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.hint = self.root / ".claude" / "CLAUDE.md"
+
+    def _write(self, rel: str, text: str) -> None:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def _read(self) -> str:
+        return self.hint.read_text(encoding="utf-8")
+
+    def test_agents_md_only_project_gets_the_import_first(self) -> None:
+        self._write("AGENTS.md", "# Repo rules\n")
+        result = onboarding.inject_hint(self.root)
+        text = self._read()
+        self.assertEqual(result["action"], "created")
+        self.assertEqual(text.splitlines()[0], IMPORT)
+        self.assertIn("## Wicked Garden", text)
+        self.assertLess(text.index(IMPORT), text.index("## Wicked Garden"))
+
+    def test_project_without_agents_md_gets_no_import(self) -> None:
+        onboarding.inject_hint(self.root)
+        text = self._read()
+        self.assertNotIn(IMPORT, text)
+        self.assertTrue(text.startswith("# Project Instructions\n"))
+        self.assertIn("## Wicked Garden", text)
+
+    def test_project_with_root_claude_md_keeps_todays_behaviour(self) -> None:
+        self._write("AGENTS.md", "# Repo rules\n")
+        self._write("CLAUDE.md", "# Mine\n")
+        onboarding.inject_hint(self.root)
+        self.assertNotIn(IMPORT, self._read())
+
+    def test_existing_user_file_gets_the_hint_appended_and_nothing_else(self) -> None:
+        self._write("AGENTS.md", "# Repo rules\n")
+        self._write(".claude/CLAUDE.md", "# My notes\n\nkeep me\n")
+        result = onboarding.inject_hint(self.root)
+        text = self._read()
+        self.assertEqual(result["action"], "appended")
+        self.assertTrue(text.startswith("# My notes\n\nkeep me\n"))
+        self.assertNotIn(IMPORT, text)
+        self.assertIn("## Wicked Garden", text)
+
+    def test_earlier_garden_created_file_gets_only_the_import_added(self) -> None:
+        self._write("AGENTS.md", "# Repo rules\n")
+        old = "# Project Instructions\n\n\n" + onboarding.HINT_BLOCK
+        self._write(".claude/CLAUDE.md", old)
+        result = onboarding.inject_hint(self.root)
+        self.assertEqual(result["action"], "import-added")
+        self.assertEqual(self._read(), IMPORT + "\n\n" + old)
+
+    def test_second_run_changes_nothing(self) -> None:
+        self._write("AGENTS.md", "# Repo rules\n")
+        onboarding.inject_hint(self.root)
+        first = self._read()
+        result = onboarding.inject_hint(self.root)
+        self.assertEqual(result["action"], "unchanged")
+        self.assertEqual(self._read(), first)
+
+    def test_user_file_that_already_has_the_hint_is_left_alone(self) -> None:
+        self._write("AGENTS.md", "# Repo rules\n")
+        mine = "# Mine\n\n" + onboarding.HINT_BLOCK
+        self._write(".claude/CLAUDE.md", mine)
+        self.assertEqual(onboarding.inject_hint(self.root)["action"], "unchanged")
+        self.assertEqual(self._read(), mine)
+
+    def test_cli_entry_point_creates_the_import(self) -> None:
+        self._write("AGENTS.md", "# Repo rules\n")
+        run = subprocess.run(
+            [sys.executable, str(_SCRIPT), "inject-hint", "--root", str(self.root)],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self._read().splitlines()[0], IMPORT)
+
+    def test_manual_path_in_setup_md_carries_the_same_hint_block(self) -> None:
+        doc = (_REPO / "skills" / "core" / "refs" / "setup.md").read_text(encoding="utf-8")
+        section = doc.split("### 6.5", 1)[1].split("### 6.6", 1)[0]
+        block = re.search(r"```markdown\n(.*?)```", section, re.S).group(1)
+        self.assertEqual(block.strip(), onboarding.HINT_BLOCK.strip())
+
+
+if __name__ == "__main__":
+    unittest.main()
