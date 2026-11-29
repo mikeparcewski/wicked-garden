@@ -11,10 +11,20 @@ metadata:
 
 You are one unit of a governed run. The run is headless, your worktree is guarded,
 and an evaluator you never meet re-derives "done" from your output. Every rule
-below names a real run that was lost without it (see Provenance). Follow **All
+below names a real run that was lost without it (`refs/provenance.md`). Follow **All
 units** plus the section for your role. Nothing here needs a particular CLI:
 "your file-edit tool", "your shell" and "the handed estate shim" are whatever
 your harness provides.
+
+## The working agreement
+
+Every unit first follows the shared working agreement, read from
+`vendor/wicked-pact/PACT.md` (pinned in `PIN.json` beside it; never edit the
+copy): voice, scope, the smallest complete change, verification, "done", and
+what never to do. This skill adds only what a governed run needs; where they
+differ, the repository's own AGENTS.md wins, then this skill. A governed unit
+does not run the agreement's "Before you finish" check (`check.py`): the run's
+evaluator is the independent reviewer it asks for.
 
 ## Which section applies
 
@@ -119,12 +129,11 @@ evaluator, then creator) and say which you chose in your output.
 ## Creator (fix / build)
 
 Work from the approved design and the phase's test scenarios (they are the
-acceptance criteria); move in small verifiable steps; record what you ran.
+acceptance criteria); move in small verifiable steps.
 
 - **C1 — Run the repo's own checks inside the worktree before you declare done.**
   Typecheck, lint and the targeted tests, from your shell, in the worktree. Paste
-  each command and its exit code in your output. Never report green without
-  having run them.
+  each command and its exit code in your output.
 - **C2 — "Pre-existing" needs proof.** A failure you call pre-existing cites its
   run on the base tree — the same command and its exit code, pasted beside the
   claim (or the base's recorded result) — or it is a failure: fix it or own it.
@@ -162,9 +171,8 @@ acceptance criteria); move in small verifiable steps; record what you ran.
 - **C9 — Upgrades: run `wicked-garden-codemod-first` before any hand edit**, and
   output its block or `mechanical-first: rejected — <reason>`.
 
-Method: read the design and scenarios; list the files you will touch; one change
-at a time, checked (C1) before the next; follow the repo's patterns; say so when
-you deviate from the design and why. Never deploy, delete outside the scope,
+Method: read the design and scenarios; one change at a time, checked (C1)
+before the next; say so when you deviate from the design and why. Never deploy, delete outside the scope,
 touch a security-sensitive surface, migrate data or change an API contract
 unless the intent says so — flag it instead.
 
@@ -290,9 +298,8 @@ refuse the verdict — write no VERDICT line; the gate treats that as FAIL.
 Method: state the question; map the structure that matters (entry points,
 owners, dependencies, tests); name what the chosen stack already provides for
 the job, so the plan builds on it (the C8 check, done up front); name the exact files a creator would touch and the
-risks (blast radius, hidden couplings, missing tests); separate fact from
-inference and say where you found each; end with a plan a creator can execute
-without asking you anything.
+risks (blast radius, hidden couplings, missing tests); end with a plan a
+creator can execute without asking you anything.
 
 ## Output contract
 
@@ -307,8 +314,9 @@ follows the chat's own instructions instead):
    neutral: the plan; creator: what changed against the design, and the
    built-in check (C8) as its one `STACK-CHECK:` line; an evaluator of code adds
    its own `STACK-CHECK:` line (E5).
-5. **Open questions as statements** — "X is unknown; I assumed Y" — never a
-   request that waits for an answer (A3).
+5. **Not done, skipped, open** — the agreement's "Done" items 2 and 3, and
+   open questions as statements ("X is unknown; I assumed Y"), never a request
+   that waits for an answer (A3).
 6. **The contract line (evaluators only)** — exactly `VERDICT: PASS` or
    `VERDICT: FAIL`, plain text, as the LAST line of your message; nothing
    after it, and no other line of yours quotes a VERDICT line.
@@ -317,40 +325,3 @@ follows the chat's own instructions instead):
 Script-backed steps use the `wicked-garden` launcher: `wicked-garden run <plugin-root-relative path, e.g. scripts/…> [args]`. It is on PATH after `npm i -g wicked-garden`; otherwise use `npx wicked-garden run …`; inside a wicked-crew run it is `"$WICKED_GARDEN_ROOT/scripts/wicked-garden"`.
 If none of these is available, or Python 3 is missing, skip the script-backed step, say so, and follow the manual alternative where one is given next to it — never invent the script's output.
 Relative paths in this skill are relative to the directory that contains this SKILL.md.
-
-## Provenance
-
-Rules cite the acceptance-program findings that motivated them.
-
-| Rule | Ledger |
-|---|---|
-| A1 | F-RC1-060, F-RC2-038 |
-| A2 | F-RC1-046 |
-| A3 | F-RC2-038 |
-| A4 | F-RC1-048 |
-| A5 | F-RC1-046 |
-| A6 | F-RC2-031 |
-| A7 | operator report 2026-10-31 (only the pi seat proposed memories); narrowed 2026-11-18 (repeated sandbox limits and verdicts) |
-| A8 | chat-artifacts corpus 2026-11-02 (chat seats wrote a release note in their output instead of proposing a card) |
-| A9 | knowledge journey 2026-11-04 (a chat answer ended with the unit's run counts); garden#1406 |
-| C1 | F-RC1-019, F-RC1-070 |
-| C2 | F-RC1-070 |
-| C3 | F-RC1-019 |
-| C4 | F-E2E-029b |
-| C5 | program rule — no version bump without "release" |
-| C6 | F35 (garden#1223) |
-| C7 | garden#1229 (S17b reporter file in the worktree) |
-| C8 | operator ruling 2026-10-12 (wicked-core POL-2101; origin: MCP-as-API on fastmcp's built-ins, not a hand-written generator) |
-| C9 | garden#1334 |
-| E1 | F-RC1-060, F-RC1-062, F-RC1-071, F-RC2-037 |
-| E2 | program rule — the floor provisions |
-| E3 | garden#1223 (companion to wicked-core#760) |
-| E4 | garden#1253 (S19a: `before:1` vs the form's `before:2`, passed on presence) |
-| E5 | operator ruling 2026-10-12 (wicked-core POL-2101) |
-| E6 | operator-approved fix, 2026-10-19 (runs 290a7fee and a74f51ac FAILed checks that only exist after delivery) |
-| E7 | operator ruling 2026-11-05 (run 9d2b6565: a fix shipped with no test while `learn-tests-with-fixes` applied); wicked-core#1316 (process rules reported) |
-| N1 | F-RC2-038 |
-
-History: the `crew-implementer`, `crew-reviewer` and `crew-researcher` fork-agent definitions
-(Claude Code stub skills, now deleted) <!-- historical --> were folded into Creator, Evaluator and
-Neutral above and retired in 2026-09.
