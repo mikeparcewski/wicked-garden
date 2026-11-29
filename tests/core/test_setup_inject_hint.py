@@ -14,7 +14,9 @@ in `skills/core/refs/setup.md` carries the same hint block, which the last test 
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -138,6 +140,45 @@ class InjectHintTest(unittest.TestCase):
         self.hint.write_bytes(old)
         self.assertEqual(onboarding.inject_hint(self.root)["action"], "import-added")
         self.assertEqual(self.hint.read_bytes(), IMPORT.encode() + b"\r\n\r\n" + old)
+
+    def _garden_file_without_import(self) -> None:
+        self._write("AGENTS.md", "# Repo rules\n")
+        self._write(".claude/CLAUDE.md", "# Project Instructions\n\n" + onboarding.HINT_BLOCK)
+
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_file_mode_is_kept_on_append_and_import_added(self) -> None:
+        for name, setup, action in (
+            ("append", lambda: self._write(".claude/CLAUDE.md", "# My notes\n"), "appended"),
+            ("import-added", self._garden_file_without_import, "import-added"),
+        ):
+            with self.subTest(name):
+                if self.hint.exists():
+                    self.hint.unlink()
+                setup()
+                os.chmod(self.hint, 0o600)
+                self.assertEqual(onboarding.inject_hint(self.root)["action"], action)
+                self.assertEqual(stat.S_IMODE(os.stat(self.hint).st_mode), 0o600)
+
+    def test_symlinked_hint_file_stays_a_symlink_and_its_target_changes(self) -> None:
+        real = self.root / "shared-claude.md"
+        self.hint.parent.mkdir(parents=True)
+        try:
+            os.symlink(real, self.hint)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlinks unavailable: {exc}")
+        for name, text, action in (
+            ("append", "# My notes\n", "appended"),
+            ("import-added", "# Project Instructions\n\n" + onboarding.HINT_BLOCK, "import-added"),
+        ):
+            with self.subTest(name):
+                self._write("AGENTS.md", "# Repo rules\n")
+                real.write_text(text, encoding="utf-8")
+                self.assertEqual(onboarding.inject_hint(self.root)["action"], action)
+                self.assertTrue(self.hint.is_symlink())
+                after = real.read_text(encoding="utf-8")
+                self.assertIn("## Wicked Garden", after)
+                if action == "import-added":
+                    self.assertEqual(after.splitlines()[0], IMPORT)
 
     def test_cli_entry_point_creates_the_import(self) -> None:
         self._write("AGENTS.md", "# Repo rules\n")
