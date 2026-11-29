@@ -19,7 +19,7 @@ test writer or the executor (those two also run as separate workers where the ho
 decision goes to a review panel of your other agents, with a labelled same-family fallback and no verdict without a quorum. Which entry paths block and which only advise is spelled out in
 [What blocks, what advises](#what-blocks-what-advises).
 
-> 📖 Docs → [wg.wickedagile.com](https://wg.wickedagile.com). Identity & beliefs → [`ETHOS.md`](ETHOS.md). How it works → [`CLAUDE.md`](.claude/CLAUDE.md).
+> 📖 Docs → [wg.wickedagile.com](https://wg.wickedagile.com). Identity & beliefs → [`ETHOS.md`](ETHOS.md). How it works → [`AGENTS.md`](AGENTS.md).
 
 ---
 

@@ -4,7 +4,7 @@
 >
 > Coding agents grew into *harnesses* — they plan and execute well, with strong opinions about how they work. wicked-garden fills the gaps they can't fill alone — proof not claims, links grep can't see, deterministic refactor, memory across sessions, a second opinion that isn't itself — and never fights how the harness already works. It reads the *shape* of the work to apply the right rigor, then steps back. **Done is not claimed; done is re-derived.**
 >
-> `CLAUDE.md` tells you *how* the system works. This tells you *why*.
+> `AGENTS.md` tells you *how* the system works. This tells you *why*.
 
 ---
 
@@ -74,7 +74,7 @@
 
 ## How to read the rest
 
-- **`CLAUDE.md`** — operational guidance. How the surfaces compose, what the gates enforce, where state lives.
+- **`AGENTS.md`** — operational guidance. How the surfaces compose, what the gates enforce, where state lives.
 - **`README.md`** — what to install, how to start, where to go next.
 - **`docs/v11/archetypes.md`** — the design note: why the universal pipeline went away and what replaced it.
 - **`docs/required-peers.md`** · **`docs/compiler.md`** — the peers (two required, three opt-in), and the compiler.

@@ -376,7 +376,7 @@ Skill(
 3. **Content Structure**: Has clear sections — what the skill does, when to use it, key concepts, integration points.
 4. **Actionability**: Provides concrete guidance, not just abstract principles. Includes examples, templates, or decision frameworks.
 5. **Cross-References**: Links to related skills/commands use the correct namespace format (wicked-garden:{domain}:{name}).
-6. **No Duplication**: Content doesn't duplicate what's in other skills or in CLAUDE.md.
+6. **No Duplication**: Content doesn't duplicate what's in other skills or in AGENTS.md.
 7. **Refs Quality**: If refs/ exist, they provide depth without redundancy. Each ref file has a focused topic.
 
 ## Skills to Review

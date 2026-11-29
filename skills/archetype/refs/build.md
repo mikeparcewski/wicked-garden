@@ -142,7 +142,7 @@ change is high-blast-radius, hand off to `ship`.
 ## Anti-patterns
 
 - **Don't refactor in build.** A bug fix doesn't need surrounding
-  cleanup. The CLAUDE.md "no premature abstraction" rule applies.
+  cleanup. The "no premature abstraction" rule applies.
 - **Don't write tests before the code compiles.** TDD is fine; testing
   uncompilable code is not.
 - **Don't merge with red CI.** The "I'll fix it in a follow-up"

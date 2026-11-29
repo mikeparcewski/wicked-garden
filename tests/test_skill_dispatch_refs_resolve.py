@@ -268,7 +268,7 @@ def test_reference_extraction_is_not_vacuous():
     # drift to pass vacuously (tests/test_skill_portability.py owns the rest).
     assert len(_plugin_path_params()) == 0, (
         "${CLAUDE_PLUGIN_ROOT} references under skills/ — Claude-only; use "
-        "`wicked-garden run <path>` / skill-relative paths (see .claude/CLAUDE.md): "
+        "`wicked-garden run <path>` / skill-relative paths (see AGENTS.md): "
         f"{[p.id for p in _plugin_path_params()][:5]}"
     )
     launcher_calls = len(_launcher_calls())

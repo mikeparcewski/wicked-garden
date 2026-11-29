@@ -9,7 +9,7 @@
 #
 # Skill text does NOT use this shim: it is installed flat (no scripts/, no plugin root)
 # on Codex/Pi/OpenCode/Antigravity, so it calls the launcher instead —
-#   wicked-garden run scripts/<x>.py [args...]   (scripts/wicked-garden.mjs; see .claude/CLAUDE.md)
+#   wicked-garden run scripts/<x>.py [args...]   (scripts/wicked-garden.mjs; see AGENTS.md)
 #
 # This script tries python3, then python, then py -3, and exec's the
 # first one that exists. If none are found, exits with an error.

@@ -3,7 +3,7 @@
 What a governed seat can and cannot do, so a seat plans around it instead of rediscovering it and
 filing it as a memory (governed-worker rule A7 sends such a finding here). This is the one list; the
 seat image build itself is documented in wicked-crew (`docs/seats.md`, "Seat images") and wicked-core
-(`CLAUDE.md` and `containers/seats/seat.Dockerfile`).
+(`AGENTS.md` and `containers/seats/seat.Dockerfile`).
 
 A limit is a property of the seat, not of the change under review. Report it separately from any
 assertion failure, name the floor record you rely on instead, and never claim a local run that did

@@ -2,7 +2,7 @@
 
 This is the design note for the v11 reframe. It explains **why** the
 universal pipeline went away and what replaced it. For **how** to use
-v11 day-to-day, see the README and `.claude/CLAUDE.md`.
+v11 day-to-day, see the README and `AGENTS.md`.
 
 ## The problem v11 solves
 

@@ -267,7 +267,7 @@ def _handle_write_guard(tool_input: dict) -> str:
     file_path = tool_input.get("file_path", "")
 
     # AGENTS.md is a cross-tool instruction file shared with Codex, Cursor, Amp, etc.
-    # Writes are allowed — a PostToolUse hook keeps CLAUDE.md and AGENTS.md in sync.
+    # Writes to it are allowed.
 
     # Theme 9: bare endswith("MEMORY.md") would match e.g. "notMEMORY.md".
     # Use Path().name for a true basename check, which is platform-agnostic
