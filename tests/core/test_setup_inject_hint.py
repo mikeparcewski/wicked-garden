@@ -154,6 +154,14 @@ class InjectHintTest(unittest.TestCase):
         block = re.search(r"```markdown\n(.*?)```", section, re.S).group(1)
         self.assertEqual(block.strip(), onboarding.HINT_BLOCK.strip())
 
+    def test_setup_md_step_carries_no_relative_parent_ref(self) -> None:
+        # wicked-crew's skill publisher reads any `../<path>` in skill text as a file reference and
+        # warns `unresolved-ref` when the plugin lacks it (selftest S02); the import is described
+        # in words there and spelled only in onboarding.py.
+        doc = (_REPO / "skills" / "core" / "refs" / "setup.md").read_text(encoding="utf-8")
+        section = doc.split("### 6.5", 1)[1].split("### 6.6", 1)[0]
+        self.assertNotIn("../", section)
+
 
 if __name__ == "__main__":
     unittest.main()
