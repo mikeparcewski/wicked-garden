@@ -264,9 +264,18 @@ wicked-garden run scripts/setup/onboarding.py clear-gate --mode {mode} [--comple
 
 ### 6.5 Inject CLAUDE.md Hints
 
-**Hand-off (harness-specific)** — on Claude Code only: inject a minimal wicked-garden hint block into `.claude/CLAUDE.md` so the agent discovers the plugin in future sessions; on any other seat skip this step (the seat's own instructions file is the operator's). Rules: target `.claude/CLAUDE.md` in the working directory (create the directory if needed); idempotent — if a `## Wicked Garden` section already exists, skip entirely; non-destructive — append to end; ultra-condensed (~80 tokens). If the file is created new, prepend `# Project Instructions\n\n` before the section. **Skip mode still injects** — the user should know the plugin is available even if onboarding was skipped.
+**Hand-off (harness-specific)** — on Claude Code only: inject a minimal wicked-garden hint block into `.claude/CLAUDE.md` so the agent discovers the plugin in future sessions; on any other seat skip this step (the seat's own instructions file is the operator's). The hint file below is that `.claude/CLAUDE.md` in the working directory; Claude Code stops reading a project's `AGENTS.md` once any CLAUDE.md exists, so the rules import it. Run it from the project root:
 
-Append (or prepend with header for a new file):
+```bash
+wicked-garden run scripts/setup/onboarding.py inject-hint
+```
+
+It is idempotent and non-destructive. **Skip mode still injects** — the user should know the plugin is available even if onboarding was skipped. Without the launcher, apply the same rules by hand:
+- No hint file yet: create it (and its directory). If the project has an `AGENTS.md` and no root `CLAUDE.md`, the first line is `@../AGENTS.md` followed by a blank line. Then `# Project Instructions`, a blank line, and the block below.
+- The hint file exists without a `## Wicked Garden` section: append the block and change nothing else.
+- The hint file exists with the section, starts with `# Project Instructions` (an earlier setup created it), and the project has an `AGENTS.md` and no root `CLAUDE.md`: add the `@../AGENTS.md` line and a blank line at the top. Otherwise leave it alone.
+
+The block:
 
 ```markdown
 
