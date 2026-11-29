@@ -132,6 +132,8 @@ Skills use **progressive disclosure**:
 - **Tier 2**: SKILL.md (≤200 lines) — overview + navigation to refs.
 - **Tier 3**: refs/ directory (200-300 lines each) — loaded on demand.
 
+`skills/governed-worker/vendor/wicked-pact/` is a vendored, pinned copy of wicked-pact; never edit it, re-vendor with `python3 scripts/ci/sync_pact.py <tag>` (CI runs `--check`).
+
 ## Hooks
 
 Valid events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `TaskCompleted`, `SubagentStart`, `SubagentStop`, `Stop`, `PreCompact`, `Notification`, `PermissionRequest`, `TeammateIdle`, `SessionEnd`.
