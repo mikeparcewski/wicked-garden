@@ -270,7 +270,7 @@ wicked-garden run scripts/setup/onboarding.py clear-gate --mode {mode} [--comple
 wicked-garden run scripts/setup/onboarding.py inject-hint
 ```
 
-It is idempotent and non-destructive. **Skip mode still injects** — the user should know the plugin is available even if onboarding was skipped. Without the launcher, apply the same rules by hand:
+It is non-destructive, and a second run changes nothing, with one exception: a hint file holding only the `# Project Instructions` header, in a project with an `AGENTS.md`, gets the block on the first run and the import on the second. **Skip mode still injects** — the user should know the plugin is available even if onboarding was skipped. Without the launcher, apply the same rules by hand:
 - No hint file yet: create it (and its directory). If the project has an `AGENTS.md` and no root `CLAUDE.md`, the first line is that import, followed by a blank line. Then `# Project Instructions`, a blank line, and the block below.
 - The hint file exists without a `## Wicked Garden` heading line: append the block and change nothing else.
 - The hint file holds only `# Project Instructions` followed directly by the `## Wicked Garden` section (an earlier setup created it), has no such import line, and the project has an `AGENTS.md` and no root `CLAUDE.md`: add the import line and a blank line at the top. Otherwise leave it alone.

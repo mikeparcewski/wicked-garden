@@ -106,13 +106,6 @@ def save_domain_pref(selection: str) -> dict:
     return {"path": str(config_path), "selection": selection}
 
 
-def _write_atomic(target: Path, data: bytes) -> None:
-    """Replace ``target`` in one rename, so a reader never sees a truncated file."""
-    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, target)
-
-
 def inject_hint(root: Path) -> dict:
     """Setup step 6.5: put the wicked-garden hint in ``<root>/.claude/CLAUDE.md``.
 
@@ -122,7 +115,7 @@ def inject_hint(root: Path) -> dict:
     gets the hint appended and nothing else. A file an earlier setup created (``# Project
     Instructions`` followed directly by the hint section) that lacks the import gets only the
     import added. Otherwise unchanged. Existing bytes are kept as they are; added text uses the
-    file's own line ending.
+    file's own line ending. Writes go to the file in place, so its mode, owner and any symlink stay.
     """
     target = root / ".claude" / "CLAUDE.md"
     wants_import = (root / "AGENTS.md").is_file() and not (root / "CLAUDE.md").exists()
@@ -139,12 +132,13 @@ def inject_hint(root: Path) -> dict:
     lines = [line.strip() for line in data.decode("utf-8").splitlines() if line.strip()]
     if _HINT_HEADING not in lines:
         sep = b"" if data.endswith(nl * 2) or not data else (nl if data.endswith(nl) else nl * 2)
-        _write_atomic(target, data + sep + HINT_BLOCK.encode("utf-8").replace(b"\n", nl))
+        with open(target, "ab") as fh:
+            fh.write(sep + HINT_BLOCK.encode("utf-8").replace(b"\n", nl))
         return {"path": str(target), "action": "appended", "imports_agents_md": False}
     has_import = _AGENTS_IMPORT in lines
     garden_created = lines[:2] == [_NEW_FILE_HEADER, _HINT_HEADING]
     if wants_import and garden_created and not has_import:
-        _write_atomic(target, _AGENTS_IMPORT.encode("utf-8") + nl * 2 + data)
+        target.write_bytes(_AGENTS_IMPORT.encode("utf-8") + nl * 2 + data)
         return {"path": str(target), "action": "import-added", "imports_agents_md": True}
     return {"path": str(target), "action": "unchanged", "imports_agents_md": has_import}
 
