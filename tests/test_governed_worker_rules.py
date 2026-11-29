@@ -143,8 +143,10 @@ def test_the_output_contract_carries_the_stack_check_line():  # wicked-core#1381
 
 
 def test_new_rules_have_provenance_rows():
-    body = FLOOR.read_text(encoding="utf-8")
-    for rule_id in ("A7", "A9", "C6", "C7", "C8", "E3", "E4", "E5", "E6"):
+    # The table lives in refs/ so the floor stays under the skill size cap (tests/test_skill_portability.py).
+    assert "(`refs/provenance.md`)" in FLOOR.read_text(encoding="utf-8")
+    body = (FLOOR.parent / "refs" / "provenance.md").read_text(encoding="utf-8")
+    for rule_id in ("A7", "A9", "C6", "C7", "C8", "E3", "E4", "E5", "E6", "Working agreement"):
         assert re.search(rf"^\| {rule_id} \|", body, re.M), rule_id
 
 
@@ -329,7 +331,8 @@ def test_a9_a_chat_answer_carries_no_notes_about_the_seat():  # garden#1406: ski
     assert "A unit of a governed run keeps the Output contract, Counts included (A4, A7)" in rule
     floor = FLOOR.read_text(encoding="utf-8")
     assert "no run counts or seat notes" in floor.split("---", 2)[1]
-    assert re.search(r"^\| A9 \|.*garden#1406", floor, re.M)
+    provenance = (FLOOR.parent / "refs" / "provenance.md").read_text(encoding="utf-8")
+    assert re.search(r"^\| A9 \|.*garden#1406", provenance, re.M)
 
 
 def test_e7_evaluators_judge_the_rules_they_are_handed():  # operator ruling 2026-11-05, run 9d2b6565
@@ -418,3 +421,23 @@ def test_the_mem_recall_action_reads_both_stores():  # garden#1587 (round 1)
     assert "approved knowledge notes" in section
     description = mem.split("---", 2)[1]
     assert "recall (memories and approved notes;" in " ".join(description.split())
+
+
+def test_the_floor_points_at_the_vendored_working_agreement():  # operator 2026-11-29: wicked-pact in garden
+    body = FLOOR.read_text(encoding="utf-8")
+    m = re.search(r"^## The working agreement\n(.*?)(?=^## )", body, re.M | re.S)
+    assert m, "the working-agreement section is missing from the governed-worker floor"
+    section = " ".join(m.group(1).split())
+    # Skill-relative, so the same text resolves in the crew snapshot and in every flat skills-only install.
+    assert "Every unit first follows the shared working agreement, read from `vendor/wicked-pact/PACT.md`" in section
+    pact = FLOOR.parent / "vendor" / "wicked-pact" / "PACT.md"
+    assert pact.read_text(encoding="utf-8").startswith("# Working agreement (wicked-pact)")
+    assert "The agreement yields to the repository's own AGENTS.md" in section
+    assert "where the agreement and this skill differ, this skill wins" in section
+    assert 'does not run the agreement\'s "Before you finish" check (`check.py`, with its `review.md` prompt)' in section
+    assert "the run's evaluator is the independent reviewer" in section
+    assert "an evaluator keeps this skill's Output contract (its VERDICT line last)" in section
+    # check.py's mechanical suppression scan is not lost: the evaluator owns it.
+    assert "judges the change against the agreement's Never list" in section and "is a Critical" in section
+    # The output contract carries the agreement's Done parts the run shape had no slot for.
+    assert "the agreement's \"Done\" items 2 and 3" in " ".join(body.split())

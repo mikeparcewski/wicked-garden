@@ -1,0 +1,12 @@
+{
+  "repo": "https://github.com/mikeparcewski/wicked-pact",
+  "tag": "v0.1.0",
+  "commit": "43ac784e388c1c3f887ad2e6090375953fc6d229",
+  "files": {
+    "PACT.md": "agreement/PACT.md",
+    "review.md": "agreement/review.md",
+    "check.py": "agreement/check.py",
+    "VERSION": "VERSION",
+    "LICENSE": "LICENSE"
+  }
+}

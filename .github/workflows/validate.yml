@@ -27,5 +27,9 @@ jobs:
       - name: Run structural validation
         run: python scripts/ci/validate.py
 
+      - name: Vendored wicked-pact matches its pinned tag
+        # Re-clones the tag PIN.json names and compares every vendored file byte for byte.
+        run: python scripts/ci/sync_pact.py --check
+
       - name: Validate in-code allowlists (registry validator)
         run: python scripts/_validate_registry.py

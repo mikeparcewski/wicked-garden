@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Governed worker: every governed unit now follows the shared working agreement (wicked-pact v0.1.0), vendored byte for byte at `skills/governed-worker/vendor/wicked-pact/` so it rides the crew snapshot and every skills-only install. The skill keeps only the governed-run rules; a governed unit does not run the agreement's own check, because the run's evaluator is that independent reviewer. `scripts/ci/sync_pact.py <tag>` re-vendors a release, and CI runs `sync_pact.py --check` against the pinned tag. The rule provenance table moved to the skill's `refs/provenance.md`.
+
 ## [12.69.3] — 2026-11-28
 
 Release on the train-19 cut fce411a3, carrying 6 PRs since 12.69.2: #1627, #1628, #1630, #1634, #1636, #1637. The entries were written from each PR's changelog entry (from the PR description where it had none).

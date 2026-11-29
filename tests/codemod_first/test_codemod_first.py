@@ -327,7 +327,8 @@ def test_the_governed_worker_floor_hands_it_to_every_seat():
     floor = (REPO / "skills" / "governed-worker" / "SKILL.md").read_text(encoding="utf-8")
     m = re.search(r"^- \*\*C9 — (.*?)(?=^- \*\*|^\S|\Z)", floor, re.M | re.S)
     assert m and NAME in m.group(1) and "mechanical-first: rejected" in " ".join(m.group(1).split())
-    assert re.search(r"^\| C9 \| .*#1334", floor, re.M)
+    provenance = (REPO / "skills" / "governed-worker" / "refs" / "provenance.md").read_text(encoding="utf-8")
+    assert re.search(r"^\| C9 \| .*#1334", provenance, re.M)
 
 
 def test_the_help_table_lists_it():

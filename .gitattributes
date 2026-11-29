@@ -3,3 +3,6 @@
 
 # Pack editor fixtures are pinned by sha256: never rewrite their line endings.
 tests/fixtures/packs/**/editors/** -text
+
+# The vendored wicked-pact copy is checked byte for byte against its pinned tag (scripts/ci/sync_pact.py).
+skills/governed-worker/vendor/wicked-pact/** -text
