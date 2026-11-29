@@ -101,6 +101,44 @@ class InjectHintTest(unittest.TestCase):
         self.assertEqual(onboarding.inject_hint(self.root)["action"], "unchanged")
         self.assertEqual(self._read(), mine)
 
+    def test_user_file_with_the_header_is_not_repaired_on_a_second_run(self) -> None:
+        self._write("AGENTS.md", "# Repo rules\n")
+        self._write(".claude/CLAUDE.md", "# Project Instructions\n\nmy rules\n")
+        self.assertEqual(onboarding.inject_hint(self.root)["action"], "appended")
+        after_first = self._read()
+        self.assertEqual(onboarding.inject_hint(self.root)["action"], "unchanged")
+        self.assertEqual(self._read(), after_first)
+        self.assertNotIn(IMPORT, after_first)
+
+    def test_import_below_the_header_counts_as_present(self) -> None:
+        self._write("AGENTS.md", "# Repo rules\n")
+        text = "# Project Instructions\n\n" + IMPORT + "\n\n" + onboarding.HINT_BLOCK
+        self._write(".claude/CLAUDE.md", text)
+        self.assertEqual(onboarding.inject_hint(self.root)["action"], "unchanged")
+        self.assertEqual(self._read(), text)
+
+    def test_a_mention_of_the_heading_is_not_the_section(self) -> None:
+        self._write(".claude/CLAUDE.md", "Our docs mention `## Wicked Garden` once.\n")
+        self.assertEqual(onboarding.inject_hint(self.root)["action"], "appended")
+        self.assertIn("\n## Wicked Garden\n", self._read())
+
+    def test_crlf_file_keeps_its_bytes_and_line_endings_on_append(self) -> None:
+        original = b"# My notes\r\n\r\nkeep me\r\n"
+        self.hint.parent.mkdir(parents=True)
+        self.hint.write_bytes(original)
+        onboarding.inject_hint(self.root)
+        data = self.hint.read_bytes()
+        self.assertTrue(data.startswith(original))
+        self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
+
+    def test_crlf_garden_file_gets_only_the_import_bytes_added(self) -> None:
+        self._write("AGENTS.md", "# Repo rules\n")
+        old = ("# Project Instructions\n\n" + onboarding.HINT_BLOCK).replace("\n", "\r\n").encode()
+        self.hint.parent.mkdir(parents=True)
+        self.hint.write_bytes(old)
+        self.assertEqual(onboarding.inject_hint(self.root)["action"], "import-added")
+        self.assertEqual(self.hint.read_bytes(), IMPORT.encode() + b"\r\n\r\n" + old)
+
     def test_cli_entry_point_creates_the_import(self) -> None:
         self._write("AGENTS.md", "# Repo rules\n")
         run = subprocess.run(

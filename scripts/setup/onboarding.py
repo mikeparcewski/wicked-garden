@@ -106,32 +106,45 @@ def save_domain_pref(selection: str) -> dict:
     return {"path": str(config_path), "selection": selection}
 
 
+def _write_atomic(target: Path, data: bytes) -> None:
+    """Replace ``target`` in one rename, so a reader never sees a truncated file."""
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, target)
+
+
 def inject_hint(root: Path) -> dict:
     """Setup step 6.5: put the wicked-garden hint in ``<root>/.claude/CLAUDE.md``.
 
     Claude Code reads a project's AGENTS.md only while no CLAUDE.md exists (``.claude/CLAUDE.md``
-    counts), so a file this step creates in a project that has an AGENTS.md and no CLAUDE.md
-    starts with ``@../AGENTS.md`` (wicked-garden#1642). A file that exists without the hint gets
-    the hint appended and nothing else. A file an earlier setup created (``# Project
-    Instructions`` header) that lacks the import gets only the import added. Otherwise unchanged.
+    counts), so a file this step creates in a project that has an AGENTS.md and no root CLAUDE.md
+    starts with ``@../AGENTS.md`` (wicked-garden#1642). A file that exists without the hint section
+    gets the hint appended and nothing else. A file an earlier setup created (``# Project
+    Instructions`` followed directly by the hint section) that lacks the import gets only the
+    import added. Otherwise unchanged. Existing bytes are kept as they are; added text uses the
+    file's own line ending.
     """
     target = root / ".claude" / "CLAUDE.md"
     wants_import = (root / "AGENTS.md").is_file() and not (root / "CLAUDE.md").exists()
-    if not target.exists():
-        head = f"{_AGENTS_IMPORT}\n\n" if wants_import else ""
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(f"{head}{_NEW_FILE_HEADER}\n\n{HINT_BLOCK}", encoding="utf-8")
+    head = f"{_AGENTS_IMPORT}\n\n" if wants_import else ""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(target, "xb") as fh:  # exclusive create: never overwrite a file made meanwhile
+            fh.write(f"{head}{_NEW_FILE_HEADER}\n\n{HINT_BLOCK}".encode("utf-8"))
         return {"path": str(target), "action": "created", "imports_agents_md": wants_import}
-    text = target.read_text(encoding="utf-8")
-    if _HINT_HEADING not in text:
-        sep = "" if text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
-        target.write_text(f"{text}{sep}{HINT_BLOCK}", encoding="utf-8")
+    except FileExistsError:
+        pass
+    data = target.read_bytes()
+    nl = b"\r\n" if b"\r\n" in data else b"\n"
+    lines = [line.strip() for line in data.decode("utf-8").splitlines() if line.strip()]
+    if _HINT_HEADING not in lines:
+        sep = b"" if data.endswith(nl * 2) or not data else (nl if data.endswith(nl) else nl * 2)
+        _write_atomic(target, data + sep + HINT_BLOCK.encode("utf-8").replace(b"\n", nl))
         return {"path": str(target), "action": "appended", "imports_agents_md": False}
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    has_import = bool(lines) and lines[0] == _AGENTS_IMPORT
-    garden_created = bool(lines) and lines[0] == _NEW_FILE_HEADER
+    has_import = _AGENTS_IMPORT in lines
+    garden_created = lines[:2] == [_NEW_FILE_HEADER, _HINT_HEADING]
     if wants_import and garden_created and not has_import:
-        target.write_text(f"{_AGENTS_IMPORT}\n\n{text}", encoding="utf-8")
+        _write_atomic(target, _AGENTS_IMPORT.encode("utf-8") + nl * 2 + data)
         return {"path": str(target), "action": "import-added", "imports_agents_md": True}
     return {"path": str(target), "action": "unchanged", "imports_agents_md": has_import}
 
