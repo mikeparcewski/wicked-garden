@@ -14,7 +14,7 @@ architecture. The hook is now responsible only for session-level concerns:
 
 v9.2.11 removed the periodic [Memory] nudge that fired every 10 turns.
 Periodic reminders without a real signal are noise — Claude knows about
-the memory surface (the wicked-garden-mem skill) from CLAUDE.md and uses it
+the memory surface (the wicked-garden-mem skill) from AGENTS.md and uses it
 when there is something to checkpoint. The proper checkpoint is the mem
 skill's `capture` action (session teardown) at session end, not a 10-turn
 timer.
@@ -1098,7 +1098,7 @@ def main():
         # turns 10, 20, 30 ... regardless of whether the session had produced
         # anything worth checkpointing — exactly the false-urgency anti-
         # pattern the v9.2.6 "silent contract drift" wiki article warns
-        # against. CLAUDE.md tells Claude how to store memories (the
+        # against. AGENTS.md tells Claude how to store memories (the
         # wicked-garden-mem skill); the mem skill's capture action handles
         # end-of-session synthesis. A turn-counter timer added no signal.
 

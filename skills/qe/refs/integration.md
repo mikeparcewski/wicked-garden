@@ -12,7 +12,7 @@ not depend on SQL schema, file paths inside `lib/`, or skill definition contents
 ## 1. Namespace
 
 All user-facing surface is in-catalog wicked-garden skills (dash-form names —
-see CLAUDE.md "Naming Conventions"). Everything is a skill — there are no
+see AGENTS.md "Naming Conventions"). Everything is a skill — there are no
 separate agent or command component types.
 
 - Router skill: `wicked-garden-qe` with actions (`setup`, `plan`, `author`,

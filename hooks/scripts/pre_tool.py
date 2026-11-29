@@ -9,7 +9,7 @@ Dispatches by tool_name from hook payload:
   TaskCreate    → validate event metadata envelope + crew initiative injection
   TaskUpdate    → validate event metadata envelope on updates
   EnterPlanMode → deny and redirect to crew workflow
-  Write / Edit  → MEMORY.md write guard (AGENTS.md writes allowed, synced via PostToolUse)
+  Write / Edit  → MEMORY.md write guard (AGENTS.md writes allowed)
   Bash          → crew gate preflight (phase_manager.py approve calls) +
                   worktree cwd-leak guard (#878, hooks/scripts/worktree_guard.py)
 
@@ -267,7 +267,7 @@ def _handle_write_guard(tool_input: dict) -> str:
     file_path = tool_input.get("file_path", "")
 
     # AGENTS.md is a cross-tool instruction file shared with Codex, Cursor, Amp, etc.
-    # Writes are allowed — a PostToolUse hook keeps CLAUDE.md and AGENTS.md in sync.
+    # Writes to it are allowed.
 
     # Theme 9: bare endswith("MEMORY.md") would match e.g. "notMEMORY.md".
     # Use Path().name for a true basename check, which is platform-agnostic

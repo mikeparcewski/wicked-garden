@@ -454,7 +454,7 @@ def _read_config():
 
 
 # v9.2.11 deleted _MEMORY_INSTRUCTIONS. v9.2.10 stopped APPENDING it to the
-# briefing (CLAUDE.md "Memory Management" section already overrides the
+# briefing (.claude/CLAUDE.md "Auto memory" section already overrides the
 # system-level auto-memory instructions); v9.2.11 confirmed zero imports
 # across hooks/, scripts/, tests/ (and the since-retired commands/ tree) and removed the dead constant.
 # Same cleanup pattern as the v9.2.10 yolo test deletion — a constant kept
@@ -1434,7 +1434,7 @@ def main():
                 state.update(active_project_id=project_name if is_active else None)
 
                 # v9.2.4: also write active_chain_id so chain-aware event
-                # scoring works. Format mirrors the chain_id convention in CLAUDE.md
+                # scoring works. Format mirrors the chain_id convention once documented as
                 # "Native Tasks as Dual-Purpose Event Queue":
                 #   {slug}.root            for the root chain
                 #   {slug}.{phase}         per active phase
@@ -1497,7 +1497,7 @@ def main():
             briefing_parts.append(note)
 
         # NOTE (v9.2.10): the per-session _MEMORY_INSTRUCTIONS append was
-        # removed. CLAUDE.md's "Memory Management" section already covers
+        # removed. .claude/CLAUDE.md's "Auto memory" section already covers
         # what the briefing was telling Claude. v9.2.11 deleted the constant
         # itself after confirming zero imports.
 

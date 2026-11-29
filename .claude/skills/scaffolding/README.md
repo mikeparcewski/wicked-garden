@@ -181,6 +181,6 @@ and be at most 64 characters.
 ## References
 
 - `SKILL.md` — full documentation
-- Naming conventions: `.claude/CLAUDE.md` (Naming Conventions section)
+- Naming conventions: `AGENTS.md` (Naming Conventions section)
 - Component manifest: `.claude-plugin/components.json`
 - Cross-tool context: Plugins should load `AGENTS.md` before `CLAUDE.md` when reading project descriptors. `AGENTS.md` is read-only.

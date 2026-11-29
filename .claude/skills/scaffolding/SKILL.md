@@ -308,6 +308,6 @@ python .claude/skills/scaffolding/scripts/scaffold.py hook \
 
 ## References
 
-- Naming conventions: `.claude/CLAUDE.md` (Naming Conventions section)
+- Naming conventions: `AGENTS.md` (Naming Conventions section)
 - Component manifest: `.claude-plugin/components.json` (domains + skills)
 - Cross-tool context: Plugins that read project descriptor files should load `AGENTS.md` before `CLAUDE.md` (general → specific). `AGENTS.md` is read-only.

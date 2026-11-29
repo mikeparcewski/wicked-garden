@@ -33,7 +33,7 @@ Usage (as a CLI — for debugging):
     python3 guard_pipeline.py run --profile scalpel
     python3 guard_pipeline.py run --profile standard --project-dir ./some/proj
 
-Frozen R1-R6 reference (copied from CLAUDE.md, single source of truth):
+Frozen R1-R6 reference (copied from AGENTS.md, single source of truth):
     R1 — no dead code (commented-out blocks, unreferenced exports)
     R2 — no bare panics (`raise Exception`, bare `panic!`, process.exit, System.exit)
     R3 — no magic values (literal numbers in conditionals/returns without names)
