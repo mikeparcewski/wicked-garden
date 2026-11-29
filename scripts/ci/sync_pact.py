@@ -64,7 +64,11 @@ def fetch(repo: str, tag: str, into: Path) -> str:
                        capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit(f"sync_pact: {tag} is not a tag of {repo}")
-    return r.stdout.strip()
+    commit = r.stdout.strip()
+    # `clone --branch` prefers a branch of the same name; the files read must be the tag's.
+    if git("rev-parse", "HEAD^{commit}", cwd=into) != commit:
+        raise SystemExit(f"sync_pact: {repo} has a branch named {tag}; the checkout is not the tag's commit")
+    return commit
 
 
 def pin_bytes(tag: str, commit: str) -> bytes:

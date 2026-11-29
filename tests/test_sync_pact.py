@@ -141,6 +141,18 @@ def test_a_branch_is_not_a_tag(upstream, tmp_path):
     assert "v9.9.10 is not a tag" in " ".join(sync_pact.check(dest, source))
 
 
+def test_a_branch_sharing_the_tags_name_is_refused(upstream, tmp_path):
+    """`clone --branch` picks the branch; a plain-path mirror keeps the tag too, so the two can disagree."""
+    _, _, dest = upstream
+    src = tmp_path / "wicked-pact"
+    _git(src, "checkout", "-q", "-b", "v9.9.9")  # a branch named like the tag, moved past it
+    (src / "agreement" / "PACT.md").write_text("# Branch content\n", encoding="utf-8")
+    _git(src, "commit", "-q", "-am", "branch only")
+    with pytest.raises(SystemExit, match="has a branch named v9.9.9"):
+        _run("v9.9.9", "--repo", str(src), "--dest", str(dest))
+    assert not (dest / "PACT.md").exists()
+
+
 def test_a_symlinked_file_fails_the_check_and_is_never_written_through(upstream, tmp_path):
     source, _, dest = upstream
     _run("v9.9.9", "--repo", source, "--dest", str(dest))
