@@ -442,16 +442,16 @@ export const PACKS: { id: string; label: string; dir: string; rows: { dir: strin
   { id: "compliance", label: "compliance", dir: "acme-compliance-pack", rows: pack("compliance", "mapper", "auditor") },
 ];
 
-/* ── What's new in the release the words describe (garden 12.66.0; DES-CATALOG-002 rev 8 CS3, CS5, CS7) ──
+/* ── What's new: garden 12.67.0 to 12.69.3, from CHANGELOG.md on the v12.69.3 tag (12.68.7 codemod-first and
+   mcp-scaffold --rest, 12.69.0 the domain rulings) ──
    Each: a bold lead, an optional command (code), then the rest; spaces live in the
-   strings, so no build step can fuse a word to the next inline tag. The respond and
-   rework item links to its domain in the catalog (draft is a product command). An item
+   strings, so no build step can fuse a word to the next inline tag. An item
    is cut, never softened, if it did not ship. */
-export const NEW_RELEASE = "12.66";
+export const NEW_RELEASE = "12.69";
 export const NEW_IN: { b: string; code?: string; rest: string; href?: string }[] = [
-  { b: "Reports with sources:", code: "wicked-garden-learn", rest: " has a report mode for wicked-crew’s six report jobs, from research to due diligence: every claim is numbered, cites its source and is re-checked there." },
-  { b: "Respond and rework:", code: "draft", rest: " answers an RFP, RFI or questionnaire from your materials, item by item, or reworks a document: condense, re-audience, generalize, convert or refresh.", href: "#dom-product" },
-  { b: "Phase plugins:", code: "editor-scaffold", rest: " also scaffolds a run plugin: a section in every studio job’s details, drawn from its events, reading only the topics you approve." },
+  { b: "Codemod first:", code: "wicked-garden-codemod-first", rest: " sends upgrade and modernization work through a mechanical transform before any hand edit: count the sites, look for a recipe, try a codemod, then hand-edit only what is left." },
+  { b: "MCP servers with a REST API:", code: "mcp-scaffold", rest: " can also serve every tool as POST /api/tools/<name>, with an OpenAPI 3.1 document, behind the same bearer as the MCP call. MCP-only stays the default." },
+  { b: "Your domain rulings carry over:", code: "wicked-garden-domain", rest: " reads what you ruled on the model view on the next run. A confirmed statement is kept as it stands; a rejected one goes back to the writer with your note." },
 ];
 
 export const G = {

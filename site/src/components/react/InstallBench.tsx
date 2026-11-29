@@ -19,7 +19,8 @@ import { focusFromKey } from "./focusFromKey";
 ============================================================================ */
 
 const DIRECT = [
-  { id: "marketplace", cmd: "claude plugins marketplace add mikeparcewski/wicked-garden", label: "add from marketplace" },
+  // the release catalog installs the release tag; the repo's plain marketplace.json is main (README v12.69.3, #1562)
+  { id: "marketplace", cmd: "claude plugins marketplace add https://raw.githubusercontent.com/mikeparcewski/wicked-garden/main/.claude-plugin/release-marketplace.json", label: "add the release catalog" },
   { id: "install", cmd: "claude plugins install wicked-garden", label: "install the plugin" },
 ] as const;
 

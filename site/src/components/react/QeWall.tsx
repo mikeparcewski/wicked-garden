@@ -145,7 +145,7 @@ export default function QeWall() {
   return (
     <div className="sx sx--qe">
       <Reveal className="sx-title">
-        <p className="kicker sx-kicker qw-kicker"><span className="sx-num">03</span>the qe domain · absorbed wicked-testing</p>{/* historical */}
+        <p className="kicker sx-kicker qw-kicker"><span className="sx-num">03</span>the qe domain</p>
         <h2 className="sx-h2">In acceptance, <span className="sx-key">no agent grades its own homework.</span></h2>
       </Reveal>
       <Reveal className="sx-lead" delay={0.12}>
