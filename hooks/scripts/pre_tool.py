@@ -9,7 +9,7 @@ Dispatches by tool_name from hook payload:
   TaskCreate    → validate event metadata envelope + crew initiative injection
   TaskUpdate    → validate event metadata envelope on updates
   EnterPlanMode → deny and redirect to crew workflow
-  Write / Edit  → MEMORY.md write guard (AGENTS.md writes allowed, synced via PostToolUse)
+  Write / Edit  → MEMORY.md write guard (AGENTS.md writes allowed)
   Bash          → crew gate preflight (phase_manager.py approve calls) +
                   worktree cwd-leak guard (#878, hooks/scripts/worktree_guard.py)
 

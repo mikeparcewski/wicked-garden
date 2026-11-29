@@ -26,6 +26,7 @@ for _p in (str(_REPO / "scripts"), str(_REPO / "hooks" / "scripts")):
         sys.path.insert(0, _p)
 
 import post_tool  # noqa: E402
+from _session import SessionState  # noqa: E402
 
 
 class TestNoInstructionFileSync(unittest.TestCase):
@@ -56,6 +57,14 @@ class TestNoInstructionFileSync(unittest.TestCase):
 
     def test_claude_md_edit_without_agents_md_gets_no_message(self) -> None:
         self.assertEqual(self._edit(".claude/CLAUDE.md"), {"continue": True})
+
+    def test_agents_md_edit_with_claude_md_present_gets_no_message(self) -> None:
+        (self.root / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+        self.assertEqual(self._edit("AGENTS.md"), {"continue": True})
+
+    def test_instruction_file_edit_is_still_marked_stale(self) -> None:
+        self._edit("AGENTS.md")
+        self.assertIn(str(self.root / "AGENTS.md"), SessionState.load().stale_files or [])
 
 
 if __name__ == "__main__":

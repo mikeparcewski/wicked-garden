@@ -2,8 +2,8 @@
 
 The [wicked-pact working agreement](https://github.com/mikeparcewski/wicked-pact/blob/main/agreement/PACT.md)
 applies here. This file says what this repo is, and wins on any conflict with the agreement.
-Claude-Code-only guidance (the `wg-*` dev commands, hook authoring, the auto-memory override)
-is in [`.claude/CLAUDE.md`](.claude/CLAUDE.md).
+Claude-Code-only guidance (the `wg-*` dev commands, the auto-memory override, the AskUserQuestion
+dangerous-mode fallback) is in [`.claude/CLAUDE.md`](.claude/CLAUDE.md).
 
 > **Identity:** see [`ETHOS.md`](ETHOS.md) for what wicked-garden believes / refuses / optimizes for. AGENTS.md is *how*; ETHOS.md is *why*.
 
@@ -134,6 +134,10 @@ Skills use **progressive disclosure**:
 
 ## Hooks
 
+Valid events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `TaskCompleted`, `SubagentStart`, `SubagentStop`, `Stop`, `PreCompact`, `Notification`, `PermissionRequest`, `TeammateIdle`, `SessionEnd`.
+
+Prefer `command` hooks over `prompt`/`agent` (deterministic, testable, no token cost). Use `"async": true` for Stop hooks. Return `{"ok": true}` on success, `{"ok": false, "reason": "..."}` to block. Stdlib-only for Python hook scripts.
+
 **What the hooks actually enforce (keep the README table in step).** Every hook fails open. The only denies are in `hooks/scripts/pre_tool.py`: native `EnterPlanMode` (always), writes to `MEMORY.md` / the auto-memory dir, build-phase writes on a crew project at or above `WG_CHALLENGE_MIN_COMPLEXITY` with no valid challenge artifacts, a `phase_manager.py approve` whose file-based gate preflight fails, a worktree cwd leak, and — only in `strict` mode (default `warn`) — invalid task metadata (`WG_TASK_METADATA`) and the bus-emit lint (`WG_BUS_EMIT_LINT`); plus `prompt_submit.py`'s setup gate, which holds prompts until setup completes. The Stop-time claim sentinel is a nudge, `TaskCompleted` always returns ok, and output governance is advisory. Don't describe a hook as rejecting a false "done" — the gate does that, when it is run.
 
 **The daemon's `/council` endpoint** (`daemon/council.py`) is a single-model synthesis in v0.1 and ignores `cli_list`; the multi-model panel is the `wicked-garden-jam` skill's `council` action. Don't call the endpoint a multi-model panel.
@@ -171,12 +175,25 @@ A skill's text must work wherever it is installed — Claude Code (plugin), Code
 
 wicked-brain retired at Phase 5-S7 — wicked-estate is the engine; the garden `mem`/`search` skills are the agent surface. `~/.wicked-brain` remains on disk as a frozen archive (never write to it). <!-- historical -->
 
-- Use `wicked-garden-mem` `recall`/`answer` instead of Grep/Glob/Agent(Explore) for any open-ended search or conceptual question.
+- Use `wicked-garden-mem` `recall`/`answer` instead of Grep/Glob/Agent(Explore) for any open-ended search or conceptual question (recall-everything = `scope_prefix: ""`).
 - Use `wicked-garden-mem` `store` to capture non-obvious decisions, patterns, gotchas.
 - Use `wicked-garden-mem` `capture` at session end (teardown sweep); `ingest` for documents.
 - Relationship graphs (blast-radius/lineage/hotspots) → `wicked-garden-search`; symbol lookup → the same skill, or `_estate_client.py --readonly search` (no estate MCP is registered on a seat).
 - Never write to or delete `MEMORY.md` files: memories go through `wicked-garden-mem` `store` (it writes to wicked-estate memory). On a read-only seat, `wicked-garden run scripts/mem/estate_memory.py --readonly propose '<text>'` files a pending proposal instead.
 - wicked-estate is the source of truth; the mem skill is its agent surface (FOLD-1, Phase 5-S7).
+
+## Delegation-First Execution
+
+**Always delegate** (to subagents: the Task tool in Claude Code, the host's subagent mechanism elsewhere):
+- Domain-specific work → relevant specialist agent
+- Multi-step (3+ operations) → split into parallel subagent dispatches
+- Review / analysis work → review specialist
+- Parallel-eligible work → multiple Task calls in one message
+
+**Execute inline**:
+- Single-step operations
+- Continuations ("yes", "do it", "looks good")
+- No matching specialist available
 
 ## Code Search
 
