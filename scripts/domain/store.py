@@ -2,8 +2,9 @@
 later run takes from it before any model call. 0 model calls.
 
 **What is written** (through ``wicked-estate write-batch``, one transaction, ``replace`` by key; the store has no delete,
-so a statement, group, follow-up or target that a later run no longer has is re-written with ``status: retired``,
-which every reader skips):
+so a statement, group, follow-up or target that a later run of the same scope, or over the same code, no longer has is
+re-written with ``status: retired``, which every reader skips; another scope's records stay live, so the repo's model
+holds every scope a person mapped (:func:`_covered`)):
 
 - ``business_rule:<statement id>`` on the statement's anchor node. The value is JSON: ``statement`` (the rendered
   text, ``render.py``), ``contract`` (the whole statement as the checker left it: anchor, claims, context, verdicts,
@@ -387,6 +388,13 @@ def live_ruling(prior, subject, ident, target_hash, st=None):
     return r
 
 
+def scope_key(scope):
+    """The scope a person asked for (its words), whatever code it reaches: two runs with the same key are the same
+    scope."""
+    return json.dumps({k: (scope or {})[k] for k in ("intent", "phrases", "description") if k in (scope or {})},
+                      sort_keys=True)
+
+
 def run_row(repo, records, scope_in, scope_hash, run_id, at):
     """The run's own record (DES-C2 §8, F02): the scope it was asked, its hash, the run and when, as
     ``domain_run:<run id>`` on the first target of the scope that has a node, so a later model can say which scope it
@@ -395,13 +403,15 @@ def run_row(repo, records, scope_in, scope_hash, run_id, at):
     if sym is None:
         return None
     scope = {k: scope_in[k] for k in ("intent", "phrases", "description") if k in scope_in}
-    value = dict(scope=scope, scope_hash=scope_hash, run_id=run_id, at=at)
+    # the targets it covered: a later run of the same scope retires their records even where it no longer reaches
+    value = dict(scope=scope, scope_hash=scope_hash, run_id=run_id, at=at, targets=[r["target"] for r in records])
     return dict(op="annotate", symbol=sym, key=f"{RUN}:{run_id}", value=json.dumps(value, sort_keys=True),
                 type=RUN, author=AUTHOR, replace=True)
 
 
-def rows_for(repo, result, records, groups, prose_meta, followup_rows, prior, render, uncited=()):
-    """The annotate rows of one run, and the prior keys it retires. ``render(statement)`` is the statement text."""
+def rows_for(repo, result, records, groups, prose_meta, followup_rows, prior, render, uncited=(), scope_in=None):
+    """The annotate rows of one run over ``scope_in``, and the prior keys it retires (:func:`_covered`).
+    ``render(statement)`` is the statement text."""
     rows, unplaced = [], []
     rec_by_stmt = {sid: r for r in records for sid in r["statements"]}
 
@@ -474,14 +484,74 @@ def rows_for(repo, result, records, groups, prose_meta, followup_rows, prior, re
         if sym:
             add(sym, FOLLOWUP, name, r)
             written[FOLLOWUP].add(name)
+    files, ids = {r["file"] for r in records}, {r["target"] for r in records}
+    mine = scope_key(scope_in) if scope_in is not None else None
     for typ in TYPES:
         for name, v in (prior or {}).get(typ, {}).items():
-            if name in written.get(typ, set()):
+            if name in written.get(typ, set()) or not _covered(prior, files, ids, mine, typ, name, v):
                 continue
             sym = (v.get("_symbol") if isinstance(v, dict) else None) or _prior_symbol(prior, typ, name)
             if sym:
                 add(sym, typ, name, dict(status=RETIRED))
     return rows, unplaced
+
+
+def _covered(prior, files, ids, scope, typ, name, v):
+    """Whether this run may retire prior record ``typ:name`` when it did not write it again (J6 train 21). The record
+    belongs to the targets of its own code: a target to itself, a statement or follow-up to the target it names, a rule
+    group to the targets of the statements it cites. Then:
+
+    1. a target the last run listing it (``domain_run.targets``) ran over this run's ``scope``: this scope's record,
+       retired even where the scope no longer reaches it (its file stopped running the program, its routine was
+       renamed or removed);
+    2. targets no run lists (a store written before garden#1645, or rows written without their run): retired as before;
+    3. otherwise the code: a target by its file, a statement or follow-up by the target it names (one of this run's
+       ``ids``, or a stored target in one of its ``files``: a concern row sits on the copybook line it cites,
+       garden#1548), a group by the files of the statements it cites, and a record none of those place (a scope
+       follow-up) by its node's file. Any other record is another scope's and stays live.
+
+    A record with no node file is one this run wrote itself (``run.stored_after``, before the refresh's write)."""
+    node_file = (prior or {}).get("_files") or {}
+    key = f"{typ}:{name}"
+    if key not in node_file:
+        return True
+    v = v if isinstance(v, dict) else {}
+    targets = (prior or {}).get(TARGET) or {}
+    owner = (prior or {}).get("_owners") or {}
+    scope_of = (prior or {}).get("_scope_of") or {}
+
+    def target_file(t):
+        r = targets.get(t) if isinstance(t, str) else None
+        return r.get("file") if isinstance(r, dict) else owner.get(f"{TARGET}:{t}")
+
+    def contract(sid):
+        c = (((prior or {}).get(RULE) or {}).get(sid) or {}).get("contract")
+        return c if isinstance(c, dict) else {}
+
+    def statement_target(sid):
+        return contract(sid).get("target") or owner.get(f"target_of:{sid}")
+
+    def statement_file(sid):
+        return target_file(statement_target(sid)) or (contract(sid).get("anchor") or {}).get("file") \
+            or owner.get(f"{RULE}:{sid}")
+
+    cites = _group_ids(v.get("group") or {}) if typ == GROUP else []
+    own = {TARGET: [name], FOLLOWUP: [v.get("target")], RULE: [statement_target(name)]}.get(typ) or [
+        statement_target(i) for i in cites]
+    own = {t for t in own if isinstance(t, str)}
+    listed = {scope_of[t] for t in own if t in scope_of}
+    if own and (not listed or scope in listed):
+        return True
+    if typ == TARGET:
+        owners = {v.get("file")}
+    elif typ in (RULE, FOLLOWUP):
+        t = next(iter(own), None)
+        if t in ids:
+            return True
+        owners = {target_file(t)} - {None}
+    else:
+        owners = {statement_file(i) for i in cites} - {None}
+    return bool((owners or {node_file[key]}) & files)
 
 
 def _group_ids(g):
@@ -494,18 +564,54 @@ def _prior_symbol(prior, typ, name):
 
 
 def load_symbols(db, prior):
-    """Record where each prior record lives (its node's symbol id), so a later run can retire it."""
-    prior["_symbols"] = {}
+    """Record where each prior record lives (its node's symbol id and file), so a later run over that file can retire
+    it."""
+    prior["_symbols"], prior["_files"] = {}, {}
     if not db or not os.path.exists(db):
         return prior
     con = sqlite3.connect(f"file:{quote(db)}?mode=ro", uri=True)
     try:
-        for key, data in con.execute(f"select a.key, n.data from annotations a join nodes n on n.symbol = a.node_sym "
-                                     f"where a.type in ({','.join('?' * len(TYPES))})", TYPES):
+        for key, data, f in con.execute(f"select a.key, n.data, n.file from annotations a join nodes n on n.symbol = "
+                                        f"a.node_sym where a.type in ({','.join('?' * len(TYPES))}) order by a.id", TYPES):
             try:
                 prior["_symbols"][key] = json.loads(data)["symbol"]
+                prior["_files"][key] = f
             except (ValueError, KeyError):
                 pass
+    except sqlite3.OperationalError:
+        pass
+    # the file each stored target and statement was made from, from every row, its node there or not: a record shown
+    # elsewhere (a concern row on a copybook) keeps its owner after a re-index drops a renamed routine's node
+    prior["_owners"] = {}
+    try:
+        for key, value, typ in con.execute("select key, value, type from annotations where type in (?, ?) order by id",
+                                           (TARGET, RULE)):
+            try:
+                v = json.loads(value)
+            except ValueError:
+                continue
+            if not isinstance(v, dict):
+                continue
+            c = v.get("contract") if isinstance(v.get("contract"), dict) else {}
+            f = v.get("file") if typ == TARGET else (c.get("anchor") if isinstance(c.get("anchor"), dict) else {}).get("file")
+            if isinstance(f, str):
+                prior["_owners"][key] = f
+            if typ == RULE and isinstance(c.get("target"), str):
+                prior["_owners"][f"target_of:{key.split(':', 1)[1]}"] = c["target"]
+    except sqlite3.OperationalError:
+        pass
+    # the scope that last ran over each target (its run record lists it), its node there or not
+    prior["_scope_of"] = {}
+    try:
+        for (value,) in con.execute("select value from annotations where type = ? order by id", (RUN,)):
+            try:
+                v = json.loads(value)
+            except ValueError:
+                continue
+            if isinstance(v, dict) and isinstance(v.get("targets"), list):
+                for t in v["targets"]:
+                    if isinstance(t, str):
+                        prior["_scope_of"][t] = scope_key(v.get("scope") if isinstance(v.get("scope"), dict) else {})
     except sqlite3.OperationalError:
         pass
     con.close()
