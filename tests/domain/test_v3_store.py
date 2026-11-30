@@ -221,6 +221,10 @@ def test_a_stale_scope_is_refused_before_any_call(tmp_path, monkeypatch):
     assert seats.n == 0
 
 
+def retired_keys(rows):
+    return {r["key"] for r in rows if json.loads(r["value"]) == dict(status=store.RETIRED)}
+
+
 def test_a_record_the_next_run_no_longer_has_is_retired(tmp_path):
     """A run retires a record it no longer has when it covered the record's code: a statement on READ-PARA; a concern
     row on the copybook line it cites, whose target's id the code edit moved; a group withheld whole, stored on the JCL
@@ -253,11 +257,10 @@ def test_a_record_the_next_run_no_longer_has_is_retired(tmp_path):
     old = {f"{typ}:{n}" for typ in (store.RULE, store.FOLLOWUP, store.GROUP) for n in prior[typ]}
     old.add(f"{store.TARGET}:{old_id}")
     assert len(old) == 4
-    retired = lambda rows: {r["key"] for r in rows if json.loads(r["value"]) == dict(status=store.RETIRED)}  # noqa: E731
     # a run over only the JCL leaves all of them (it writes its JCL target again): they are not that run's code
-    assert retired(store.rows_for(repo, dict(statements=[]), [jcl], [], "h", [], prior, str)[0]) == set()
+    assert retired_keys(store.rows_for(repo, dict(statements=[]), [jcl], [], "h", [], prior, str)[0]) == set()
     rows, _ = store.rows_for(repo, dict(statements=[]), [jcl, rec["READ-PARA"]], [], "h", [], prior, str)
-    assert retired(rows) == old
+    assert retired_keys(rows) == old
     fake_write(repo.db, rows)
     after = store.load(repo.db)
     assert not after[store.RULE] and not after[store.FOLLOWUP] and not after[store.GROUP]
@@ -292,9 +295,8 @@ def test_a_removed_routines_records_shown_elsewhere_are_retired_by_the_next_run_
     assert not prior[store.RULE] and not prior[store.TARGET].get(read["id"])
     shown = {f"{typ}:{n}" for typ in (store.FOLLOWUP, store.GROUP) for n in prior[typ]}
     assert len(shown) == 2
-    retired = lambda rows: {r["key"] for r in rows if json.loads(r["value"]) == dict(status=store.RETIRED)}  # noqa: E731
-    assert retired(store.rows_for(repo, dict(statements=[]), [jcl], [], "h", [], prior, str)[0]) == set()
-    assert retired(store.rows_for(repo, dict(statements=[]), [jcl, rec["MAIN-PARA"]], [], "h", [], prior, str)[0]) == shown
+    assert retired_keys(store.rows_for(repo, dict(statements=[]), [jcl], [], "h", [], prior, str)[0]) == set()
+    assert retired_keys(store.rows_for(repo, dict(statements=[]), [jcl, rec["MAIN-PARA"]], [], "h", [], prior, str)[0]) == shown
 
 
 def test_a_run_over_another_scope_keeps_the_first_scopes_records(tmp_path, monkeypatch):
