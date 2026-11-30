@@ -488,16 +488,37 @@ def rows_for(repo, result, records, groups, prose_meta, followup_rows, prior, re
 
 def _covered(prior, files, ids, typ, name, v):
     """Whether this run (the ``files`` and ``ids`` of its targets) covered the code of prior record ``typ:name``, so
-    that it may retire it: the record lives on a node in one of those files, or names one of those targets (a concern
-    row on a copybook line, garden#1548). Any other record is another scope's and stays live (J6 train 21). A record
-    with no node file is one this run wrote itself (``run.stored_after``, before the refresh's write)."""
+    that it may retire it (J6 train 21). The record's own code decides, not where it is shown: a target its file; a
+    statement or follow-up the target it names (a concern row sits on the copybook line it cites, garden#1548), while
+    that target is stored; a rule group the statements it cites (a group withheld whole sits on the scope's first
+    target). Only a record none of those place is judged by the file of the node it lives on (a scope follow-up). A
+    record with no node file is one this run wrote itself (``run.stored_after``, before the refresh's write). Any
+    other record is another scope's and stays live."""
     node_file = (prior or {}).get("_files") or {}
     key = f"{typ}:{name}"
-    if key not in node_file or node_file[key] in files:
+    if key not in node_file:
         return True
     v = v if isinstance(v, dict) else {}
-    target = v.get("target") if typ == FOLLOWUP else (v.get("contract") or {}).get("target") if typ == RULE else name
-    return target in ids
+    targets = (prior or {}).get(TARGET) or {}
+
+    def target_file(t):
+        r = targets.get(t) if isinstance(t, str) else None
+        return r.get("file") if isinstance(r, dict) else None
+
+    def statement_file(sid):
+        c = (((prior or {}).get(RULE) or {}).get(sid) or {}).get("contract") or {}
+        return target_file(c.get("target")) or (c.get("anchor") or {}).get("file") if isinstance(c, dict) else None
+
+    if typ == TARGET:
+        owners = {v.get("file")}
+    elif typ in (RULE, FOLLOWUP):
+        t = v.get("target") if typ == FOLLOWUP else (v.get("contract") or {}).get("target")
+        if t in ids:
+            return True
+        owners = {target_file(t)} if target_file(t) else set()
+    else:
+        owners = {statement_file(i) for i in _group_ids(v.get("group") or {})} - {None}
+    return bool((owners or {node_file[key]}) & files)
 
 
 def _group_ids(g):
