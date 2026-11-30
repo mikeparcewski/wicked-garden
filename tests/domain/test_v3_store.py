@@ -263,6 +263,40 @@ def test_a_record_the_next_run_no_longer_has_is_retired(tmp_path):
     assert not after[store.RULE] and not after[store.FOLLOWUP] and not after[store.GROUP]
 
 
+def test_a_removed_routines_records_shown_elsewhere_are_retired_by_the_next_run_over_its_file(tmp_path):
+    """READ-PARA's concern row sits on the copybook line it cites, and its group withheld whole sits on the JCL. When a
+    re-index drops READ-PARA's node (the routine was renamed or removed), its own target and statement rows are orphans
+    that no reader reads, but the next run over PAYCALC1.cbl still owns those two and retires them; a run over only
+    the JCL does not (J6 train 21, review round 2)."""
+    repo = make_repo(tmp_path, "mini-cobol")
+    S = scope.build_scope(repo, "PAYCALC1")
+    read = next(t for t in S["targets"] if t.get("name") == "READ-PARA")
+    C = batches.plan_batches(repo, S, str(tmp_path / "b"))
+    spans = store._unit_spans(repo)
+    rec = {t.get("name") or t["id"]: store.target_record(repo, t, next(c for c in C["calls"] if t["id"] in c["targets"]),
+                                                         [], [], {}, spans, S["targets"]) for t in S["targets"]}
+    jcl = next(r for r in rec.values() if r["file"] == "app/jcl/PAYJOB.jcl")
+    st = dict(id=read["id"] + "#0", target=read["id"], status="Checked", claims=[],
+              anchor=dict(file=PROG, lines=read["lines"], symbol_id=read["anchor_symbol"]), concerns=[dict(checked="SUPPORTED", text="PAY-AMOUNT can overflow", lines=["app/cpy/PAYREC.cpy:5"])])
+    lookup.use_repo(repo)
+    group = dict(g=1, title="Overtime pay", area="PAYCALC1", kind="business", rule=None, details=[],
+                 withheld=[dict(id="g1.r", layer="group", cites=[st["id"]], reason="unchecked shape")])
+    first, _ = store.rows_for(repo, dict(statements=[st]), [jcl, dict(rec["READ-PARA"], statements=[st["id"]], anchor_symbol=read["anchor_symbol"])], [group],
+                              dict(desc="payroll"), followups.concern_rows([st]), {}, lambda s: "a statement")
+    fake_write(repo.db, first)
+    con = sqlite3.connect(repo.db)
+    con.execute("delete from nodes where json_extract(data, '$.symbol') = ?", (read["anchor_symbol"],))
+    con.commit()
+    con.close()
+    prior = store.load_symbols(repo.db, store.load(repo.db))
+    assert not prior[store.RULE] and not prior[store.TARGET].get(read["id"])
+    shown = {f"{typ}:{n}" for typ in (store.FOLLOWUP, store.GROUP) for n in prior[typ]}
+    assert len(shown) == 2
+    retired = lambda rows: {r["key"] for r in rows if json.loads(r["value"]) == dict(status=store.RETIRED)}  # noqa: E731
+    assert retired(store.rows_for(repo, dict(statements=[]), [jcl], [], "h", [], prior, str)[0]) == set()
+    assert retired(store.rows_for(repo, dict(statements=[]), [jcl, rec["MAIN-PARA"]], [], "h", [], prior, str)[0]) == shown
+
+
 def test_a_run_over_another_scope_keeps_the_first_scopes_records(tmp_path, monkeypatch):
     """J6 train 21: a run retires only the records of the code it covered. A run over BONCALC1 leaves the records a run
     over PAYCALC1 wrote live (it used to retire every prior record it did not write, so the repo's model held only the

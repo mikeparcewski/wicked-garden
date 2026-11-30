@@ -501,13 +501,17 @@ def _covered(prior, files, ids, typ, name, v):
     v = v if isinstance(v, dict) else {}
     targets = (prior or {}).get(TARGET) or {}
 
+    owner = (prior or {}).get("_owners") or {}
+
     def target_file(t):
         r = targets.get(t) if isinstance(t, str) else None
-        return r.get("file") if isinstance(r, dict) else None
+        return r.get("file") if isinstance(r, dict) else owner.get(f"{TARGET}:{t}")
 
     def statement_file(sid):
         c = (((prior or {}).get(RULE) or {}).get(sid) or {}).get("contract") or {}
-        return target_file(c.get("target")) or (c.get("anchor") or {}).get("file") if isinstance(c, dict) else None
+        if not isinstance(c, dict) or not c:
+            return owner.get(f"{RULE}:{sid}")
+        return target_file(c.get("target")) or (c.get("anchor") or {}).get("file")
 
     if typ == TARGET:
         owners = {v.get("file")}
@@ -545,6 +549,24 @@ def load_symbols(db, prior):
                 prior["_files"][key] = f
             except (ValueError, KeyError):
                 pass
+    except sqlite3.OperationalError:
+        pass
+    # the file each stored target and statement was made from, from every row, its node there or not: a record shown
+    # elsewhere (a concern row on a copybook) keeps its owner after a re-index drops a renamed routine's node
+    prior["_owners"] = {}
+    try:
+        for key, value, typ in con.execute("select key, value, type from annotations where type in (?, ?) order by id",
+                                           (TARGET, RULE)):
+            try:
+                v = json.loads(value)
+            except ValueError:
+                continue
+            if not isinstance(v, dict):
+                continue
+            c = v.get("contract") if isinstance(v.get("contract"), dict) else {}
+            f = v.get("file") if typ == TARGET else (c.get("anchor") if isinstance(c.get("anchor"), dict) else {}).get("file")
+            if isinstance(f, str):
+                prior["_owners"][key] = f
     except sqlite3.OperationalError:
         pass
     con.close()

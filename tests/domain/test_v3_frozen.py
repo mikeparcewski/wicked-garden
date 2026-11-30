@@ -76,7 +76,7 @@ HOST_PIN = {
     "run.py": "f566b5444a2dd498d0f17b62991fb94b9c2a9614eaac33bce3ffd3967e4850fc",
     "scope.py": "95c476e1c154fad7f7bd03b7cc4f1f81c60772ab44930d60a1fd1b86f282bc42",
     "scope_config.json": "6dfd5940bb3750adf4a3f1742b57571bb66b52a809ce2fbc7031e95a198f8c49",
-    "store.py": "51897eb1d11b0724918a193ee1337f163efe546ab5fe41b0cbed75117eca4dbb",
+    "store.py": "5ce2ac464494f42da7f02ced0079dc7e7690b02c4f8572f198ecddf1271869c4",
     "union.py": "c1a4e4efb3d7492868cb55321b0c9d901f7cb3e1fcffc02e8fdb57bbc2a60230",
 }
 # garden#1625: the host code that decides what the prose says, pinned with the store.PROSE_HOST it was last judged
