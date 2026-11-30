@@ -3,7 +3,7 @@ import { expectRevealed, expectStageSettled, hydrated } from './utils';
 
 /**
  * The qe-domain bands — the mechanics absorbed from the retired
- * wicked-testing site (wt.wickedagile.com redirects to /#qe):
+ * wicked-testing site (now unpublished):
  *   1. the reveal-reviewer flip — a self-graded PASS sent to an independent
  *      reviewer comes back contradicted (QeWall's report card),
  *   2. the acceptance-wall role-lighting — click Writer/Executor/Reviewer to
