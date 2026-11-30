@@ -2,9 +2,26 @@
 
 ## [Unreleased]
 
+## [12.70.0] — 2026-11-30
+
+Release on the train-22 cut ed9eec99, carrying 5 PRs since 12.69.3: #1640, #1641, #1643, #1644, #1646. Minor, not patch: #1641 adds the vendored working agreement to governed units and #1640 removes a hook message. The #1641 entry was already under [Unreleased]; the others were written from each PR's description (#1644 changes only the site, so it has no entry).
+
 ### Added
 
-- Governed worker: every governed unit now follows the shared working agreement (wicked-pact v0.1.0), vendored byte for byte at `skills/governed-worker/vendor/wicked-pact/` so it rides the crew snapshot and every skills-only install. The skill keeps only the governed-run rules; a governed unit does not run the agreement's own check, because the run's evaluator is that independent reviewer. `scripts/ci/sync_pact.py <tag>` re-vendors a release, and CI runs `sync_pact.py --check` against the pinned tag. The rule provenance table moved to the skill's `refs/provenance.md`.
+- Governed worker: every governed unit now follows the shared working agreement (wicked-pact v0.1.0), vendored byte for byte at `skills/governed-worker/vendor/wicked-pact/` so it rides the crew snapshot and every skills-only install. The skill keeps only the governed-run rules; a governed unit does not run the agreement's own check, because the run's evaluator is that independent reviewer. `scripts/ci/sync_pact.py <tag>` re-vendors a release, and CI runs `sync_pact.py --check` against the pinned tag. The rule provenance table moved to the skill's `refs/provenance.md` (#1641).
+
+### Changed
+
+- Agent instructions: the repo's root `AGENTS.md` is its one agent-instruction file (the guidance that lived in `.claude/CLAUDE.md` moved there); a root `CLAUDE.md` holds the single line `@AGENTS.md` so Claude Code loads it, and `.claude/CLAUDE.md` keeps only the Claude-Code-only notes (#1640).
+
+### Removed
+
+- Hooks: the post-tool message "[Sync] AGENTS.md was updated but CLAUDE.md does not exist yet. Create CLAUDE.md ..." and its once-per-session latch. Older session state files still load (#1640).
+
+### Fixed
+
+- Setup: step 6.5 is now `wicked-garden run scripts/setup/onboarding.py inject-hint`. When a project keeps its instructions in `AGENTS.md` and has no root `CLAUDE.md`, the `.claude/CLAUDE.md` it creates (or one an earlier setup created) starts with an import of `../AGENTS.md`, so Claude Code still loads the project's `AGENTS.md`. A user's own CLAUDE.md only gets the hint appended, as before; existing bytes, mode and symlinks are kept. A file holding only the `# Project Instructions` header takes two runs (W2) (garden#1642, #1643).
+- Domain: a run retires only the records of the code it covered (or of targets its own scope's last run listed). A second scoped run over other programs no longer takes the first scope's statements, targets, rule groups and follow-ups out of the repo's model. The first run on a store written before this change still retires every record it does not cover, as before; from then on each scope's records are kept. Coverage is per file, so two scopes that map different functions of one large file still retire each other's records (garden#1645, #1646).
 
 ## [12.69.3] — 2026-11-28
 
