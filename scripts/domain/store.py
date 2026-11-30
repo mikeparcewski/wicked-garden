@@ -2,8 +2,9 @@
 later run takes from it before any model call. 0 model calls.
 
 **What is written** (through ``wicked-estate write-batch``, one transaction, ``replace`` by key; the store has no delete,
-so a statement, group, follow-up or target that a later run no longer has is re-written with ``status: retired``,
-which every reader skips):
+so a statement, group, follow-up or target that a later run over the same code no longer has is re-written with
+``status: retired``, which every reader skips; a record on a file the run's targets do not cover is another scope's and
+stays live, so the repo's model holds every scope a person mapped):
 
 - ``business_rule:<statement id>`` on the statement's anchor node. The value is JSON: ``statement`` (the rendered
   text, ``render.py``), ``contract`` (the whole statement as the checker left it: anchor, claims, context, verdicts,
@@ -474,14 +475,29 @@ def rows_for(repo, result, records, groups, prose_meta, followup_rows, prior, re
         if sym:
             add(sym, FOLLOWUP, name, r)
             written[FOLLOWUP].add(name)
+    files, ids = {r["file"] for r in records}, {r["target"] for r in records}
     for typ in TYPES:
         for name, v in (prior or {}).get(typ, {}).items():
-            if name in written.get(typ, set()):
+            if name in written.get(typ, set()) or not _covered(prior, files, ids, typ, name, v):
                 continue
             sym = (v.get("_symbol") if isinstance(v, dict) else None) or _prior_symbol(prior, typ, name)
             if sym:
                 add(sym, typ, name, dict(status=RETIRED))
     return rows, unplaced
+
+
+def _covered(prior, files, ids, typ, name, v):
+    """Whether this run (the ``files`` and ``ids`` of its targets) covered the code of prior record ``typ:name``, so
+    that it may retire it: the record lives on a node in one of those files, or names one of those targets (a concern
+    row on a copybook line, garden#1548). Any other record is another scope's and stays live (J6 train 21). A record
+    with no node file is one this run wrote itself (``run.stored_after``, before the refresh's write)."""
+    node_file = (prior or {}).get("_files") or {}
+    key = f"{typ}:{name}"
+    if key not in node_file or node_file[key] in files:
+        return True
+    v = v if isinstance(v, dict) else {}
+    target = v.get("target") if typ == FOLLOWUP else (v.get("contract") or {}).get("target") if typ == RULE else name
+    return target in ids
 
 
 def _group_ids(g):
@@ -494,16 +510,18 @@ def _prior_symbol(prior, typ, name):
 
 
 def load_symbols(db, prior):
-    """Record where each prior record lives (its node's symbol id), so a later run can retire it."""
-    prior["_symbols"] = {}
+    """Record where each prior record lives (its node's symbol id and file), so a later run over that file can retire
+    it."""
+    prior["_symbols"], prior["_files"] = {}, {}
     if not db or not os.path.exists(db):
         return prior
     con = sqlite3.connect(f"file:{quote(db)}?mode=ro", uri=True)
     try:
-        for key, data in con.execute(f"select a.key, n.data from annotations a join nodes n on n.symbol = a.node_sym "
-                                     f"where a.type in ({','.join('?' * len(TYPES))})", TYPES):
+        for key, data, f in con.execute(f"select a.key, n.data, n.file from annotations a join nodes n on n.symbol = "
+                                        f"a.node_sym where a.type in ({','.join('?' * len(TYPES))}) order by a.id", TYPES):
             try:
                 prior["_symbols"][key] = json.loads(data)["symbol"]
+                prior["_files"][key] = f
             except (ValueError, KeyError):
                 pass
     except sqlite3.OperationalError:

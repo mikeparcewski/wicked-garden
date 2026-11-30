@@ -15,7 +15,7 @@ import subprocess
 
 import pytest
 
-from domain import batches, graph, model_calls, run, scope, store
+from domain import batches, followups, graph, lookup, model_calls, run, scope, store
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures", "v3")
 PROG = "app/cbl/PAYCALC1.cbl"
@@ -222,18 +222,36 @@ def test_a_stale_scope_is_refused_before_any_call(tmp_path, monkeypatch):
 
 
 def test_a_record_the_next_run_no_longer_has_is_retired(tmp_path):
+    """A run over the code a record lives on, or over the target it names, retires the record when the run no longer
+    has it; a run over other code leaves it (J6 train 21)."""
     repo = make_repo(tmp_path, "mini-cobol")
     S = scope.build_scope(repo, "PAYCALC1")
-    sym = next(t["anchor_symbol"] for t in S["targets"] if t.get("name") == "READ-PARA")
-    fake_write(repo.db, [dict(op="annotate", symbol=sym, key="business_rule:old#0", value=json.dumps(dict(status="Checked")),
-                              type=store.RULE, replace=True)])
+    read = next(t for t in S["targets"] if t.get("name") == "READ-PARA")
+    C = batches.plan_batches(repo, S, str(tmp_path / "b"))
+    spans = store._unit_spans(repo)
+    rec = {t.get("name") or t["id"]: store.target_record(repo, t, next(c for c in C["calls"] if t["id"] in c["targets"]),
+                                                         [], [], {}, spans, S["targets"]) for t in S["targets"]}
+    jcl = next(r for r in rec.values() if r["file"] == "app/jcl/PAYJOB.jcl")
+    # a statement on READ-PARA's node, and a concern row on the copybook line it names (followups.concern_rows' shape)
+    lookup.use_repo(repo)
+    concern = followups.concern_rows([dict(id=read["id"] + "#0", target=read["id"], status="Checked", claims=[],
+                                           anchor=dict(file=PROG, lines=read["lines"]), concerns=[dict(
+                                               checked="SUPPORTED", text="PAY-AMOUNT can overflow", lines=["app/cpy/PAYREC.cpy:5"])])])
+    assert concern[0]["where"]["file"] == "app/cpy/PAYREC.cpy"
+    first, _ = store.rows_for(repo, dict(statements=[]), [], [], "h", concern, {}, str)
+    fake_write(repo.db, first + [dict(op="annotate", symbol=read["anchor_symbol"], key="business_rule:old#0",
+                                      value=json.dumps(dict(status="Checked")), type=store.RULE, replace=True)])
     prior = store.load_symbols(repo.db, store.load(repo.db))
-    assert "old#0" in prior[store.RULE]
-    rows, _ = store.rows_for(repo, dict(statements=[]), [], [], "h", [], prior, str)
-    assert rows == [dict(op="annotate", symbol=sym, key="business_rule:old#0", value=json.dumps(dict(status="retired")),
-                         type=store.RULE, author=store.AUTHOR, replace=True)]
+    assert "old#0" in prior[store.RULE] and len(prior[store.FOLLOWUP]) == 1
+    old = {f"{typ}:{n}" for typ in (store.RULE, store.FOLLOWUP) for n in prior[typ]}
+    retired = lambda rows: {r["key"] for r in rows if json.loads(r["value"]) == dict(status=store.RETIRED)}  # noqa: E731
+    # a run over another file (here only the JCL) leaves both: they are not that run's code
+    assert retired(store.rows_for(repo, dict(statements=[]), [jcl], [], "h", [], prior, str)[0]) == set()
+    rows, _ = store.rows_for(repo, dict(statements=[]), [rec["READ-PARA"]], [], "h", [], prior, str)
+    assert retired(rows) == old
     fake_write(repo.db, rows)
-    assert "old#0" not in store.load(repo.db)[store.RULE]
+    after = store.load(repo.db)
+    assert not after[store.RULE] and not after[store.FOLLOWUP]
 
 
 def test_a_run_over_another_scope_keeps_the_first_scopes_records(tmp_path, monkeypatch):

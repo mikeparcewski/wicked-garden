@@ -73,10 +73,10 @@ HOST_PIN = {
     "r_stage.py": "f3ab2028650c236e99002fa5a5547eb40cac8105fdae5336c867c2ba8879689b",
     "reach.py": "52861ef241e965193704c9bf9f39674e3c362df937b6a1deb46df7223e8d7ab8",
     "render.py": "17335e132b454b675b55f2ba0630a4da50d1e4f19443cf2d4a02ed924cf7b310",
-    "run.py": "0ed8b9ed8be99877b3fd953cf8799ac617715f478750e3e8c76d007eba77d462",
+    "run.py": "f566b5444a2dd498d0f17b62991fb94b9c2a9614eaac33bce3ffd3967e4850fc",
     "scope.py": "95c476e1c154fad7f7bd03b7cc4f1f81c60772ab44930d60a1fd1b86f282bc42",
     "scope_config.json": "6dfd5940bb3750adf4a3f1742b57571bb66b52a809ce2fbc7031e95a198f8c49",
-    "store.py": "56ef34b99183e1dcb3ff1884c4d9c3193621a44bb40c38a332d8579f4c0c6c20",
+    "store.py": "b3c9c62b955a07bd626ce71b7dcb786f6f9c76c0351151a54703cc244c0d8a58",
     "union.py": "c1a4e4efb3d7492868cb55321b0c9d901f7cb3e1fcffc02e8fdb57bbc2a60230",
 }
 # garden#1625: the host code that decides what the prose says, pinned with the store.PROSE_HOST it was last judged

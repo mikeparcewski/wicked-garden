@@ -451,16 +451,23 @@ def worse(tid, old, new):
 
 
 def stored_after(prior, rows):
-    """The store as a run's write left it, built from the rows it wrote (DES-1613: never read back): ``store.rows_for``
-    retires every prior record of :data:`store.TYPES` it does not write, so those types hold the rows it wrote."""
-    after = dict(prior, **{t: {} for t in store.TYPES}, _symbols=dict(prior.get("_symbols") or {}))
+    """The store as a run's write left it, built from the rows it wrote (DES-1613: never read back): the prior records
+    with the rows applied. ``store.rows_for`` retires the prior records on the files this run covered that it does not
+    write, so those hold the rows it wrote; another scope's records stay as they were. A row this run wrote loses its
+    prior node file, so the refresh's write may retire it (``store.rows_for``)."""
+    after = dict(prior, **{t: dict(prior.get(t) or {}) for t in store.TYPES}, _symbols=dict(prior.get("_symbols") or {}),
+                 _files=dict(prior.get("_files") or {}))
     for r in rows:
         if r.get("type") not in store.TYPES:
             continue
         v = json.loads(r["value"])
+        name = r["key"].split(":", 1)[1]
         after["_symbols"][r["key"]] = r["symbol"]
-        if not (isinstance(v, dict) and v.get("status") == store.RETIRED):
-            after[r["type"]][r["key"].split(":", 1)[1]] = v
+        after["_files"].pop(r["key"], None)
+        if isinstance(v, dict) and v.get("status") == store.RETIRED:
+            after[r["type"]].pop(name, None)
+        else:
+            after[r["type"]][name] = v
     return after
 
 
