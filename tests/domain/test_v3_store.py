@@ -335,6 +335,60 @@ def test_a_run_over_another_scope_keeps_the_first_scopes_records(tmp_path, monke
         assert {k: after[typ].get(k) for k in model_b[typ]} == model_b[typ], f"the re-run over PAYCALC1 retired run B's {typ}"
 
 
+def test_a_rerun_retires_the_records_of_a_file_its_scope_no_longer_reaches(tmp_path, monkeypatch):
+    """R-B on garden#1646: PAYJOB.jcl stops running PAYCALC1, so the PAYCALC1 scope no longer reaches it. The re-run of
+    that scope retires the records it left on PAYJOB.jcl: the JCL rule seeded through rows_for (as the review's repro
+    did, with no run record) and one on a target its own last run listed. Once BONCALC1's scope writes PAYJOB.jcl, that
+    scope owns it, and a later PAYCALC1 re-run leaves it live."""
+    repo = make_repo(tmp_path, "two-cobol")
+    job = "app/jcl/PAYJOB.jcl"
+    seats = FakeSeats(dict(targets=[]))
+    monkeypatch.setattr(model_calls, "claude", seats.claude)
+    monkeypatch.setattr(model_calls, "codex", seats.codex)
+    scope_a, scope_b = dict(intent="PAYCALC1", description="payroll"), dict(intent="BONCALC1", description="bonus")
+
+    def go(scope_in, out):
+        seats.S = scope.build_scope(graph.Repo(repo.root, repo.db), scope_in["intent"])
+        return run.run(repo.root, repo.db, scope_in, str(tmp_path / out), log=lambda s: None, write=fake_write)[0]
+
+    A = scope.build_scope(repo, "PAYCALC1")
+    step = next(t for t in A["targets"] if t["file"] == job and t.get("name") == "STEP1")
+    C = batches.plan_batches(repo, A, str(tmp_path / "b"))
+
+    def jcl_rule(sid):
+        st = dict(id=sid, target=step["id"], status="Checked",
+                  anchor=dict(file=job, lines=step["lines"], symbol_id=step["anchor_symbol"]),
+                  claims=[dict(i=0, type="condition", text="a previous return code is greater than four", lines=[f"{job}:2"]),
+                          dict(i=1, type="effect", text="skip the payroll step", when=[0], lines=[f"{job}:2"])])
+        rec = store.target_record(repo, step, next(c for c in C["calls"] if step["id"] in c["targets"]), [st], [], {},
+                                  store._unit_spans(repo), A["targets"])
+        return store.rows_for(repo, dict(statements=[st]), [dict(rec, anchor_symbol=step["anchor_symbol"])], [], {}, [], {},
+                              lambda s: "Skip the payroll step if a previous return code exceeds four.")[0]
+
+    # the review's repro: a JCL rule written through rows_for alone, then the program the step runs changes
+    fake_write(repo.db, [r for r in jcl_rule(step["id"] + "#0") if r["type"] == store.RULE])
+    edit(repo, job, lambda L: [x.replace(b"PGM=PAYCALC1", b"PGM=BONCALC1") for x in L])
+    assert job not in scope.build_scope(graph.Repo(repo.root, repo.db), "PAYCALC1")["target_files"]
+    go(scope_a, "a1")
+    assert step["id"] + "#0" not in store.load(repo.db)[store.RULE], "the re-run kept a rule on code its scope left"
+    # the same through the product route: the scope's run lists PAYJOB.jcl's targets, a rule sits on one of them
+    edit(repo, job, lambda L: [x.replace(b"PGM=BONCALC1", b"PGM=PAYCALC1") for x in L])
+    go(scope_a, "a2")
+    assert step["id"] in store.load(repo.db)[store.TARGET]
+    fake_write(repo.db, [r for r in jcl_rule(step["id"] + "#1") if r["type"] == store.RULE])
+    edit(repo, job, lambda L: [x.replace(b"PGM=PAYCALC1", b"PGM=BONCALC1") for x in L])
+    go(scope_a, "a3")
+    live = store.load(repo.db)
+    assert step["id"] + "#1" not in live[store.RULE] and step["id"] not in live[store.TARGET]
+    assert {r["file"] for r in live[store.TARGET].values()} == {PROG}
+    # BONCALC1's scope now reaches PAYJOB.jcl and writes it: it owns it, so a PAYCALC1 re-run leaves it
+    go(scope_b, "b1")
+    owned = {k: v for k, v in store.load(repo.db)[store.TARGET].items() if v["file"] == job}
+    assert owned
+    go(scope_a, "a4")
+    assert {k: v for k, v in store.load(repo.db)[store.TARGET].items() if v["file"] == job} == owned
+
+
 @pytest.mark.skipif(shutil.which("wicked-estate") is None, reason="wicked-estate is not installed")
 def test_the_real_writer_round_trips_a_run(tmp_path, monkeypatch):
     """The real route: a store `wicked-estate index` made, a run written by `wicked-estate write-batch`, read back."""
