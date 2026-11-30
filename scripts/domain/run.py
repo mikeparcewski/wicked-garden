@@ -608,7 +608,7 @@ def _assemble(repo, S, C, R, ruled, earlier, prior, scope_in, root, out_dir, cal
         + (" · reused" if prose_reused else ""))
     fu = followups.followups(repo, S, R)
     rows, unplaced = store.rows_for(repo, dict(statements=live), records, groups, pmeta, fu, prior,
-                                    lambda s: render(extract.shown(s), s.get("name")), uncited=uncited)
+                                    lambda s: render(extract.shown(s), s.get("name")), uncited=uncited, scope_in=scope_in)
     run_id = os.environ.get("WICKED_RUN_ID") or os.path.basename(os.path.normpath(out_dir))
     own = store.run_row(repo, records, scope_in, S["scope_hash"], run_id, int(time.time()))
     if own is None:

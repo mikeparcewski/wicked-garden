@@ -251,14 +251,16 @@ def test_a_record_the_next_run_no_longer_has_is_retired(tmp_path):
                  withheld=[dict(id="g1.r", layer="group", cites=[st["id"]], reason="unchecked shape")])
     first, _ = store.rows_for(repo, dict(statements=[st]), [jcl, before], [group], dict(desc="payroll"), concern, {},
                               lambda s: "a statement")
-    fake_write(repo.db, first)
+    # with that run's own record, as run._assemble writes it: it lists the targets the PAYCALC1 scope ran over
+    fake_write(repo.db, first + [store.run_row(repo, [jcl, before], dict(intent="PAYCALC1"), "h", "r1", 1)])
     prior = store.load_symbols(repo.db, store.load(repo.db))
     assert prior["_files"][f"{store.GROUP}:{next(iter(prior[store.GROUP]))}"] == "app/jcl/PAYJOB.jcl"
     old = {f"{typ}:{n}" for typ in (store.RULE, store.FOLLOWUP, store.GROUP) for n in prior[typ]}
     old.add(f"{store.TARGET}:{old_id}")
     assert len(old) == 4
     # a run over only the JCL leaves all of them (it writes its JCL target again): they are not that run's code
-    assert retired_keys(store.rows_for(repo, dict(statements=[]), [jcl], [], "h", [], prior, str)[0]) == set()
+    assert retired_keys(store.rows_for(repo, dict(statements=[]), [jcl], [], "h", [], prior, str,
+                                       scope_in=dict(intent="PAYJOB"))[0]) == set()
     rows, _ = store.rows_for(repo, dict(statements=[]), [jcl, rec["READ-PARA"]], [], "h", [], prior, str)
     assert retired_keys(rows) == old
     fake_write(repo.db, rows)
@@ -286,7 +288,7 @@ def test_a_removed_routines_records_shown_elsewhere_are_retired_by_the_next_run_
                  withheld=[dict(id="g1.r", layer="group", cites=[st["id"]], reason="unchecked shape")])
     first, _ = store.rows_for(repo, dict(statements=[st]), [jcl, dict(rec["READ-PARA"], statements=[st["id"]], anchor_symbol=read["anchor_symbol"])], [group],
                               dict(desc="payroll"), followups.concern_rows([st]), {}, lambda s: "a statement")
-    fake_write(repo.db, first)
+    fake_write(repo.db, first + [store.run_row(repo, [jcl, rec["READ-PARA"]], dict(intent="PAYCALC1"), "h", "r1", 1)])
     con = sqlite3.connect(repo.db)
     con.execute("delete from nodes where json_extract(data, '$.symbol') = ?", (read["anchor_symbol"],))
     con.commit()
@@ -295,7 +297,8 @@ def test_a_removed_routines_records_shown_elsewhere_are_retired_by_the_next_run_
     assert not prior[store.RULE] and not prior[store.TARGET].get(read["id"])
     shown = {f"{typ}:{n}" for typ in (store.FOLLOWUP, store.GROUP) for n in prior[typ]}
     assert len(shown) == 2
-    assert retired_keys(store.rows_for(repo, dict(statements=[]), [jcl], [], "h", [], prior, str)[0]) == set()
+    assert retired_keys(store.rows_for(repo, dict(statements=[]), [jcl], [], "h", [], prior, str,
+                                       scope_in=dict(intent="PAYJOB"))[0]) == set()
     assert retired_keys(store.rows_for(repo, dict(statements=[]), [jcl, rec["MAIN-PARA"]], [], "h", [], prior, str)[0]) == shown
 
 
