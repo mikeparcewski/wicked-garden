@@ -135,6 +135,10 @@ def test_whitespace_inside_a_literal_of_a_cited_definition_is_never_reused(tmp_p
 
 
 # ---------------- a whole run, twice ----------------
+# the paragraph of each program that decides pay, and its overtime limit (fixtures/v3 mini-cobol and two-cobol)
+PAY_PARAS = {"READ-PARA": "40", "BONUS-PARA": "50"}
+
+
 class FakeSeats:
     """Answers each step as a writer and a checker would, in their output shapes, and counts the calls."""
 
@@ -148,11 +152,12 @@ class FakeSeats:
             for t in self.S["targets"]:
                 if f'"target": "{t["id"]}"' not in prompt:
                     continue
-                if t.get("name") == "READ-PARA":
-                    out.append(dict(target=t["id"], not_rules=[], statements=[dict(anchor=dict(file=PROG, lines=t["lines"]), claims=[
-                        dict(i=0, type="condition", text="`PAY-HOURS > 40`", lines=[f"{PROG}:24"]),
-                        dict(i=1, type="effect", text="`PAY-AMOUNT` gets the overtime rate", when=[0], lines=[f"{PROG}:25-26"]),
-                        dict(i=2, type="else", text="`PAY-AMOUNT` is `PAY-RATE * PAY-HOURS`", lines=[f"{PROG}:27-28"])])]))
+                if t.get("name") in PAY_PARAS:
+                    f, limit = t["file"], PAY_PARAS[t["name"]]
+                    out.append(dict(target=t["id"], not_rules=[], statements=[dict(anchor=dict(file=f, lines=t["lines"]), claims=[
+                        dict(i=0, type="condition", text=f"`PAY-HOURS > {limit}`", lines=[f"{f}:24"]),
+                        dict(i=1, type="effect", text="`PAY-AMOUNT` gets the overtime rate", when=[0], lines=[f"{f}:25-26"]),
+                        dict(i=2, type="else", text="`PAY-AMOUNT` is `PAY-RATE * PAY-HOURS`", lines=[f"{f}:27-28"])])]))
                 else:
                     a, b = t["lines"]
                     out.append(dict(target=t["id"], statements=[], not_rules=[dict(lines=f"{t['file']}:{a}-{b}", reason="control-only")]))
@@ -229,6 +234,42 @@ def test_a_record_the_next_run_no_longer_has_is_retired(tmp_path):
                          type=store.RULE, author=store.AUTHOR, replace=True)]
     fake_write(repo.db, rows)
     assert "old#0" not in store.load(repo.db)[store.RULE]
+
+
+def test_a_run_over_another_scope_keeps_the_first_scopes_records(tmp_path, monkeypatch):
+    """J6 train 21: a run retires only the records of the code it covered. A run over BONCALC1 leaves the records a run
+    over PAYCALC1 wrote live (it used to retire every prior record it did not write, so the repo's model held only the
+    last scope), and a re-run over PAYCALC1 still retires what that scope no longer has."""
+    repo = make_repo(tmp_path, "two-cobol")
+    A, B = scope.build_scope(repo, "PAYCALC1"), scope.build_scope(repo, "BONCALC1")
+    assert A["target_files"] and B["target_files"] and not set(A["target_files"]) & set(B["target_files"])
+    seats = FakeSeats(dict(targets=A["targets"] + B["targets"]))
+    monkeypatch.setattr(model_calls, "claude", seats.claude)
+    monkeypatch.setattr(model_calls, "codex", seats.codex)
+    scope_a, scope_b = dict(intent="PAYCALC1", description="payroll"), dict(intent="BONCALC1", description="bonus")
+    run.run(repo.root, repo.db, scope_a, str(tmp_path / "a1"), log=lambda s: None, write=fake_write)
+    model_a = stored(repo.db)
+    assert model_a[store.RULE] and model_a[store.TARGET] and model_a[store.GROUP]
+    run.run(repo.root, repo.db, scope_b, str(tmp_path / "b1"), log=lambda s: None, write=fake_write)
+    both = stored(repo.db)
+    for typ in store.TYPES:
+        assert {k: both[typ].get(k) for k in model_a[typ]} == model_a[typ], f"run B retired run A's {typ} records"
+    assert {r["target"] for r in both[store.TARGET].values()} == {t["id"] for t in A["targets"] + B["targets"]}
+    files = {f: sum(r["file"] == f for r in both[store.TARGET].values()) for f in A["target_files"] + B["target_files"]}
+    assert all(files.values()), files
+    model_b = {t: {k: v for k, v in both[t].items() if k not in model_a[t]} for t in store.TYPES}
+    # a record PAYCALC1's code no longer has (here: a statement the writer no longer states) goes on the next run over it
+    sym = next(t["anchor_symbol"] for t in A["targets"] if t.get("name") == "READ-PARA")
+    fake_write(repo.db, [dict(op="annotate", symbol=sym, key="business_rule:gone#0", value=json.dumps(dict(status="Checked")),
+                              type=store.RULE, replace=True)])
+    seats.n = 0
+    again, _, _, _ = run.run(repo.root, repo.db, scope_a, str(tmp_path / "a2"), log=lambda s: None, write=fake_write)
+    assert seats.n == 0 and again["model_calls"] == 0, again
+    after = stored(repo.db)
+    assert "gone#0" not in after[store.RULE]
+    for typ in store.TYPES:
+        assert {k: after[typ].get(k) for k in model_a[typ]} == model_a[typ], f"the re-run over PAYCALC1 changed its {typ}"
+        assert {k: after[typ].get(k) for k in model_b[typ]} == model_b[typ], f"the re-run over PAYCALC1 retired run B's {typ}"
 
 
 @pytest.mark.skipif(shutil.which("wicked-estate") is None, reason="wicked-estate is not installed")
