@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [12.71.0] — 2026-12-05
+
+Release on the train-27 cut 6decf112, carrying 2 PRs since 12.70.0: #1650, #1655. Minor, not patch: #1655 lets `patch.py`
+generate patches on a container seat, which it refused before. It needs wicked-crew 0.26.0 (the broker relays `ExportScope`)
+and wicked-estate 0.39.0 (the tool) on the daemon; an older estate lacks the tool, and the seat path then refuses (exit 3, nothing generated), as it does for any
+estate error. #1650 updates
+the GitHub Actions pins only.
+
 ### Added
 
 - Patch on a container seat (#1652): `patch.py` `plan`, `add-field`, `rename` and `remove` with no `--db`, on a seat with `WICKED_ESTATE_BROKER` set, read exactly their own scope through crew's broker (estate's `ExportScope`), checked against the tree's HEAD. They produce the patches the host path produces from the whole store. A stale, re-indexing, oversized, redacted or relay-altered scope, a dirty tree, or a run from outside the repo root prints the reason, exits 3 and generates nothing. `estate_db.py` on a container seat now names this path instead of a hand edit. The host path is unchanged.
