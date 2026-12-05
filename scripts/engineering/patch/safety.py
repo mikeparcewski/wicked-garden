@@ -225,10 +225,12 @@ class TransactionalApplicator:
     Apply patches transactionally with rollback on failure.
 
     Uses file-level backups to ensure atomicity:
-    1. Backup all files before modification
-    2. Apply all patches
-    3. On failure: restore all backups
-    4. On success: delete all backups
+    1. Patch every file in memory, checking each replaced range still holds the patch's old text;
+       any mismatch refuses the whole set before a byte is written (wicked-garden#1654)
+    2. Backup all files before modification
+    3. Write the patched files
+    4. On failure: restore all backups
+    5. On success: delete all backups
     """
 
     def __init__(self, patches: List["Patch"]):
@@ -257,17 +259,29 @@ class TransactionalApplicator:
         files_modified = []
         files_failed = []
 
+        # Step 1: every file patched in memory; a moved or edited file refuses the set unwritten.
+        planned: Dict[str, str] = {}
+        for file_path, file_patches in self._group_by_file().items():
+            try:
+                planned[file_path] = self._patched_text(file_path, file_patches)
+            except (SafetyError, OSError, UnicodeDecodeError) as e:
+                return ApplyResult(
+                    success=False,
+                    files_modified=[],
+                    files_failed=[file_path],
+                    error=f"{e}; nothing was written",
+                    rolled_back=False,
+                )
+
         try:
-            # Step 1: Create backups
+            # Step 2: Create backups
             self._create_backups()
 
-            # Step 2: Group patches by file
-            patches_by_file = self._group_by_file()
-
-            # Step 3: Apply patches to each file
-            for file_path, file_patches in patches_by_file.items():
+            # Step 3: Write each patched file
+            for file_path, text in planned.items():
                 try:
-                    self._apply_file_patches(file_path, file_patches)
+                    with open(file_path, "w", encoding="utf-8") as f:
+                        f.write(text)
                     files_modified.append(file_path)
                 except Exception as e:
                     files_failed.append(file_path)
@@ -310,6 +324,14 @@ class TransactionalApplicator:
                         files_failed=[patch.file_path],
                         error=f"File not found: {patch.file_path}"
                     )
+
+        for file_path, file_patches in self._group_by_file().items():
+            try:
+                self._patched_text(file_path, file_patches)
+            except (SafetyError, OSError, UnicodeDecodeError) as e:
+                return ApplyResult(
+                    success=False, files_modified=[], files_failed=[file_path], error=str(e)
+                )
 
         return ApplyResult(
             success=True,
@@ -365,17 +387,31 @@ class TransactionalApplicator:
 
         return by_file
 
-    def _apply_file_patches(self, file_path: str, patches: List["Patch"]):
-        """Apply patches to a single file."""
-        path = Path(file_path)
-        with open(path, "r", encoding="utf-8") as f:
+    def _patched_text(self, file_path: str, patches: List["Patch"]) -> str:
+        """One file's text with its patches applied (bottom-up), or SafetyError when a replaced
+        range no longer holds the text the patch was made from."""
+        with open(file_path, "r", encoding="utf-8") as f:
             lines = f.read().split("\n")
 
+        seen = set()
         for patch in patches:
+            # Two symbols can propose the same edit to the same lines (a field and the method
+            # holding its assignment); it is made once.
+            edit = (patch.line_start, patch.line_end, patch.old_content, patch.new_content)
+            if edit in seen:
+                continue
+            seen.add(edit)
+            if not patch.is_insert:
+                held = "\n".join(lines[patch.line_start - 1:patch.line_end])
+                if patch.line_end > len(lines) or held != patch.old_content:
+                    raise SafetyError(
+                        f"{file_path} lines {patch.line_start}-{patch.line_end} do not hold the "
+                        f"text the patch was made from (the file changed since); regenerate the "
+                        f"patches"
+                    )
             lines = self._apply_patch(lines, patch)
 
-        with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines))
+        return "\n".join(lines)
 
     def _apply_patch(self, lines: List[str], patch: "Patch") -> List[str]:
         """Apply a single patch to lines."""

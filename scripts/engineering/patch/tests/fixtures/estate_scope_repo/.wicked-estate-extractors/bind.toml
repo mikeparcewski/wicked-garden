@@ -1,0 +1,9 @@
+[[rule]]
+name      = "template-binds"
+file_glob = "templates/*.jsp"
+pattern   = 'binds: (?P<entity>\w+)'
+
+[rule.emit_edge]
+kind               = "other:binds_to"
+target_id_template = "src/app.py"
+target_kind        = "file"

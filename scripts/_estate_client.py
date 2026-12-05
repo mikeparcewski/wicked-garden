@@ -235,7 +235,7 @@ BROKER_MIN_TIMEOUT_S = 35.0
 # The tools crew relays (`wicked-crew` `src/mcp/estate-relay.ts`): what `list-tools` reports in
 # relay mode. A tool off this list is refused by the broker with its reason.
 BROKER_TOOLS = (
-    "SearchEntity", "RetrieveEntity", "TraverseGraph", "Path", "BlastRadius", "Lineage",
+    "SearchEntity", "RetrieveEntity", "TraverseGraph", "ExportScope", "Path", "BlastRadius", "Lineage",
     "RankHotspots", "Communities", "RulesInventory", "rules.recall", "memory.recall",
     "knowledge.recall", "knowledge.source_catalog", "knowledge.neighbors", "proposal.submit",
 )
@@ -370,7 +370,7 @@ def governed_refusal() -> Optional[str]:
 # (wicked-estate `crates/wicked-estate-mcp/src/lib.rs`, the graph arm of `tools/call`). Every
 # other tool reads the memory / knowledge stores under WICKED_HOME.
 GRAPH_TOOLS = (
-    "SearchEntity", "RetrieveEntity", "TraverseGraph", "Path", "BlastRadius", "FetchContent",
+    "SearchEntity", "RetrieveEntity", "TraverseGraph", "ExportScope", "Path", "BlastRadius", "FetchContent",
     "ContextBundle", "RulesInventory", "rules.recall", "RankHotspots", "Communities", "Lineage",
     "SemanticSearch",
 )

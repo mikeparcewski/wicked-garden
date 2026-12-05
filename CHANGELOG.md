@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Patch on a container seat (#1652): `patch.py` `plan`, `add-field`, `rename` and `remove` with no `--db`, on a seat with `WICKED_ESTATE_BROKER` set, read exactly their own scope through crew's broker (estate's `ExportScope`), checked against the tree's HEAD. They produce the patches the host path produces from the whole store. A stale, re-indexing, oversized, redacted or relay-altered scope, a dirty tree, or a run from outside the repo root prints the reason, exits 3 and generates nothing. `estate_db.py` on a container seat now names this path instead of a hand edit. The host path is unchanged.
+
+### Fixed
+
+- Patch apply (#1654): every replaced range is checked against the text the patch was made from, in memory, before any file is written. A replaced range that no longer holds that text (its file changed there, or its lines moved, between generate and apply) refuses the whole set with the file and lines named, and nothing is written; before, the edit landed on whatever lines then sat at those numbers. A change elsewhere in a file does not stop the apply. The same edit proposed by two symbols is made once.
+
 ## [12.70.0] — 2026-11-30
 
 Release on the train-22 cut ed9eec99, carrying 5 PRs since 12.69.3: #1640, #1641, #1643, #1644, #1646. Minor, not patch: #1641 adds the vendored working agreement to governed units and #1640 removes a hook message. The #1641 entry was already under [Unreleased]; the others were written from each PR's description (#1644 changes only the site, so it has no entry).

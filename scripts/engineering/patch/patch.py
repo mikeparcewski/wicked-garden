@@ -4,8 +4,12 @@ wicked-patch CLI - Language-agnostic code generation and change propagation.
 
 Generates patches for code changes and propagates them across all affected files.
 The --db symbol graph is translated from a wicked-estate store by estate_db.py
-(ADR 0005). Patch generation (add-field, rename, remove) requires --db for
-symbol-level graph traversal.
+(ADR 0005). Patch generation (add-field, rename, remove) and plan read it with
+--db. On a container seat (WICKED_ESTATE_BROKER set) they run WITHOUT --db: each
+reads exactly its own scope through crew's broker (estate_db.build_scoped_patch_db),
+from the repo root on a clean tree, and refuses (exit 3, nothing generated) when
+that scope is stale or incomplete (wicked-garden#1652). Name the target by its
+full repo path there (src/app.py::Order); a file-suffix shorthand is refused.
 
 Usage:
     # Plan with the full symbol graph (--db from estate_db.py)
@@ -29,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 from pathlib import Path
 from typing import Optional, List
 from datetime import datetime
@@ -45,6 +50,8 @@ from generators import (
     GeneratorRegistry,
 )
 from generators.propagation_engine import PropagationEngine, PropagationPlan
+import _estate_client  # noqa: E402  (scripts/: the broker marker, read as the shim reads it)
+import estate_db  # noqa: E402
 from safety import (
     run_safety_checks,
     TransactionalApplicator,
@@ -52,6 +59,15 @@ from safety import (
     GitSafetyChecker,
     FreshnessChecker,
 )
+
+
+# The commands that read the graph, and the change each one plans (`plan` takes --change).
+SCOPED_CHANGE = {
+    "plan": ChangeType.MODIFY_FIELD,
+    "add-field": ChangeType.ADD_FIELD,
+    "rename": ChangeType.RENAME_FIELD,
+    "remove": ChangeType.REMOVE_FIELD,
+}
 
 
 def _parse_version(v: str) -> tuple:
@@ -701,6 +717,25 @@ Examples:
         "apply": cmd_apply,
         "generators": cmd_generators,
     }
+
+    # wicked-garden#1652: a container seat has no graph of its own. The commands that read one build
+    # a db for exactly their own target, change and depth from estate's ExportScope, relayed by
+    # crew's broker and checked against this tree's HEAD (estate_db.build_scoped_patch_db), so a
+    # db is never reused for a scope it does not cover. A refusal generates nothing.
+    change = SCOPED_CHANGE.get(args.command)
+    if change is not None and not args.db and _estate_client._env_truthy(estate_db.BROKER_ENV):
+        if args.command == "plan" and args.change:
+            change = ChangeType(args.change)
+        include = PropagationEngine.PROPAGATION_RULES.get(change, {}).get("include_refs", set())
+        with tempfile.TemporaryDirectory() as tmp:
+            args.db = str(Path(tmp) / "patch-symbols.db")
+            try:
+                estate_db.build_scoped_patch_db(args.symbol_id, include, args.depth, Path(args.db))
+            except estate_db.ScopeRefused as e:
+                print(f"Error: no complete graph for this patch, so nothing was generated: {e}",
+                      file=sys.stderr)
+                return estate_db.EXIT_NO_GRAPH
+            return commands[args.command](args)
 
     return commands[args.command](args)
 

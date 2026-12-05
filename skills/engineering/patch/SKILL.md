@@ -141,6 +141,10 @@ patch.py apply patches.json
 **Arguments**: `patches_file` (required — path to patches JSON file);
 `--dry-run` (show what would be done without applying).
 
+Each replaced range must still hold the text the patch was made from. If one does not (its file
+changed there, or lines moved, since the patches were generated), apply refuses the whole set and
+writes nothing: regenerate them. A change elsewhere in a file does not stop the apply.
+
 ```bash
 wicked-garden run scripts/engineering/patch/patch.py apply "<patches_file>" [--dry-run]
 ```
@@ -185,11 +189,14 @@ inside a run (the write CLI is denied there; the `wicked-garden-search` ladder a
 `--db .wicked/patch-symbols.db` to the patch sub-actions. Symbol ids keep the
 patch-native `file::Name` scheme (e.g. `src/app.py::Order`).
 
-**With no graph on the seat** (a container seat, `WICKED_ESTATE_BROKER` set, or a store that is
-not a readable file) `estate_db.py` prints one line and exits 3: no estate read returns the
-whole graph the patch db needs. Do the change by hand: list the sites with the call below
-(on a container seat crew relays it; on a host it needs a pinned store), read each file, and
-edit it. Do not ask for the graph to be mounted or run `wicked-estate index` inside a run.
+**On a container seat** (`WICKED_ESTATE_BROKER` set) `estate_db.py` exits 3: there is no graph
+to translate. Run `plan`, `add-field`, `rename` and `remove` WITHOUT `--db`, from the repo root
+on a clean tree, with the target's full path (`src/app.py::Order`) and patches saved outside the
+tree (`-o` with a path outside the repo): each reads exactly its own scope through crew's broker (estate's
+`ExportScope`), checked against HEAD. A stale, re-indexing, incomplete, too large or redacted scope
+prints the reason, exits 3 and generates nothing: then do the change by hand (list the sites with
+the call below). `apply` needs no `--db`. Never ask for the graph to
+be mounted or run `wicked-estate index` inside a run.
 
 ```bash
 wicked-garden run scripts/_estate_client.py --readonly call '{"tool":"BlastRadius","arguments":{"symbol":"<name>"}}'

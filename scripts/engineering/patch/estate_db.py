@@ -55,12 +55,17 @@ Mapping (estate -> patch):
 
 No graph on this seat (wicked-garden#1526): a container seat on wicked-crew's floor has no
 mounted graph since wicked-core#1782 (`WICKED_ESTATE_BROKER` marks it); its graph reads are
-relayed through `scripts/_estate_client.py`. No relayed tool returns the whole graph
-(TraverseGraph stops at 1000 nodes and omits end lines), and a partial graph would let a
-rename or remove miss sites without saying so. So with the broker marker set, or no readable
-store, `main` prints one line and exits 3: list the sites with the shim's BlastRadius call
-(relayed on a container seat, answered from a pinned local store on a host) and edit them by
-hand. It never asks for the graph to be mounted.
+relayed through `scripts/_estate_client.py`. The whole graph never crosses the relay (a
+project graph can be hundreds of MB), so `main` exits 3 there and names the patch flow's own
+path (wicked-garden#1652): `patch.py` plan/add-field/rename/remove with no `--db` build a db
+for exactly their target, change and depth with `build_scoped_patch_db`, from estate's
+`ExportScope` relayed through crew's broker. That export is complete for what the
+PropagationEngine reads (every node named like the target, the import matches and their
+files' nodes, the walk over the change's edge kinds, and EVERY edge of each node the engine
+expands), checked against this seat's HEAD, and refused, never cut, when it is stale, being
+re-indexed, too large or redacted; the refusal is printed and nothing is generated. The
+export is written into an estate-shaped scratch store and translated by the same
+`build_patch_db` as the host path, so ids, order and spans are the host's.
 
 Stdlib-only. Deterministic. Rebuilds the patch DB from scratch each run.
 """
@@ -69,8 +74,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
+import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Optional
@@ -192,10 +200,16 @@ def resolve_estate_db(explicit: Optional[str] = None) -> Path:
 
 def no_graph_note(estate_db: Path) -> Optional[str]:
     """One line when this seat cannot translate the graph (broker marker set, or the store is
-    not a readable file), else None. The line hands the relayed read and says edit by hand."""
+    not a readable file), else None. On a container seat it names the patch commands' own path
+    through the broker; elsewhere it hands the relayed read and says edit by hand."""
     build = ""
     if _estate_client._env_truthy(BROKER_ENV):
-        why = f"this is a container seat ({BROKER_ENV} is set), so the code graph is not on it"
+        return (
+            f"estate_db: this is a container seat ({BROKER_ENV} is set), so the code graph is not"
+            " on it and the whole graph is never relayed; run patch.py plan/add-field/rename/remove"
+            " WITHOUT --db: it reads its own scope through the broker (ExportScope), checked against"
+            " this tree's HEAD, and refuses rather than patch from a stale or partial graph."
+        )
     else:
         try:
             readable = estate_db.is_file() and os.access(estate_db, os.R_OK)
@@ -210,6 +224,255 @@ def no_graph_note(estate_db: Path) -> Optional[str]:
         f" through the shim returns; find the sites with `{RELAY_CALL}`, then edit them by"
         f" hand{build}."
     )
+
+
+class ScopeRefused(RuntimeError):
+    """The broker, estate or this seat refused the patch's scope; nothing may be generated."""
+
+
+EXPORT_TOOL = "ExportScope"
+# estate's page budget keeps every reply small; the broker's per-call deadline is 30 s.
+EXPORT_TIMEOUT_S = 60.0
+_REDACTED = "[REDACTED:"
+
+
+def _git(*args: str) -> Optional[str]:
+    try:
+        r = subprocess.run(["git", *args], capture_output=True, text=True, errors="replace",
+                           timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def scope_request(target_id: str, include_refs, depth: int, head: str) -> dict:
+    """The ExportScope arguments for the engine's own reads of `target_id` (module docstring).
+
+    `target_id` is the patch id: `file::Name` (an `#n` overload suffix names one of the file's
+    `Name`s; every `Name` there is walked) or a repo-relative file path (the file node, named by
+    its path). A name that itself holds `::` is refused: the id cannot say where the file ends.
+    """
+    if not target_id:
+        raise ScopeRefused("no target was named")
+    file, sep, name = target_id.partition("::")
+    if not sep:
+        name = target_id
+    else:
+        name = re.sub(r"#\d+$", "", name)
+        if "::" in name or not file or not name:
+            raise ScopeRefused(
+                f"the target {target_id!r} cannot be split into a file and a name; name it as"
+                " <file>::<Name>, or make this change by hand")
+    kinds = set(include_refs)
+    if "extends" in kinds:
+        kinds.add("implements")  # this adapter files `implements` under symbol_bases ('extends')
+    return {
+        "name": name,
+        "file": file,
+        # The engine's name discovery (propagation_engine.py, step 8) keys on the text after the LAST
+        # `::` and matches import names with SQLite LIKE '%.<name>'; estate applies the same LIKE.
+        "import_like": "%." + target_id.rsplit("::", 1)[-1],
+        "edge_kinds": sorted(kinds),
+        # Direct references are read whatever the depth, so the walk always covers one hop.
+        "depth": max(int(depth), 1),
+        "head": head,
+    }
+
+
+def _has_redaction(value) -> bool:
+    if isinstance(value, str):
+        return _REDACTED in value
+    if isinstance(value, dict):
+        return any(_has_redaction(k) or _has_redaction(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_has_redaction(v) for v in value)
+    return False
+
+
+# Diagnostics that say the graph is not the tree's: being re-indexed, or a file whose read failed
+# and whose OLD extractor output was kept (estate's freshness annotation).
+_INCOMPLETE = ("INDEXING:", "UNREADABLE:")
+
+
+def _page_window(page: dict, key: str) -> "tuple[object, object]":
+    window = (page.get("page") or {}).get(key) or {}
+    return window.get("from"), window.get("total")
+
+
+def export_scope(request: dict) -> dict:
+    """Every page of ExportScope through the shim, joined and checked. Raises ScopeRefused."""
+    nodes: list = []
+    edges: list = []
+    totals = None
+    cursors: set = set()
+    args = dict(request)
+    for _ in range(_estate_client.MAX_PAGES):
+        blocks = _estate_client.call_blocks(EXPORT_TOOL, args, timeout=EXPORT_TIMEOUT_S)
+        page = (blocks or {}).get("result")
+        if not isinstance(page, dict):
+            failure = _estate_client.last_failure() or {}
+            why = failure.get("text") or failure.get("reason") or "no answer"
+            raise ScopeRefused(f"the patch scope was not served: {why}")
+        incomplete = [d for d in blocks.get("diagnostics") or []
+                      if isinstance(d, str) and d.startswith(_INCOMPLETE)]
+        if (page.get("freshness") or {}).get("indexing"):
+            incomplete.append("INDEXING: the graph is being re-indexed")
+        if incomplete:
+            raise ScopeRefused(f"the graph is not complete for this tree: {incomplete[0]}")
+        if _has_redaction(blocks):
+            raise ScopeRefused(
+                "the broker redacted part of the scope (a secret-shaped name or signature), so it"
+                " cannot be shown complete; make this change by hand")
+        for key in ("name", "file", "import_like", "edge_kinds", "depth", "head"):
+            if page.get(key) != request[key]:
+                raise ScopeRefused(
+                    f"the scope served {key}={page.get(key)!r}, not the {request[key]!r} asked for"
+                    " (the relay changed the request), so it is not this patch's scope")
+        revision = page.get("revision") or {}
+        if revision.get("commit") != request["head"] or revision.get("dirty") is not False:
+            raise ScopeRefused(f"the scope is not for this tree's HEAD {request['head']}: {revision}")
+        # Each page continues exactly where the last one ended, under the same totals.
+        (node_from, node_total), (edge_from, edge_total) = (
+            _page_window(page, "nodes"), _page_window(page, "edges"))
+        totals = totals or (node_total, edge_total)
+        rows_n, rows_e = page.get("nodes"), page.get("edges")
+        if (node_from, edge_from) != (len(nodes), len(edges)) or (node_total, edge_total) != totals \
+                or not isinstance(rows_n, list) or not isinstance(rows_e, list):
+            raise ScopeRefused(
+                f"the scope's pages do not join: a page starts at nodes {node_from} / edges"
+                f" {edge_from} of {node_total} / {edge_total}, after {len(nodes)} / {len(edges)} of"
+                f" {totals[0]} / {totals[1]}")
+        nodes.extend(rows_n)
+        edges.extend(rows_e)
+        cursor = page.get("next_cursor")
+        if not cursor:
+            if (len(nodes), len(edges)) != totals:
+                raise ScopeRefused(
+                    f"the scope's pages joined to {len(nodes)} nodes and {len(edges)} edges, not"
+                    f" the {totals[0]} and {totals[1]} it announced")
+            return {"nodes": nodes, "edges": edges, "revision": revision}
+        if cursor in cursors:
+            raise ScopeRefused("the scope's pages repeat a cursor, so they would never finish")
+        cursors.add(cursor)
+        args = dict(request, cursor=cursor)
+    raise ScopeRefused(f"the scope did not finish within {_estate_client.MAX_PAGES} pages")
+
+
+def _is_kind(v) -> bool:
+    return (isinstance(v, str) and bool(v)) or (isinstance(v, dict) and isinstance(v.get("other"), str))
+
+
+def _check_rows(nodes: list, edges: list) -> None:
+    """Every row in the shape estate writes, else ScopeRefused: a row missing what the translation
+    reads (its file, span, kind, endpoints) would drop a site from the patch without a word. An empty
+    file is estate's own spelling for a node with no source file, as on the host."""
+    for n in nodes:
+        loc = n.get("location") if isinstance(n, dict) else None
+        if not (isinstance(n, dict) and isinstance(n.get("symbol"), str) and n["symbol"]
+                and isinstance(n.get("name"), str) and _is_kind(n.get("kind"))
+                and isinstance(loc, dict) and isinstance(loc.get("file"), str)
+                and isinstance(loc.get("span"), dict)
+                and all(type(loc["span"].get(k)) is int for k in ("start_line", "end_line"))):
+            raise ScopeRefused(f"the scope holds a malformed node row: {str(n)[:200]}")
+    for e in edges:
+        conf = e.get("confidence") if isinstance(e, dict) else None
+        if not (isinstance(e, dict) and isinstance(e.get("source"), str) and e["source"]
+                and isinstance(e.get("target"), str) and e["target"] and _is_kind(e.get("kind"))
+                and isinstance(conf, (int, float)) and not isinstance(conf, bool)):
+            raise ScopeRefused(f"the scope holds a malformed edge row: {str(e)[:200]}")
+
+
+def _clean_head() -> str:
+    """HEAD of the repo rooted at the cwd, when its tree is clean; else ScopeRefused."""
+    top = _git("rev-parse", "--show-toplevel")
+    if top is None or Path(top).resolve() != Path.cwd().resolve():
+        raise ScopeRefused(
+            "run the patch from the repository root (the graph's paths are relative to it)")
+    # Explicit flags: a repo's status.showUntrackedFiles=no or a submodule ignore setting would hide
+    # a file the graph at HEAD does not hold.
+    dirty = _git("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
+    if dirty is None or dirty:
+        raise ScopeRefused(
+            "the working tree has uncommitted or untracked changes, and the graph is HEAD's: commit"
+            " or stash them first (`git status --porcelain` is not empty)")
+    # `git status` does not look at a tracked file flagged assume-unchanged (a lowercase tag) or
+    # skip-worktree (S), so an edit to one would pass as clean.
+    flags = _git("ls-files", "-v")
+    if flags is None:
+        raise ScopeRefused("could not list the index's tracked files (`git ls-files -v`)")
+    hidden = [line[2:] for line in flags.splitlines() if line[:1].islower() or line[:1] == "S"]
+    if hidden:
+        raise ScopeRefused(
+            f"the index hides {len(hidden)} tracked file(s) from `git status` (assume-unchanged or"
+            f" skip-worktree), so the tree is not known to be HEAD's: {', '.join(hidden[:5])}; clear"
+            " the flags (`git update-index --no-assume-unchanged --no-skip-worktree <file>`)")
+    head = _git("rev-parse", "HEAD")
+    if not head:
+        raise ScopeRefused("this tree has no HEAD commit to check the graph against")
+    return head
+
+
+def build_scoped_patch_db(target_id: str, include_refs, depth: int, out_db: Path) -> Dict[str, int]:
+    """Build the patch db for one target, change and depth on a seat whose graph is relayed.
+
+    The seat must be at its repo root with a clean tree (so the graph at HEAD is the files on
+    disk), and estate must serve the scope for HEAD. Raises ScopeRefused with the reason.
+    """
+    head = _clean_head()
+    try:
+        scope = export_scope(scope_request(target_id, include_refs, depth, head))
+    except (AttributeError, TypeError, ValueError) as e:
+        # An answer whose page, revision or cursor is not the shape estate writes.
+        raise ScopeRefused(f"the scope's answer is malformed ({type(e).__name__}: {e})")
+    _check_rows(scope["nodes"], scope["edges"])
+    # The tree is read again for generation: it must still be the tree the scope was checked against.
+    if _clean_head() != head:
+        raise ScopeRefused(f"HEAD moved from {head} while the scope was read; run the patch again")
+    with tempfile.TemporaryDirectory() as tmp:
+        store = Path(tmp) / "scope.db"
+        conn = sqlite3.connect(str(store))
+        try:
+            conn.executescript(
+                "CREATE TABLE symbols (sid INTEGER PRIMARY KEY, sym TEXT UNIQUE);"
+                "CREATE TABLE nodes (symbol INTEGER PRIMARY KEY, name TEXT, kind TEXT, file TEXT,"
+                " data TEXT);"
+                "CREATE TABLE edges (source INTEGER, target INTEGER, kind TEXT, confidence REAL,"
+                " PRIMARY KEY (source, target, kind));"
+                "CREATE TABLE meta (k TEXT, v TEXT);"
+            )
+            sids: Dict[str, int] = {}
+
+            def sid(sym: str) -> int:
+                if sym not in sids:
+                    sids[sym] = len(sids) + 1
+                    conn.execute("INSERT INTO symbols (sid, sym) VALUES (?, ?)", (sids[sym], sym))
+                return sids[sym]
+
+            # serde's compact JSON, exactly as estate stores `kind` (the translation sorts on it).
+            compact = {"separators": (",", ":")}
+            for n in scope["nodes"]:
+                conn.execute(
+                    "INSERT INTO nodes (symbol, name, kind, file, data) VALUES (?, ?, ?, ?, ?)",
+                    (sid(n["symbol"]), n["name"], json.dumps(n["kind"], **compact),
+                     (n.get("location") or {}).get("file", ""), json.dumps(n, **compact)))
+            for e in scope["edges"]:
+                conn.execute(
+                    "INSERT INTO edges (source, target, kind, confidence) VALUES (?, ?, ?, ?)",
+                    (sid(e["source"]), sid(e["target"]), json.dumps(e["kind"], **compact),
+                     e["confidence"]))
+            conn.execute("INSERT INTO meta (k, v) VALUES ('indexed_version', ?)",
+                         (f"relayed ExportScope at {head}",))
+            conn.commit()
+        except (KeyError, TypeError, AttributeError, ValueError, sqlite3.Error) as e:
+            # A row without its fields, or one served twice: not the complete scope estate exports.
+            raise ScopeRefused(f"the scope holds a malformed or repeated row ({type(e).__name__}: {e})")
+        finally:
+            conn.close()
+        try:
+            return build_patch_db(store, out_db)
+        except (KeyError, TypeError, AttributeError, ValueError, sqlite3.Error,
+                EstateSchemaError) as e:
+            raise ScopeRefused(f"the scope's rows could not be translated ({type(e).__name__}: {e})")
 
 
 def build_patch_db(estate_db: Path, out_db: Path) -> Dict[str, int]:
