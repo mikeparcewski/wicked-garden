@@ -222,18 +222,19 @@ class EstateDbAdapterTests(unittest.TestCase):
             cwd=self._tmp.name, env=env, capture_output=True, text=True, timeout=60,
         )
 
-    def test_container_seat_with_no_graph_hands_the_relay_and_never_crashes(self):
+    def test_container_seat_with_no_graph_names_the_scoped_patch_path_and_never_crashes(self):
         # garden#1526: since wicked-core#1782 a container seat has no mounted graph; the pinned
-        # path is missing and the broker marker is set. One line, the relayed read, exit 3.
+        # path is missing and the broker marker is set. One line, exit 3. garden#1652: the line
+        # names the patch commands' own path through the broker (test_patch_scope_broker.py).
         missing = str(Path(self._tmp.name) / "unmounted" / "estate.db")
         r = self._cli({"WICKED_ESTATE_DB": missing, "WICKED_ESTATE_BROKER": "1"})
         self.assertEqual(r.returncode, 3, r.stderr)
         self.assertNotIn("Traceback", r.stderr)
         self.assertNotIn("FileNotFoundError", r.stderr)
         self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
-        self.assertIn("_estate_client.py --readonly call", r.stderr)
-        self.assertIn("BlastRadius", r.stderr)
-        self.assertIn("edit them by hand", r.stderr)
+        self.assertIn("patch.py plan/add-field/rename/remove", r.stderr)
+        self.assertIn("WITHOUT --db", r.stderr)
+        self.assertIn("ExportScope", r.stderr)
         self.assertNotIn("wicked-estate index", r.stderr, "a run must not be told to index")
         self.assertFalse(Path(self.out).exists())
 
