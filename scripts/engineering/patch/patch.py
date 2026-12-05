@@ -4,8 +4,12 @@ wicked-patch CLI - Language-agnostic code generation and change propagation.
 
 Generates patches for code changes and propagates them across all affected files.
 The --db symbol graph is translated from a wicked-estate store by estate_db.py
-(ADR 0005). Patch generation (add-field, rename, remove) requires --db for
-symbol-level graph traversal.
+(ADR 0005). Patch generation (add-field, rename, remove) and plan read it with
+--db. On a container seat (WICKED_ESTATE_BROKER set) they run WITHOUT --db: each
+reads exactly its own scope through crew's broker (estate_db.build_scoped_patch_db),
+from the repo root on a clean tree, and refuses (exit 3, nothing generated) when
+that scope is stale or incomplete (wicked-garden#1652). Name the target by its
+full repo path there (src/app.py::Order); a file-suffix shorthand is refused.
 
 Usage:
     # Plan with the full symbol graph (--db from estate_db.py)
