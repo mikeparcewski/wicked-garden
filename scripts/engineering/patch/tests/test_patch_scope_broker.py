@@ -321,6 +321,22 @@ class PatchScopeThroughTheBrokerTests(unittest.TestCase):
                     r, out = self._seat_rename(broker)
                 self._refused(r, why, out=out)
 
+    def test_a_malformed_row_is_refused(self):
+        # Rows a translation would read without complaint and then drop from the patch.
+        def no_file(page, _):
+            del next(n for n in page["nodes"] if n["name"] == "handle")["location"]["file"]
+
+        def no_kind(page, _):
+            page["edges"][0]["kind"] = None
+
+        def no_revision_shape(page, _):
+            page["page"] = "1 of 1"
+        for change in (no_file, no_kind, no_revision_shape):
+            with self.subTest(change.__name__):
+                with ScopeBroker(self.store, rewrite=self._rewrite_text(change)) as broker:
+                    r, out = self._seat_rename(broker)
+                self._refused(r, "malformed", out=out)
+
     def test_a_broker_refusal_is_surfaced(self):
         def exhausted(tool, args, out):
             return {"outcome": "budget_exhausted", "reason": "this unit spent its 200 graph calls"}

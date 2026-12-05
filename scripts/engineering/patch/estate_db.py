@@ -238,7 +238,8 @@ _REDACTED = "[REDACTED:"
 
 def _git(*args: str) -> Optional[str]:
     try:
-        r = subprocess.run(["git", *args], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["git", *args], capture_output=True, text=True, errors="replace",
+                           timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout.strip() if r.returncode == 0 else None
@@ -318,7 +319,7 @@ def export_scope(request: dict) -> dict:
             incomplete.append("INDEXING: the graph is being re-indexed")
         if incomplete:
             raise ScopeRefused(f"the graph is not complete for this tree: {incomplete[0]}")
-        if _has_redaction(page):
+        if _has_redaction(blocks):
             raise ScopeRefused(
                 "the broker redacted part of the scope (a secret-shaped name or signature), so it"
                 " cannot be shown complete; make this change by hand")
@@ -357,6 +358,29 @@ def export_scope(request: dict) -> dict:
     raise ScopeRefused(f"the scope did not finish within {_estate_client.MAX_PAGES} pages")
 
 
+def _is_kind(v) -> bool:
+    return (isinstance(v, str) and bool(v)) or (isinstance(v, dict) and isinstance(v.get("other"), str))
+
+
+def _check_rows(nodes: list, edges: list) -> None:
+    """Every row in the shape estate writes, else ScopeRefused: a row missing what the translation
+    reads (its file, span, kind, endpoints) would drop a site from the patch without a word. An empty
+    file is estate's own spelling for a node with no source file, as on the host."""
+    for n in nodes:
+        loc = n.get("location") if isinstance(n, dict) else None
+        if not (isinstance(n, dict) and isinstance(n.get("symbol"), str) and n["symbol"]
+                and isinstance(n.get("name"), str) and _is_kind(n.get("kind"))
+                and isinstance(loc, dict) and isinstance(loc.get("file"), str)
+                and isinstance(loc.get("span"), dict)):
+            raise ScopeRefused(f"the scope holds a malformed node row: {str(n)[:200]}")
+    for e in edges:
+        conf = e.get("confidence") if isinstance(e, dict) else None
+        if not (isinstance(e, dict) and isinstance(e.get("source"), str) and e["source"]
+                and isinstance(e.get("target"), str) and e["target"] and _is_kind(e.get("kind"))
+                and isinstance(conf, (int, float)) and not isinstance(conf, bool)):
+            raise ScopeRefused(f"the scope holds a malformed edge row: {str(e)[:200]}")
+
+
 def _clean_head() -> str:
     """HEAD of the repo rooted at the cwd, when its tree is clean; else ScopeRefused."""
     top = _git("rev-parse", "--show-toplevel")
@@ -383,7 +407,12 @@ def build_scoped_patch_db(target_id: str, include_refs, depth: int, out_db: Path
     disk), and estate must serve the scope for HEAD. Raises ScopeRefused with the reason.
     """
     head = _clean_head()
-    scope = export_scope(scope_request(target_id, include_refs, depth, head))
+    try:
+        scope = export_scope(scope_request(target_id, include_refs, depth, head))
+    except (AttributeError, TypeError, ValueError) as e:
+        # An answer whose page, revision or cursor is not the shape estate writes.
+        raise ScopeRefused(f"the scope's answer is malformed ({type(e).__name__}: {e})")
+    _check_rows(scope["nodes"], scope["edges"])
     # The tree is read again for generation: it must still be the tree the scope was checked against.
     if _clean_head() != head:
         raise ScopeRefused(f"HEAD moved from {head} while the scope was read; run the patch again")
@@ -422,12 +451,15 @@ def build_scoped_patch_db(target_id: str, include_refs, depth: int, out_db: Path
             conn.execute("INSERT INTO meta (k, v) VALUES ('indexed_version', ?)",
                          (f"relayed ExportScope at {head}",))
             conn.commit()
-        except (KeyError, TypeError, AttributeError, sqlite3.IntegrityError) as e:
+        except (KeyError, TypeError, AttributeError, ValueError, sqlite3.Error) as e:
             # A row without its fields, or one served twice: not the complete scope estate exports.
             raise ScopeRefused(f"the scope holds a malformed or repeated row ({type(e).__name__}: {e})")
         finally:
             conn.close()
-        return build_patch_db(store, out_db)
+        try:
+            return build_patch_db(store, out_db)
+        except (KeyError, TypeError, AttributeError, ValueError, sqlite3.Error) as e:
+            raise ScopeRefused(f"the scope's rows could not be translated ({type(e).__name__}: {e})")
 
 
 def build_patch_db(estate_db: Path, out_db: Path) -> Dict[str, int]:
