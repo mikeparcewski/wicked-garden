@@ -1495,7 +1495,7 @@ def _refused(out):
 
 # The graph arm of estate's `tools/call` routing (wicked-estate crates/wicked-estate-mcp/src/lib.rs),
 # written out here so dropping a tool from the shim's tuple fails a test instead of shrinking it.
-ESTATE_GRAPH_ROUTED = ("SearchEntity", "RetrieveEntity", "TraverseGraph", "Path", "BlastRadius", "FetchContent",
+ESTATE_GRAPH_ROUTED = ("SearchEntity", "RetrieveEntity", "TraverseGraph", "ExportScope", "Path", "BlastRadius", "FetchContent",
                        "ContextBundle", "RulesInventory", "rules.recall", "RankHotspots", "Communities", "Lineage",
                        "SemanticSearch")
 
