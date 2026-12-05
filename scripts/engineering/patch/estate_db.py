@@ -371,7 +371,8 @@ def _check_rows(nodes: list, edges: list) -> None:
         if not (isinstance(n, dict) and isinstance(n.get("symbol"), str) and n["symbol"]
                 and isinstance(n.get("name"), str) and _is_kind(n.get("kind"))
                 and isinstance(loc, dict) and isinstance(loc.get("file"), str)
-                and isinstance(loc.get("span"), dict)):
+                and isinstance(loc.get("span"), dict)
+                and all(type(loc["span"].get(k)) is int for k in ("start_line", "end_line"))):
             raise ScopeRefused(f"the scope holds a malformed node row: {str(n)[:200]}")
     for e in edges:
         conf = e.get("confidence") if isinstance(e, dict) else None
@@ -394,6 +395,17 @@ def _clean_head() -> str:
         raise ScopeRefused(
             "the working tree has uncommitted or untracked changes, and the graph is HEAD's: commit"
             " or stash them first (`git status --porcelain` is not empty)")
+    # `git status` does not look at a tracked file flagged assume-unchanged (a lowercase tag) or
+    # skip-worktree (S), so an edit to one would pass as clean.
+    flags = _git("ls-files", "-v")
+    if flags is None:
+        raise ScopeRefused("could not list the index's tracked files (`git ls-files -v`)")
+    hidden = [line[2:] for line in flags.splitlines() if line[:1].islower() or line[:1] == "S"]
+    if hidden:
+        raise ScopeRefused(
+            f"the index hides {len(hidden)} tracked file(s) from `git status` (assume-unchanged or"
+            f" skip-worktree), so the tree is not known to be HEAD's: {', '.join(hidden[:5])}; clear"
+            " the flags (`git update-index --no-assume-unchanged --no-skip-worktree <file>`)")
     head = _git("rev-parse", "HEAD")
     if not head:
         raise ScopeRefused("this tree has no HEAD commit to check the graph against")
@@ -458,7 +470,8 @@ def build_scoped_patch_db(target_id: str, include_refs, depth: int, out_db: Path
             conn.close()
         try:
             return build_patch_db(store, out_db)
-        except (KeyError, TypeError, AttributeError, ValueError, sqlite3.Error) as e:
+        except (KeyError, TypeError, AttributeError, ValueError, sqlite3.Error,
+                EstateSchemaError) as e:
             raise ScopeRefused(f"the scope's rows could not be translated ({type(e).__name__}: {e})")
 
 

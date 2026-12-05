@@ -254,6 +254,19 @@ class PatchScopeThroughTheBrokerTests(unittest.TestCase):
         self._refused(r, "uncommitted or untracked", out=out)
         self.assertEqual(broker.calls, [])
 
+    def test_an_edit_git_status_is_told_to_ignore_still_refuses(self):
+        # assume-unchanged / skip-worktree hide an edited tracked file from `git status`.
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            with self.subTest(flag):
+                _git(self.repo, "update-index", flag, "src/views.py")
+                (self.repo / "src" / "views.py").write_text("# hidden edit\n", encoding="utf-8")
+                with ScopeBroker(self.store) as broker:
+                    r, out = self._seat_rename(broker)
+                self._refused(r, "src/views.py", "hides", out=out)
+                self.assertEqual(broker.calls, [])
+                _git(self.repo, "update-index", flag.replace("--", "--no-"), "src/views.py")
+                _git(self.repo, "checkout", "--", "src/views.py")
+
     def test_a_tree_that_moves_while_the_scope_is_read_is_refused(self):
         def commit_meanwhile(tool, args, out):
             if out.get("result") is None:
@@ -331,7 +344,10 @@ class PatchScopeThroughTheBrokerTests(unittest.TestCase):
 
         def no_revision_shape(page, _):
             page["page"] = "1 of 1"
-        for change in (no_file, no_kind, no_revision_shape):
+
+        def empty_span(page, _):
+            next(n for n in page["nodes"] if n["name"] == "handle")["location"]["span"] = {}
+        for change in (no_file, no_kind, no_revision_shape, empty_span):
             with self.subTest(change.__name__):
                 with ScopeBroker(self.store, rewrite=self._rewrite_text(change)) as broker:
                     r, out = self._seat_rename(broker)

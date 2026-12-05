@@ -191,7 +191,7 @@ patch-native `file::Name` scheme (e.g. `src/app.py::Order`).
 **On a container seat** (`WICKED_ESTATE_BROKER` set) `estate_db.py` exits 3: there is no graph
 to translate. Run `plan`, `add-field`, `rename` and `remove` WITHOUT `--db`, from the repo root
 on a clean tree, with the target's full path (`src/app.py::Order`) and patches saved outside the
-tree (`-o ../x.json`): each reads exactly its own scope through crew's broker (estate's
+tree (`-o` with a path outside the repo): each reads exactly its own scope through crew's broker (estate's
 `ExportScope`), checked against HEAD. A stale, re-indexing, incomplete, too large or redacted scope
 prints the reason, exits 3 and generates nothing: then do the change by hand (list the sites with
 the call below). `apply` needs no `--db`. Never ask for the graph to
