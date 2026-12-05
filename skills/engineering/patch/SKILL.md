@@ -141,8 +141,9 @@ patch.py apply patches.json
 **Arguments**: `patches_file` (required — path to patches JSON file);
 `--dry-run` (show what would be done without applying).
 
-Each replaced range must still hold the text the patch was made from. If a file changed since
-the patches were generated, apply refuses the whole set and writes nothing: regenerate them.
+Each replaced range must still hold the text the patch was made from. If one does not (its file
+changed there, or lines moved, since the patches were generated), apply refuses the whole set and
+writes nothing: regenerate them. A change elsewhere in a file does not stop the apply.
 
 ```bash
 wicked-garden run scripts/engineering/patch/patch.py apply "<patches_file>" [--dry-run]

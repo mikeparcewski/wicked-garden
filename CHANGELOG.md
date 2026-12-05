@@ -8,7 +8,7 @@
 
 ### Fixed
 
-- Patch apply (#1654): every replaced range is checked against the text the patch was made from, in memory, before any file is written. A file committed or edited between generate and apply refuses the whole set with the file and lines named, and nothing is written; before, the edit landed on whatever lines then sat at those numbers. The same edit proposed by two symbols is made once.
+- Patch apply (#1654): every replaced range is checked against the text the patch was made from, in memory, before any file is written. A replaced range that no longer holds that text (its file changed there, or its lines moved, between generate and apply) refuses the whole set with the file and lines named, and nothing is written; before, the edit landed on whatever lines then sat at those numbers. A change elsewhere in a file does not stop the apply. The same edit proposed by two symbols is made once.
 
 ## [12.70.0] — 2026-11-30
 
