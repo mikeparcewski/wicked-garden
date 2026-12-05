@@ -119,6 +119,28 @@ class EstatePatchFlowTests(unittest.TestCase):
         self.assertIn("o.provider_status", util)
         self.assertNotIn("o.status", util)
 
+    def test_apply_refuses_a_patch_whose_old_text_moved(self):
+        """wicked-garden#1654: a file committed between generate and apply shifts its lines; apply
+        refuses the whole set and writes nothing, not even the file whose patches still match."""
+        result = self._patch("rename", "src/app.py::Order",
+                             "--old", "status", "--new", "provider_status",
+                             "--output", "patches.json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        util_path = self.repo / "src" / "util.ts"
+        util_path.write_text("// a line added after the patches were made\n" + util_path.read_text())
+        self.assertEqual(_git(self.repo, "add", "-A").returncode, 0)
+        self.assertEqual(_git(self.repo, "commit", "-qm", "moved").returncode, 0)
+        before = {f: (self.repo / f).read_bytes() for f in ("src/app.py", "src/util.ts")}
+
+        result = self._patch("apply", "patches.json", input_text="y\n")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/util.ts", result.stdout)
+        self.assertIn("do not hold the text the patch was made from", result.stdout)
+        self.assertEqual({f: (self.repo / f).read_bytes() for f in before}, before)
+        self.assertEqual(sorted(p.name for p in self.repo.rglob("*.wicked-backup")), [])
+        self.assertEqual(_git(self.repo, "status", "--porcelain").stdout, "")
+
 
 if __name__ == "__main__":
     unittest.main()
