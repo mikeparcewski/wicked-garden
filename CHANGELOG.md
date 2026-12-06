@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Setup now checks for the bundled `wicked-garden-repo-learn` skill and recommends running it from an onboarded repository. The optional learning step replaces the archived peer-install guidance, distinguishes skill availability from completed learning, and reports unverified availability when neither the launcher nor the harness skill list can be inspected (#1670).
+
 ## [12.73.0] — 2026-12-06
 
 Cut d48a70f5, carrying two correction PRs since 12.72.0: #1666 and #1669.
