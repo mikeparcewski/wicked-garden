@@ -14,6 +14,7 @@ automatically propagating changes across all affected code.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -375,12 +376,19 @@ class PropagationEngine:
                 return self._rename_checked_path(value, root)
 
             source = checked_path(plan.source_symbol.file_path)
-            by_file = {
-                checked_path(path): patches
-                for path, patches in patch_set.patches_by_file().items()
-            }
-            planned = {checked_path(path) for path in plan.files_affected}
-            required = {source} | set(by_file) | planned
+            by_file, planned = defaultdict(list), defaultdict(list)
+            for path, patches in patch_set.patches_by_file().items():
+                by_file[checked_path(path)].extend(patches)
+            for path, patches in by_file.items():
+                if len({patch.file_path for patch in patches}) > 1:
+                    # Saved patches must group aliases exactly as the coverage overlay
+                    # does, or applying separate groups can overwrite an earlier edit.
+                    for patch in patches:
+                        patch.file_path = path.relative_to(root).as_posix()
+                patches.sort(key=lambda patch: patch.line_start, reverse=True)
+            for path, symbols in plan.by_file().items():
+                planned[checked_path(path)].extend(symbols)
+            required = {source} | set(by_file) | set(planned)
             if not required.issubset(tracked):
                 return [f"Rename refused: required path is not tracked in this repository: {path}"
                         for path in sorted(required - tracked)]
@@ -482,19 +490,41 @@ class PropagationEngine:
                     content = data.decode("utf-8-sig")
                 if "\0" in content:
                     raise OSError("source text contains NUL data")
-                if path in by_file:
-                    content = applicator._patched_text(str(path), by_file[path])
             except UnicodeDecodeError:
                 if path in required:
                     errors.append(f"Rename refused: cannot verify {name} (cannot decode required text)")
                 else:
                     patch_set.warnings.append(f"Rename warning: not scanned {name} (cannot decode text)")
                 continue
-            except (OSError, SafetyError) as error:
+            except OSError as error:
                 if path in required:
                     errors.append(f"Rename refused: cannot verify {name} ({error})")
                 else:
                     patch_set.warnings.append(f"Rename warning: not scanned {name} ({error})")
+                continue
+
+            try:
+                python_scope = path.suffix.lower() in {".py", ".pyi", ".pyw"} and path in planned
+                selected_lines = set()
+                if python_scope:
+                    for symbol in planned[path]:
+                        selected_lines.update(PythonGenerator.rename_scope_lines(vars(symbol), content))
+                if path in by_file:
+                    if python_scope and any(
+                        patch.is_insert or patch.is_delete
+                        or len(PythonGenerator.source_lines(patch.old_content))
+                        != len(PythonGenerator.source_lines(patch.new_content))
+                        for patch in by_file[path]
+                    ):
+                        raise ValueError("Python field rename must preserve physical line counts")
+                    content = applicator._patched_text(str(path), by_file[path])
+                unrelated = self._unrelated_python_attributes(content, selected_lines) if python_scope else set()
+            except (OSError, SafetyError, ValueError, SyntaxError) as error:
+                reason = str(error)
+                if reason.startswith("Rename refused:"):
+                    errors.append(f"{reason} ({name})")
+                else:
+                    errors.append(f"Rename refused: cannot verify {name} ({reason})")
                 continue
 
             related_file = path in planned or class_pattern.search(content) is not None
@@ -502,14 +532,86 @@ class PropagationEngine:
             unresolved, unlinked = set(), set()
             for match in pattern.finditer(content):
                 position = match.start("field")
-                line += content.count("\n", offset, position)
+                line += len(re.findall(r"\r\n|\r|\n", content[offset:position]))
                 offset = position
-                (unresolved if related_file else unlinked).add(line)
+                (unresolved if related_file and position not in unrelated else unlinked).add(line)
             for line in sorted(unresolved):
                 errors.append(f"Rename refused: unresolved attribute read at {name}:{line} ({old_name})")
             for line in sorted(unlinked):
                 patch_set.warnings.append(f"Rename warning: unlinked attribute read at {name}:{line} ({old_name}); review manually")
         return errors
+
+    @staticmethod
+    def _unrelated_python_attributes(content: str, selected_lines: Set[int]) -> Set[int]:
+        """Exempt only stable receiver reads in plain, independent method bodies.
+
+        Captures, evaluation outside the method body, decorators and inheritance remain
+        uncertain. They retain the ordinary related-file refusal instead of inferring types.
+        """
+        source = content.removeprefix("\ufeff")
+        bom_offset = len(content) - len(source)
+        lines = PythonGenerator.source_lines(source)
+        if set(range(1, len(lines) + 1)).issubset(selected_lines):
+            return set()  # A file/module target needs no declaration analysis.
+        tree = ast.parse(source)
+        classes = [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]
+        selected_classes = set()
+        for node in classes:
+            own_lines = set(range(PythonGenerator.declaration_start(node), node.end_lineno + 1))
+            for nested in ast.walk(node):
+                if isinstance(nested, ast.ClassDef) and nested is not node:
+                    own_lines.difference_update(
+                        range(PythonGenerator.declaration_start(nested), nested.end_lineno + 1))
+            if own_lines.intersection(selected_lines):
+                selected_classes.add(node)
+        # An explicit base may name, alias or dynamically produce any same-file ancestor.
+        # Do not grant independence to possible ancestors of a selected class or method.
+        if any(node.bases for node in selected_classes):
+            return set()
+
+        starts, offset = [], 0
+        for line in lines:
+            starts.append(offset)
+            offset += len(line)
+        positions = set()
+
+        nested_scopes = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda,
+                         ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+        for owner in classes:
+            if owner in selected_classes or owner.bases or owner.decorator_list or owner.keywords:
+                continue
+            for method in owner.body:
+                if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) or method.decorator_list:
+                    continue
+                arguments = method.args.posonlyargs + method.args.args
+                if (not arguments or arguments[0].arg not in {"self", "cls"}
+                        or len(method.args.defaults) == len(arguments)):
+                    continue
+                receiver = arguments[0].arg
+                body = [node for statement in method.body for node in ast.walk(statement)]
+                if any(isinstance(node, nested_scopes) for node in body):
+                    continue
+                if any(PropagationEngine._rebinds_python_receiver(node, receiver) for node in body):
+                    continue
+                for node in body:
+                    if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                            and node.value.id == receiver and node.end_lineno not in selected_lines):
+                        # AST columns count UTF-8 bytes; regex offsets count characters.
+                        end = len(lines[node.end_lineno - 1].encode("utf-8")[:node.end_col_offset].decode("utf-8"))
+                        positions.add(bom_offset + starts[node.end_lineno - 1] + end - len(node.attr))
+        return positions
+
+    @staticmethod
+    def _rebinds_python_receiver(node, receiver: str) -> bool:
+        if isinstance(node, ast.Name):
+            return node.id == receiver and isinstance(node.ctx, (ast.Store, ast.Del))
+        if isinstance(node, (ast.Global, ast.Nonlocal)):
+            return receiver in node.names
+        if isinstance(node, ast.alias):
+            return (node.asname or node.name.split(".")[0]) == receiver
+        if isinstance(node, ast.ExceptHandler) or type(node).__name__ in {"MatchAs", "MatchStar"}:
+            return node.name == receiver
+        return type(node).__name__ == "MatchMapping" and node.rest == receiver
 
     def propagate(
         self,
@@ -1002,6 +1104,8 @@ class PropagationEngine:
                     patch.file_path = file_path
                 patches.extend(symbol_patches)
             except Exception as e:
+                if change_spec.change_type == ChangeType.RENAME_FIELD and isinstance(e, (ValueError, SyntaxError)):
+                    raise
                 logger.warning(f"Generator failed for {symbol.id}: {e}")
 
         return patches

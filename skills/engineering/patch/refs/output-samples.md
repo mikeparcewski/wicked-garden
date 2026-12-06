@@ -146,9 +146,15 @@ checks the proposed result for old dot-attribute reads in Git-classified tracked
 common snake/camel/Pascal spellings and get/set/is accessor names. A file is related when the
 graph plan reaches it or it names the target class, including an import. An uncovered read in
 a related file refuses the rename; other matches become named `file:line` warnings for manual
-review and do not authorize edits. The existing Python generator can still rename matching
-fields in unrelated classes within the same file ([#1661](https://github.com/mikeparcewski/wicked-garden/issues/1661));
-inspect those proposed edits before applying. That class-scoping defect is tracked separately.
+review and do not authorize edits. Python class/function edits stay within the declaration
+identified by its name and indexed declaration or first-decorator line, including its decorators
+and excluding nested classes. Missing or ambiguous identity refuses; refresh the graph. Only
+file/module targets retain whole-file scope; unsupported Python symbol kinds refuse.
+
+In planned Python files, old `self`/`cls` reads in simple unselected classes can become warnings
+when they belong to a plain method's own stable receiver. Inheritance, decorated classes or
+methods, captured receivers, nested scopes, and receiver reassignment retain conservative
+coverage checks. This is a narrow lexical exception, not receiver type inference.
 
 Comments and line continuations between the dot and name do not hide a read. A refusal exits
 nonzero with zero patches and applies nothing. A new output
