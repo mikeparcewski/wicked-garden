@@ -531,7 +531,8 @@ class PropagationEngine:
             related_file = path in planned or class_pattern.search(content) is not None
             if path.suffix.lower() in {".py", ".pyi", ".pyw"}:
                 try:
-                    static_reads = self._python_static_field_reads(content, old_names)
+                    # Python generation renames only these exact, case-sensitive spellings.
+                    static_reads = self._python_static_field_reads(content, {old_name, snake_name})
                 except (SyntaxError, ValueError, RecursionError) as error:
                     if path in required or related_file:
                         errors.append(f"Rename refused: cannot verify {name} ({error})")
@@ -566,12 +567,14 @@ class PropagationEngine:
         f-strings are static too; imported aliases and computed names are not resolved.
         """
         tree = ast.parse(content.removeprefix("\ufeff"))
+        type_subscripts = PythonGenerator.type_subscripts(tree)
         lines = set()
         for node in ast.walk(tree):
             keys = []
             dotted = False
             if isinstance(node, ast.Subscript):
-                keys = [node.slice]
+                if node not in type_subscripts:
+                    keys = [node.slice]
             elif isinstance(node, ast.Compare):
                 keys = [left for left, operator in zip([node.left, *node.comparators], node.ops)
                         if isinstance(operator, (ast.In, ast.NotIn))]

@@ -291,6 +291,128 @@ class StaticKeyRenameTests(unittest.TestCase):
                 self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
                 self.assertEqual(checked.stdout.strip(), expected)
 
+    def _assert_annotation_variant_renames(self, content, label):
+        # Keep the authentic Hub declaration at its recorded line. The installed writer
+        # indexes each revision; CI's recorded channel intentionally retains a partial graph.
+        self.source.write_text(content, encoding="utf-8")
+        self._index_current_source()
+        output = self.tmp / label / "patches.json"
+        output.parent.mkdir()
+        before = self.source.read_bytes()
+        result = self._rename(output)
+        self.assertEqual(self.source.read_bytes(), before, "generation cannot mutate source")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        saved = json.loads(output.read_text(encoding="utf-8"))
+        self.assertTrue(saved["patches"])
+        self.assertEqual(saved["errors"], [])
+        self.assertEqual(saved["warnings"], [])
+        manifest = json.loads((output.parent / "manifest.json").read_text(encoding="utf-8"))
+        self.assertFalse(manifest["has_errors"])
+        preview = self._cli("apply", str(output), "--dry-run")
+        self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+        self.assertEqual(self.source.read_bytes(), before)
+        applied = self._cli("apply", str(output), input_text="y\n")
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        expected = content.replace("    status:", "    provider_status:", 1)
+        self.assertNotEqual(content, expected, "the intended declaration must be present")
+        applied_content = self.source.read_text(encoding="utf-8")
+        self.assertEqual(applied_content, expected)
+        original_strings = [node.value for node in ast.walk(ast.parse(content))
+                            if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+        applied_strings = [node.value for node in ast.walk(ast.parse(applied_content))
+                           if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+        self.assertEqual(applied_strings, original_strings)
+
+    def test_typing_constructs_and_builtin_generics_preserve_strings(self):
+        # These aliases are outside annotation positions, so their type constructors
+        # matter. No typing_extensions import is executed or dependency installed.
+        cases = (
+            ('from typing import Optional', 'Optional["Status"]'),
+            ('from typing import Literal', 'Literal["status"]'),
+            ('from typing import Literal as Choice', 'Choice["status"]'),
+            ('import typing', 'typing.Literal["status"]'),
+            ('import typing as t', 't.Literal["status"]'),
+            ('from typing_extensions import Literal as Choice', 'Choice["status"]'),
+            ('import typing_extensions', 'typing_extensions.Literal["status"]'),
+            ('import typing_extensions as te', 'te.Literal["status"]'),
+            ('', 'list["status"]'),
+            ('', 'dict[str, "status"]'),
+            ('', 'tuple["status"]'),
+            ('', 'type["status"]'),
+            ('', 'set["status"]'),
+        )
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        for number, (imports, expression) in enumerate(cases):
+            with self.subTest(type_expression=expression, imports=imports):
+                content = prefix + f"\n{imports}\nAlias = {expression}\n"
+                self._assert_annotation_variant_renames(content, f"typing-{number}")
+
+    def test_annotation_positions_preserve_strings_and_other_dataclass_fields(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        # The unknown Box constructor proves that annotation position alone is enough;
+        # it is neither a recognized typing import nor a builtin generic.
+        cases = (
+            prefix + '\ndef convert(value: Box["status"]):\n    return value\n',
+            prefix + '\ndef convert() -> Box["status"]:\n    return None\n',
+            prefix + '\nvalue: Box["status"]\n',
+            prefix + '\ndef convert():\n    value: Box["status"] = None\n    return value\n',
+            prefix.replace('status: str', 'status: Box["status"]'),
+            prefix.replace('status: str', 'status: str\n    payload: Box["status"]'),
+            prefix.replace('from dataclasses import asdict, dataclass',
+                           'from dataclasses import asdict, dataclass; from typing import Literal')
+                  .replace('status: str', 'status: str\n    payload: Literal["status"]'),
+        )
+        for number, content in enumerate(cases):
+            with self.subTest(position=number):
+                self._assert_annotation_variant_renames(content, f"annotation-{number}")
+
+    def test_runtime_static_names_are_case_sensitive(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        expressions = (
+            '{"Status": "ready"}["Status"]',
+            'getattr(obj, "Status", "fallback")',
+            'hasattr(obj, "Status")',
+        )
+        for number, expression in enumerate(expressions):
+            with self.subTest(expression=expression):
+                content = prefix + f"\ndef read_other(obj):\n    return {expression}\n"
+                self._assert_annotation_variant_renames(content, f"case-sensitive-{number}")
+
+    def test_annotation_exemptions_do_not_hide_runtime_values_on_the_same_line(self):
+        cases = (
+            ('asdict(obj)["status"]', None),
+            ('obj.__dict__["status"]', None),
+            ('getattr(obj, "status")', None),
+            ('default', 'def read_variant(obj, value: list["status"] = getattr(Hub("ready"), "status")):\n'
+                        '    return value\n'),
+        )
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        for number, (expression, function) in enumerate(cases):
+            with self.subTest(runtime=expression):
+                function = function or ('def read_variant(obj):\n'
+                                        f'    value: list["status"] = {expression}\n'
+                                        '    return value\n')
+                content = prefix + "\n" + function
+                self.source.write_text(content, encoding="utf-8")
+                self._index_current_source()
+                output = self.tmp / f"annotation-runtime-{number}" / "patches.json"
+                output.parent.mkdir()
+                before = self.source.read_bytes()
+                result = self._rename(output)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("Patches: 0", result.stdout)
+                # Both literals occupy this line; it must remain checked for the runtime
+                # RHS/default even when the annotation subtree is exempted.
+                line = next(node.lineno for node in ast.walk(ast.parse(content))
+                            if isinstance(node, ast.Constant) and node.value == "status")
+                self.assertIn(f"src/hub.py:{line}", result.stdout + result.stderr)
+                self.assertFalse(output.exists())
+                self.assertFalse((output.parent / "manifest.json").exists())
+                for extra in (("--dry-run",), ()):
+                    applied = self._cli("apply", str(output), *extra, input_text="y\n")
+                    self.assertNotEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+                    self.assertEqual(self.source.read_bytes(), before)
+
     def test_related_parse_failure_refuses_and_unrelated_parse_failure_warns(self):
         self.source.write_text(self.original.split("\ndef read_asdict", 1)[0], encoding="utf-8")
         self._index_current_source()

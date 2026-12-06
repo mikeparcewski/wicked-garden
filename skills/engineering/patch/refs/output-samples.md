@@ -146,7 +146,13 @@ checks the proposed result for old dot-attribute reads in Git-classified tracked
 common snake/camel/Pascal spellings and get/set/is accessor names. In Python it also checks literal
 string subscript keys, including `asdict(obj)["field"]` and `obj.__dict__["field"]`; mapping
 `get`/`pop`/`setdefault` keys, membership tests and mapping patterns; and literal
-`getattr`/`hasattr`/`setattr`/`delattr` and `attrgetter`/`itemgetter` accesses. A file is related
+`getattr`/`hasattr`/`setattr`/`delattr` and `attrgetter`/`itemgetter` accesses. Python literal
+accesses match the requested field spelling and its snake_case spelling exactly and
+case-sensitively: renaming `status` does not match `"Status"`. Subscripts in annotations,
+explicitly imported `typing`/`typing_extensions` constructs (including import aliases),
+qualified typing constructs, and builtin `list`/`dict`/`tuple`/`type`/`set` generics are not
+mapping reads. Their annotation/type strings are preserved; runtime defaults and right-hand
+expressions on the same line still receive edits and coverage checks. A file is related
 when the graph plan reaches it or it names the target class, including an import. An uncovered read in
 a related file refuses the rename; other matches become named `file:line` warnings for manual
 review and do not authorize edits. Python class/function edits stay within the declaration
@@ -158,9 +164,11 @@ In planned Python files, old `self`/`cls` reads in simple unselected classes can
 when they belong to a plain method's own stable receiver. Inheritance, decorated classes or
 methods, captured receivers, nested scopes, and receiver reassignment retain conservative
 coverage checks. This is a narrow lexical exception, not receiver type inference. Literal keys
-and reflection calls do not get that exception. Single-string subscripts, including typing
-expressions such as `Literal["status"]`, can conservatively require manual work. The same holds
-for keys belonging to other mappings and uncertain argument positions in unpacked calls.
+and reflection calls do not get that exception. Runtime keys belonging to other mappings and
+uncertain argument positions in unpacked calls can still require manual work. Outside explicit
+annotation positions, rebinding a recognized type name makes its meaning uncertain; such
+subscripts retain conservative checks. Assignment aliases and wildcard typing imports are
+not resolved as type constructs.
 Multiline, escaped and expression-free f-string literals are checked using Python syntax.
 All required or related Python must parse on the current runtime, including file/module targets
 and Python files related to a non-Python target. Parse failures, including AST recursion limits,

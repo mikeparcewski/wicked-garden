@@ -212,7 +212,26 @@ class PythonGenerator(BaseGenerator):
         old_name_py = self._camel_to_snake(old_name)
         new_name_py = self._camel_to_snake(new_name)
 
-        lines = [line.rstrip("\r\n") for line in self.source_lines(file_content)]
+        physical_lines = self.source_lines(file_content)
+        lines = [line.rstrip("\r\n") for line in physical_lines]
+        line_offsets, offset = [], 0
+        for line in physical_lines:
+            line_offsets.append(offset)
+            offset += len(line)
+        tree = ast.parse(file_content.removeprefix("\ufeff"))
+        protected = self.type_subscripts(tree) | set(self._annotation_expressions(tree))
+
+        def source_offset(line_number, column):
+            text = physical_lines[line_number - 1]
+            bom = int(line_number == 1 and text.startswith("\ufeff"))
+            return (line_offsets[line_number - 1] + bom
+                    + len(text[bom:].encode("utf-8")[:column].decode("utf-8")))
+
+        protected_ranges = [
+            (source_offset(node.lineno, node.col_offset),
+             source_offset(node.end_lineno, node.end_col_offset))
+            for node in protected
+        ]
         file_path = symbol.get("file_path", "")
 
         # Try both the original name and the snake_case version for matching
@@ -249,12 +268,24 @@ class PythonGenerator(BaseGenerator):
                     modified = True
                     break
 
-                # Method parameters and dict keys
+                # Keep annotation/type strings, including on lines with runtime keys.
                 if f'["{oname}"]' in new_line or f"['{oname}']" in new_line:
-                    new_line = new_line.replace(f'["{oname}"]', f'["{target_name}"]')
-                    new_line = new_line.replace(f"['{oname}']", f"['{target_name}']")
-                    modified = True
-                    break
+                    def replace_key(match):
+                        start = line_offsets[i] + match.start()
+                        end = line_offsets[i] + match.end()
+                        if any(left <= start and end <= right for left, right in protected_ranges):
+                            return match.group()
+                        quote = match.group("quote")
+                        return f"[{quote}{target_name}{quote}]"
+
+                    replaced = re.sub(
+                        rf"\[(?P<quote>['\"]){re.escape(oname)}(?P=quote)\]",
+                        replace_key, new_line,
+                    )
+                    if replaced != new_line:
+                        new_line = replaced
+                        modified = True
+                        break
 
             if modified:
                 patches.append(Patch(
@@ -274,6 +305,65 @@ class PythonGenerator(BaseGenerator):
     def source_lines(file_content: str) -> List[str]:
         """Physical Python lines, retaining CRLF/CR/LF and ignoring Unicode separators."""
         return re.split(r"(?<=\n)|(?<=\r)(?!\n)", file_content)
+
+    @staticmethod
+    def _annotation_expressions(tree) -> List[ast.AST]:
+        expressions = []
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.arg, ast.AnnAssign)) and node.annotation is not None:
+                expressions.append(node.annotation)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns is not None:
+                expressions.append(node.returns)
+        return expressions
+
+    @staticmethod
+    def type_subscripts(tree) -> Set[ast.Subscript]:
+        """Recognize annotation positions and unambiguous imported/builtin type syntax.
+
+        Rebound names outside annotations stay uncertain; this does not infer receiver
+        types or follow assignments that alias a typing construct.
+        """
+        excluded = {node for expression in PythonGenerator._annotation_expressions(tree)
+                    for node in ast.walk(expression) if isinstance(node, ast.Subscript)}
+        type_names, type_modules, builtin_modules, rebound = set(), set(), set(), set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                names = {item.asname or item.name for item in node.names if item.name != "*"}
+                (type_names if node.module in {"typing", "typing_extensions"} else rebound).update(names)
+            elif isinstance(node, ast.Import):
+                for item in node.names:
+                    name = item.asname or item.name.split(".")[0]
+                    if item.name in {"typing", "typing_extensions"}:
+                        type_modules.add(name)
+                    elif item.name == "builtins":
+                        builtin_modules.add(name)
+                    else:
+                        rebound.add(name)
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                rebound.add(node.id)
+            elif isinstance(node, ast.arg):
+                rebound.add(node.arg)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                rebound.add(node.name)
+            elif isinstance(node, ast.ExceptHandler) or type(node).__name__ in {"MatchAs", "MatchStar"}:
+                rebound.add(node.name)
+            elif type(node).__name__ == "MatchMapping":
+                rebound.add(node.rest)
+        builtin_types = {"list", "dict", "tuple", "type", "set"}
+        type_names = (type_names | builtin_types) - rebound
+        type_modules -= rebound
+        builtin_modules -= rebound
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Subscript):
+                continue
+            value = node.value
+            if isinstance(value, ast.Name) and value.id in type_names:
+                excluded.add(node)
+            elif isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name):
+                if (value.value.id in type_modules
+                        or (value.value.id in builtin_modules and value.attr in builtin_types)):
+                    excluded.add(node)
+        return excluded
 
     @staticmethod
     def declaration_start(node) -> int:
