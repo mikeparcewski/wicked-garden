@@ -837,6 +837,88 @@ class StaticKeyRenameTests(unittest.TestCase):
                      '        return self.provider_status\n')
         self._assert_adjudicated_documentation_rename(content, expected, "adjudication-method-docstring", 3)
 
+    def test_nested_helper_docstring_renames_without_changing_other_strings(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0].replace(
+            'from dataclasses import asdict, dataclass',
+            '"""Module note about job.status."""; from dataclasses import asdict, dataclass',
+        )
+        for asynchronous in (False, True):
+            with self.subTest(asynchronous=asynchronous):
+                modifier = "async " if asynchronous else ""
+                call = "await helper()" if asynchronous else "helper()"
+                body = (f'    {modifier}def read(self):\n'
+                        f'        {modifier}def helper():\n'
+                        '            """Read self.status from the hub."""\n'
+                        '            label = "job.status"\n'
+                        '            return self.status, label\n'
+                        f'        return {call}\n')
+                unrelated = ('\ndef unrelated():\n'
+                             '    """Keep job.status in an unrelated function."""\n'
+                             '    return "job.status"\n')
+                expected = prefix.replace('    status:', '    provider_status:', 1)
+                expected += body.replace('"""Read self.status', '"""Read self.provider_status')
+                expected = expected.replace('return self.status, label', 'return self.provider_status, label')
+                self._assert_adjudicated_documentation_rename(
+                    prefix + body + unrelated, expected + unrelated,
+                    f"nested-helper-docstring-{asynchronous}", 3,
+                    warnings=tuple(f"Rename warning: preserved dotted string at src/hub.py:{line} (status); review manually"
+                                   for line in (1, 11, 16, 17)),
+                )
+
+    def test_conditional_method_docstring_renames_without_changing_other_strings(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0].replace(
+            'from dataclasses import asdict, dataclass',
+            '"""Module note about job.status."""; from dataclasses import asdict, dataclass',
+        )
+        for asynchronous in (False, True):
+            with self.subTest(asynchronous=asynchronous):
+                modifier = "async " if asynchronous else ""
+                body = ('    if True:\n'
+                        f'        {modifier}def read(self):\n'
+                        '            """Read self.status from the hub."""\n'
+                        '            label = "job.status"\n'
+                        '            return self.status, label\n')
+                unrelated = ('\ndef unrelated():\n'
+                             '    """Keep job.status in an unrelated function."""\n'
+                             '    return "job.status"\n')
+                expected = prefix.replace('    status:', '    provider_status:', 1)
+                expected += body.replace('"""Read self.status', '"""Read self.provider_status')
+                expected = expected.replace('return self.status, label', 'return self.provider_status, label')
+                self._assert_adjudicated_documentation_rename(
+                    prefix + body + unrelated, expected + unrelated,
+                    f"conditional-method-docstring-{asynchronous}", 3,
+                    warnings=tuple(f"Rename warning: preserved dotted string at src/hub.py:{line} (status); review manually"
+                                   for line in (1, 11, 15, 16)),
+                )
+
+    def test_outer_rename_preserves_nested_class_docstrings_and_field_reads(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        for asynchronous in (False, True):
+            with self.subTest(asynchronous=asynchronous):
+                modifier = "async " if asynchronous else ""
+                outer = (f'    {modifier}def read(self):\n'
+                         '        """Read self.status from the hub."""\n'
+                         '        return self.status\n')
+                inner = ('\n    class Inner:\n'
+                         '        """Keep Inner.status independent."""\n'
+                         '        status: str\n'
+                         f'        {modifier}def read(self):\n'
+                         '            """Keep self.status independent."""\n'
+                         '            return self.status\n')
+                expected = prefix.replace('    status:', '    provider_status:', 1)
+                expected += (f'    {modifier}def read(self):\n'
+                             '        """Read self.provider_status from the hub."""\n'
+                             '        return self.provider_status\n')
+                self._assert_adjudicated_documentation_rename(
+                    prefix + outer + inner, expected + inner,
+                    f"nested-class-docstring-control-{asynchronous}", 3,
+                    warnings=(
+                        'Rename warning: unlinked attribute read at src/hub.py:17 (status); review manually',
+                        'Rename warning: preserved dotted string at src/hub.py:13 (status); review manually',
+                        'Rename warning: preserved dotted string at src/hub.py:16 (status); review manually',
+                    ),
+                )
+
     def test_related_parse_failure_refuses_and_unrelated_parse_failure_warns(self):
         self.source.write_text(self.original.split("\ndef read_asdict", 1)[0], encoding="utf-8")
         self._index_current_source()

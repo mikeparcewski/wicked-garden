@@ -295,7 +295,7 @@ class PythonGenerator(BaseGenerator):
 
     @staticmethod
     def _documentation_rename_spans(file_content, tree, scope_lines, old_names):
-        """Original character spans for scoped comments and class/method docstrings."""
+        """Original spans for scoped comments and docstrings of classes and their functions."""
         pattern = re.compile(r"\.(?P<field>" + "|".join(re.escape(name) for name in old_names) + r")(?![\w$])")
         edits = {}
 
@@ -319,23 +319,25 @@ class PythonGenerator(BaseGenerator):
             raise ValueError(f"Rename refused: cannot tokenize Python comments ({error})") from error
 
         lines, offsets = PythonGenerator.source_layout(file_content)
+        declarations = {}
         for owner in ast.walk(tree):
-            if not isinstance(owner, ast.ClassDef):
+            if isinstance(owner, ast.ClassDef):
+                # Class scope includes conditional methods and their nested helpers.
+                # Deduplicate declarations also reached through a nested class.
+                declarations.update((node, None) for node in ast.walk(owner)
+                                    if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
+        for declaration in declarations:
+            first = declaration.body[0] if declaration.body else None
+            if not (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+                    and isinstance(first.value.value, str)):
                 continue
-            declarations = [owner] + [node for node in owner.body
-                                      if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
-            for declaration in declarations:
-                first = declaration.body[0] if declaration.body else None
-                if not (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
-                        and isinstance(first.value.value, str)):
-                    continue
-                docstring = first.value
-                start, end = PythonGenerator.source_range(docstring, lines, offsets)
-                for row in range(docstring.lineno, docstring.end_lineno + 1):
-                    line = lines[row - 1].rstrip("\r\n")
-                    left = max(0, start - offsets[row - 1])
-                    right = min(len(line), end - offsets[row - 1])
-                    add_matches(row, line[left:right], left)
+            docstring = first.value
+            start, end = PythonGenerator.source_range(docstring, lines, offsets)
+            for row in range(docstring.lineno, docstring.end_lineno + 1):
+                line = lines[row - 1].rstrip("\r\n")
+                left = max(0, start - offsets[row - 1])
+                right = min(len(line), end - offsets[row - 1])
+                add_matches(row, line[left:right], left)
         return edits
 
     @staticmethod
