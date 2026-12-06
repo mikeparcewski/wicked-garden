@@ -462,6 +462,7 @@ class PropagationEngine:
         snake_name = PythonGenerator()._camel_to_snake(old_name)
         pascal_name = "".join(part[:1].upper() + part[1:] for part in snake_name.split("_"))
         old_names = {old_name, snake_name, pascal_name, pascal_name[:1].lower() + pascal_name[1:]}
+        old_names.discard("")
         old_names |= {prefix + name[:1].upper() + name[1:]
                       for name in old_names for prefix in ("get", "set", "is")}
         attributes = "|".join(re.escape(n) for n in sorted(old_names) if n)
@@ -519,7 +520,7 @@ class PropagationEngine:
                         raise ValueError("Python field rename must preserve physical line counts")
                     content = applicator._patched_text(str(path), by_file[path])
                 unrelated = self._unrelated_python_attributes(content, selected_lines) if python_scope else set()
-            except (OSError, SafetyError, ValueError, SyntaxError) as error:
+            except (OSError, SafetyError, ValueError, SyntaxError, RecursionError) as error:
                 reason = str(error)
                 if reason.startswith("Rename refused:"):
                     errors.append(f"{reason} ({name})")
@@ -528,6 +529,21 @@ class PropagationEngine:
                 continue
 
             related_file = path in planned or class_pattern.search(content) is not None
+            if path.suffix.lower() in {".py", ".pyi", ".pyw"}:
+                try:
+                    static_reads = self._python_static_field_reads(content, old_names)
+                except (SyntaxError, ValueError, RecursionError) as error:
+                    if path in required or related_file:
+                        errors.append(f"Rename refused: cannot verify {name} ({error})")
+                    else:
+                        patch_set.warnings.append(f"Rename warning: not scanned {name} ({error})")
+                    continue
+                for line in sorted(static_reads):
+                    if related_file:
+                        errors.append(f"Rename refused: unresolved static field access at {name}:{line} ({old_name})")
+                    else:
+                        patch_set.warnings.append(
+                            f"Rename warning: unlinked static field access at {name}:{line} ({old_name}); review manually")
             line, offset = 1, 0
             unresolved, unlinked = set(), set()
             for match in pattern.finditer(content):
@@ -540,6 +556,70 @@ class PropagationEngine:
             for line in sorted(unlinked):
                 patch_set.warnings.append(f"Rename warning: unlinked attribute read at {name}:{line} ({old_name}); review manually")
         return errors
+
+    @staticmethod
+    def _python_static_field_reads(content: str, old_names: Set[str]) -> Set[int]:
+        """Find literal mapping keys and reflection accesses after proposed edits.
+
+        A mapping may come from asdict or __dict__, so a same-name key is conservatively
+        relevant without inferring its origin. Literal unpacking and expression-free
+        f-strings are static too; imported aliases and computed names are not resolved.
+        """
+        tree = ast.parse(content.removeprefix("\ufeff"))
+        lines = set()
+        for node in ast.walk(tree):
+            keys = []
+            dotted = False
+            if isinstance(node, ast.Subscript):
+                keys = [node.slice]
+            elif isinstance(node, ast.Compare):
+                keys = [left for left, operator in zip([node.left, *node.comparators], node.ops)
+                        if isinstance(operator, (ast.In, ast.NotIn))]
+            elif isinstance(node, getattr(ast, "MatchMapping", ())):
+                keys = node.keys
+            elif isinstance(node, ast.Call):
+                function = node.func
+                name = (function.id if isinstance(function, ast.Name)
+                        else function.attr if isinstance(function, ast.Attribute) else None)
+                if name in {"getattr", "hasattr", "setattr", "delattr"}:
+                    keys = node.args[1:2]
+                elif isinstance(function, ast.Attribute) and name in {"get", "pop", "setdefault"}:
+                    owner = function.value
+                    unbound = ((isinstance(owner, ast.Name) and owner.id == "dict")
+                               or (isinstance(owner, ast.Attribute) and owner.attr == "dict"
+                                   and isinstance(owner.value, ast.Name) and owner.value.id == "builtins"))
+                    position = 1 if unbound else 0
+                    keys = node.args[position:position + 1]
+                    keys += [keyword.value for keyword in node.keywords if keyword.arg == "key"]
+                elif name in {"attrgetter", "itemgetter"}:
+                    keys = list(node.args)
+                    dotted = name == "attrgetter"
+                else:
+                    continue
+                if any(isinstance(argument, ast.Starred) for argument in node.args):
+                    # Unknown unpack lengths make argument positions uncertain. Inspect
+                    # literals in the argument list without evaluating any expression.
+                    pending = list(node.args)
+                    while pending:
+                        argument = pending.pop()
+                        if isinstance(argument, ast.Starred):
+                            pending.append(argument.value)
+                        elif isinstance(argument, (ast.Tuple, ast.List)):
+                            pending.extend(argument.elts)
+                        else:
+                            keys.append(argument)
+            for key in keys:
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    value = key.value
+                elif isinstance(key, ast.JoinedStr) and all(
+                    isinstance(part, ast.Constant) and isinstance(part.value, str) for part in key.values
+                ):
+                    value = "".join(part.value for part in key.values)
+                else:
+                    continue
+                if any(name in old_names for name in (value.split(".") if dotted else [value])):
+                    lines.add(key.lineno)
+        return lines
 
     @staticmethod
     def _unrelated_python_attributes(content: str, selected_lines: Set[int]) -> Set[int]:

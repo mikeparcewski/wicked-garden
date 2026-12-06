@@ -1,0 +1,453 @@
+"""Static field reads must not survive a successful partial rename (garden#1661).
+
+The scratch source is indexed with the installed wicked-estate CLI when available.
+The CI fallback is its authentic SQLite export, with writer provenance in the SQL
+header. Both paths use the real adapter, patch CLI, serializer and applicator.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+_TESTS = Path(__file__).resolve().parent
+_PATCH_DIR = _TESTS.parent
+if str(_TESTS) not in sys.path:
+    sys.path.insert(0, str(_TESTS))
+
+from test_patch_scope_broker import _commit_repo, _env, _plan_json
+
+_FIXTURES = _TESTS / "fixtures"
+
+
+class StaticKeyRenameTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.tmp = Path(temporary.name)
+        self.repo = self.tmp / "repo"
+        shutil.copytree(_FIXTURES / "static_key_repo", self.repo)
+        self.source = self.repo / "src/hub.py"
+        self.original = self.source.read_text(encoding="utf-8")
+        self.store = self.tmp / "estate.db"
+        self.db = self.tmp / "symbols.db"
+        self.env = _env()
+        # The lane runner supplies its scratch home. Standalone CI uses this disposable home.
+        self.env["WICKED_HOME"] = os.environ.get("WICKED_HOME", str(self.tmp / "wicked-home"))
+        Path(self.env["WICKED_HOME"]).mkdir(parents=True, exist_ok=True)
+        self._index_current_source(initial=True)
+
+    def _index_current_source(self, *, initial=False):
+        head = _commit_repo(self.repo)
+        if initial:
+            # Check the exact original writer revision before reducing the positive seed
+            # or intentionally adding new syntax to exercise incomplete graph coverage.
+            header = (_FIXTURES / "static_key_store.sql").read_text(encoding="utf-8").splitlines()[:5]
+            recorded = re.search(r"at ([0-9a-f]{40})\.", "\n".join(header))
+            self.assertIsNotNone(recorded, "the authentic SQL header must identify its source commit")
+            self.assertEqual(head, recorded.group(1), "fixture moved: regenerate the real estate export")
+        executable = shutil.which("wicked-estate")
+        # Every intentional revision gets a new scratch store, in both execution modes.
+        if self.store.exists():
+            self.store.unlink()
+        if executable:
+            indexed = subprocess.run(
+                [executable, "index", str(self.repo), "--db", str(self.store)],
+                cwd=self.repo, env=self.env, capture_output=True, text=True,
+                encoding="utf-8", timeout=60,
+            )
+            self.assertEqual(indexed.returncode, 0, indexed.stdout + indexed.stderr)
+        else:
+            # This is the real full-source store, not graph JSON synthesized for the test.
+            # Variants deliberately exercise a partial graph against the recorded baseline:
+            # the positive seed removes readers and review regressions replace/add readers.
+            # Hub's recorded name/start stays put; no graph rows or hashes are fabricated.
+            with closing(sqlite3.connect(self.store)) as connection, connection:
+                connection.executescript((_FIXTURES / "static_key_store.sql").read_text(encoding="utf-8"))
+        self._translate_store()
+
+    def _translate_store(self):
+        translated = subprocess.run(
+            [sys.executable, str(_PATCH_DIR / "estate_db.py"), "--estate-db", str(self.store),
+             "--out", str(self.db)],
+            cwd=self.repo, env=self.env, capture_output=True, text=True,
+            encoding="utf-8", timeout=60,
+        )
+        self.assertEqual(translated.returncode, 0, translated.stdout + translated.stderr)
+        with closing(sqlite3.connect(self.db)) as connection:
+            source = connection.execute("SELECT name, type FROM symbols WHERE id = 'src/hub.py::Hub'").fetchone()
+        self.assertEqual(source, ("Hub", "class"))
+
+    def _cli(self, *arguments, input_text=None):
+        return subprocess.run(
+            [sys.executable, str(_PATCH_DIR / "patch.py"), "--db", str(self.db), *arguments],
+            cwd=self.repo, env=self.env, input=input_text, capture_output=True, text=True,
+            encoding="utf-8", timeout=60,
+        )
+
+    def _rename(self, output, old="status"):
+        return self._cli("rename", "src/hub.py::Hub", "--old", old, "--new", "provider_status",
+                         "--output", str(output))
+
+    def _assert_refusal_and_no_mutation(self, result, output, existing):
+        before = self.source.read_bytes()
+        key_lines = sorted(node.lineno for node in ast.walk(ast.parse(self.original))
+                           if isinstance(node, ast.Constant) and node.value == "status")
+        self.assertEqual(len(key_lines), 8, "all four read forms have inline and multiline cases")
+        with self.subTest(contract="generation refuses"):
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        with self.subTest(contract="zero patches"):
+            self.assertIn("Patches: 0", result.stdout)
+        for line in key_lines:
+            with self.subTest(contract="named static read", line=line):
+                self.assertIn(f"src/hub.py:{line}", result.stdout + result.stderr)
+        manifest = output.parent / "manifest.json"
+        if existing:
+            with self.subTest(contract="saved output invalidated"):
+                saved = json.loads(output.read_text(encoding="utf-8"))
+                self.assertEqual(saved["patches"], [])
+                self.assertTrue(saved["errors"])
+            with self.subTest(contract="manifest invalidated"):
+                saved_manifest = json.loads(manifest.read_text(encoding="utf-8"))
+                self.assertTrue(saved_manifest["has_errors"])
+                self.assertEqual(saved_manifest["patch_count"], 0)
+        else:
+            with self.subTest(contract="new output absent"):
+                self.assertFalse(output.exists())
+                self.assertFalse(manifest.exists())
+        # Run both real apply modes even on the red implementation. They must reject the
+        # refused output; any unexpected successful apply only touches this scratch source.
+        for extra in (("--dry-run",), ()):
+            applied = self._cli("apply", str(output), *extra, input_text="y\n")
+            with self.subTest(contract="apply rejects", mode=extra):
+                self.assertNotEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+            with self.subTest(contract="source unchanged", mode=extra):
+                self.assertEqual(self.source.read_bytes(), before)
+        # Execute only the fixed scratch fixture to expose a silent successful partial apply:
+        # asdict/__dict__ fail, getattr fails, and hasattr changes from True to False.
+        checked = subprocess.run(
+            [sys.executable, "-c",
+             "import json, runpy; n=runpy.run_path('src/hub.py'); "
+             "print(json.dumps({name: value(n['Hub']('ready')) for name, value in n.items() "
+             "if name.startswith('read_')}))"],
+            cwd=self.repo, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=30,
+        )
+        with self.subTest(contract="all original readers still work"):
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            values = json.loads(checked.stdout)
+            self.assertEqual(len(values), 8)
+            self.assertEqual(values, {name: True if "hasattr" in name else "ready" for name in values})
+
+    def test_fresh_index_static_reads_refuse_new_output_and_apply(self):
+        output = self.tmp / "new-output" / "patches.json"
+        output.parent.mkdir()
+        before = self.source.read_bytes()
+        result = self._rename(output)
+        self.assertEqual(self.source.read_bytes(), before, "generation cannot mutate source")
+        self._assert_refusal_and_no_mutation(result, output, existing=False)
+
+    def test_static_read_refusal_invalidates_a_real_earlier_success(self):
+        self.source.write_text(self.original.split("\ndef read_asdict", 1)[0], encoding="utf-8")
+        self._index_current_source()
+        output = self.tmp / "existing-output" / "patches.json"
+        output.parent.mkdir()
+        seeded = self._rename(output)
+        self.assertEqual(seeded.returncode, 0, seeded.stdout + seeded.stderr)
+        self.assertTrue(json.loads(output.read_text(encoding="utf-8"))["patches"])
+
+        self.source.write_text(self.original, encoding="utf-8")
+        self._index_current_source()
+        before = self.source.read_bytes()
+        result = self._rename(output)
+        self.assertEqual(self.source.read_bytes(), before, "refused rerun cannot mutate source")
+        self._assert_refusal_and_no_mutation(result, output, existing=True)
+
+    def _assert_variant_refused(self, expression, number, *, expected=None, imports=(), body=None, literal="status"):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        statements = [f"import {name}" for name in imports]
+        statements.extend(body.splitlines() if body is not None else [f"return {expression}"])
+        content = prefix + "\ndef read_variant(obj):\n" + "\n".join("    " + line for line in statements) + "\n"
+        self.source.write_text(content, encoding="utf-8")
+        self._index_current_source()
+        key_line = next(node.lineno for node in ast.walk(ast.parse(content))
+                        if isinstance(node, ast.Constant) and node.value == literal)
+        output = self.tmp / f"variant-{number}" / "patches.json"
+        output.parent.mkdir()
+        before = self.source.read_bytes()
+        result = self._rename(output)
+        with self.subTest(contract="generation refuses"):
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Patches: 0", result.stdout)
+        with self.subTest(contract="named literal"):
+            self.assertIn(f"src/hub.py:{key_line}", result.stdout + result.stderr)
+        with self.subTest(contract="no saved output"):
+            self.assertFalse(output.exists())
+            self.assertFalse((output.parent / "manifest.json").exists())
+        for extra in (("--dry-run",), ()):
+            applied = self._cli("apply", str(output), *extra, input_text="y\n")
+            with self.subTest(contract="apply rejects", mode=extra):
+                self.assertNotEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+            with self.subTest(contract="source unchanged", mode=extra):
+                self.assertEqual(self.source.read_bytes(), before)
+        checked = subprocess.run(
+            [sys.executable, "-c", "import runpy; n=runpy.run_path('src/hub.py'); "
+             "print(repr(n['read_variant'](n['Hub']('ready'))))"],
+            cwd=self.repo, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=30,
+        )
+        with self.subTest(contract="original reader still works"):
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertEqual(checked.stdout.strip(), expected if expected is not None
+                             else "True" if "hasattr" in expression else "'ready'")
+
+    def test_literal_unpacked_reflection_arguments_refuse(self):
+        expressions = (
+            'getattr(obj, *("status",))',
+            'getattr(*(obj, "status"))',
+            'hasattr(obj, *("status",))',
+            'hasattr(*(obj, "status"))',
+        )
+        for number, expression in enumerate(expressions):
+            with self.subTest(reader=expression):
+                self._assert_variant_refused(expression, number)
+
+    def test_expression_free_fstring_static_reads_refuse(self):
+        expressions = (
+            'asdict(obj)[f"status"]',
+            'obj.__dict__[f"status"]',
+            'getattr(obj, f"status")',
+            'hasattr(obj, f"status")',
+        )
+        for number, expression in enumerate(expressions):
+            with self.subTest(reader=expression):
+                self._assert_variant_refused(expression, number)
+
+    def test_mapping_methods_and_each_membership_position_refuse(self):
+        cases = (
+            ('asdict(obj).get("status")', "'ready'"),
+            ('obj.__dict__.pop("status")', "'ready'"),
+            ('asdict(obj).setdefault("status", "fallback")', "'ready'"),
+            ('dict.get(asdict(obj), "status")', "'ready'"),
+            ('dict.pop(asdict(obj), "status")', "'ready'"),
+            ('dict.setdefault(asdict(obj), "status", "fallback")', "'ready'"),
+            ('"status" in asdict(obj)', "True"),
+            ('"status" not in asdict(obj)', "False"),
+            ('"a" < "status" in asdict(obj)', "True"),
+            ('"a" < "status" not in asdict(obj)', "False"),
+        )
+        for number, (expression, expected) in enumerate(cases):
+            with self.subTest(reader=expression):
+                self._assert_variant_refused(expression, number, expected=expected)
+
+    def test_setters_operator_getters_and_mapping_patterns_refuse(self):
+        cases = (
+            ('(setattr(obj, "status", "updated"), asdict(obj))[1]', "{'status': 'updated'}", (), None, "status"),
+            ('(delattr(obj, "status"), vars(obj))[1]', "{}", (), None, "status"),
+            ('operator.attrgetter("status")(obj)', "'ready'", ("operator",), None, "status"),
+            ('operator.itemgetter("status")(asdict(obj))', "'ready'", ("operator",), None, "status"),
+            ('operator.attrgetter("child.status")(type("Box", (), {"child": obj})())',
+             "'ready'", ("operator",), None, "child.status"),
+            ("mapping pattern", "'ready'", (),
+             'match asdict(obj):\n    case {"status": value}:\n        return value\nreturn "missing"', "status"),
+        )
+        for number, (expression, expected, imports, body, literal) in enumerate(cases):
+            with self.subTest(reader=expression):
+                self._assert_variant_refused(expression, number, expected=expected,
+                                             imports=imports, body=body, literal=literal)
+
+    def test_empty_keys_default_values_and_setter_values_are_not_field_reads(self):
+        cases = (
+            ("_", '{"": "ready"}[""]', "'ready'"),
+            ("field_", '{"": "ready"}[""]', "'ready'"),
+            ("status", 'asdict(obj).get("mode", "status")', "'status'"),
+            ("status", '(setattr(obj, "mode", "status"), obj.mode)[1]', "'status'"),
+        )
+        for number, (old, expression, expected) in enumerate(cases):
+            with self.subTest(old=old, expression=expression):
+                prefix = self.original.split("\ndef read_asdict", 1)[0].replace("status: str", f"{old}: str")
+                self.source.write_text(prefix + f"\ndef read_value(obj):\n    return {expression}\n", encoding="utf-8")
+                self._index_current_source()
+                output = self.tmp / f"value-{number}" / "patches.json"
+                output.parent.mkdir()
+                result = self._rename(output, old=old)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["warnings"], [])
+                applied = self._cli("apply", str(output), input_text="y\n")
+                self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+                checked = subprocess.run(
+                    [sys.executable, "-c", "import runpy; n=runpy.run_path('src/hub.py'); "
+                     "print(repr(n['read_value'](n['Hub']('ready'))))"],
+                    cwd=self.repo, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=30,
+                )
+                self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+                self.assertEqual(checked.stdout.strip(), expected)
+
+    def test_related_parse_failure_refuses_and_unrelated_parse_failure_warns(self):
+        self.source.write_text(self.original.split("\ndef read_asdict", 1)[0], encoding="utf-8")
+        self._index_current_source()
+        reader = self.repo / "src/reader.py"
+        for related, content in ((True, "from hub import Hub\nbroken = (\n"), (False, "broken = (\n")):
+            with self.subTest(related=related):
+                reader.write_text(content, encoding="utf-8")
+                _commit_repo(self.repo)  # Deliberately absent from the last real/recorded index.
+                output = self.tmp / f"parse-{related}" / "patches.json"
+                output.parent.mkdir()
+                result = self._rename(output)
+                if related:
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn("src/reader.py", result.stdout + result.stderr)
+                    self.assertIn("Patches: 0", result.stdout)
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    saved = json.loads(output.read_text(encoding="utf-8"))
+                    self.assertTrue(saved["patches"])
+                    self.assertIn("not scanned src/reader.py", "\n".join(saved["warnings"]))
+
+    def test_cross_file_qualified_calls_refuse_and_unrelated_keys_warn(self):
+        self.source.write_text(self.original.split("\ndef read_asdict", 1)[0], encoding="utf-8")
+        self._index_current_source()
+        reader = self.repo / "src/reader.py"
+        cases = (
+            (True, 'builtins.getattr(obj, "status")'),
+            (True, 'builtins.hasattr(obj, "status")'),
+            (True, 'obj.__dict__.get("status")'),
+            (True, 'builtins.setattr(obj, "status", "updated")'),
+            (False, 'obj["status"]'),
+        )
+        for number, (related, expression) in enumerate(cases):
+            with self.subTest(related=related, expression=expression):
+                content = "import builtins\n" + ("from hub import Hub\n" if related else "# unrelated mapping\n")
+                content += f"def read(obj):\n    return {expression}\n"
+                reader.write_text(content, encoding="utf-8")
+                _commit_repo(self.repo)
+                output = self.tmp / f"cross-file-{number}" / "patches.json"
+                output.parent.mkdir()
+                result = self._rename(output)
+                if related:
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn("src/reader.py:4", result.stdout + result.stderr)
+                    self.assertIn("Patches: 0", result.stdout)
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    saved = json.loads(output.read_text(encoding="utf-8"))
+                    self.assertTrue(saved["patches"])
+                    warnings = "\n".join(saved["warnings"])
+                    self.assertIn("unlinked static field", warnings)
+                    self.assertIn("src/reader.py:4", warnings)
+
+    def test_virtual_overlay_accepts_a_covered_key_and_refuses_residual_keys(self):
+        cases = ((True, 'asdict(self)["status"]'), (False, 'getattr(self, "status")'),
+                 (False, '(self.status, asdict(self)["status"])'))
+        for number, (covered, expression) in enumerate(cases):
+            with self.subTest(covered=covered, expression=expression):
+                prefix = self.original.split("\ndef read_asdict", 1)[0]
+                self.source.write_text(prefix + f"    def read(self):\n        return {expression}\n", encoding="utf-8")
+                self._index_current_source()
+                output = self.tmp / f"overlay-{number}" / "patches.json"
+                output.parent.mkdir()
+                result = self._rename(output)
+                if covered:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    saved = json.loads(output.read_text(encoding="utf-8"))
+                    self.assertEqual(len(saved["patches"]), 2)
+                    applied = self._cli("apply", str(output), input_text="y\n")
+                    self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+                    checked = subprocess.run(
+                        [sys.executable, "-c", "import runpy; n=runpy.run_path('src/hub.py'); print(n['Hub']('ready').read())"],
+                        cwd=self.repo, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=30,
+                    )
+                    self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+                    self.assertEqual(checked.stdout.strip(), "ready")
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn("src/hub.py:", result.stdout + result.stderr)
+                    self.assertIn("Patches: 0", result.stdout)
+                    self.assertFalse(output.exists())
+
+    def test_recorded_store_always_runs_the_real_cli_refusal(self):
+        # Exercise the authentic recorded channel even when the real binary is installed;
+        # do not hide the binary or skip the live-index path exercised by every setUp.
+        self.store = self.tmp / "recorded-estate.db"
+        self.db = self.tmp / "recorded-symbols.db"
+        with closing(sqlite3.connect(self.store)) as connection, connection:
+            connection.executescript((_FIXTURES / "static_key_store.sql").read_text(encoding="utf-8"))
+        self._translate_store()
+        output = self.tmp / "recorded-output" / "patches.json"
+        output.parent.mkdir()
+        self._assert_refusal_and_no_mutation(self._rename(output), output, existing=False)
+
+    def test_real_ast_recursion_refuses_and_invalidates_previous_output(self):
+        self.source.write_text(self.original.split("\ndef read_asdict", 1)[0], encoding="utf-8")
+        self._index_current_source()
+        existing = self.tmp / "before-recursion" / "patches.json"
+        existing.parent.mkdir()
+        seeded = self._rename(existing)
+        self.assertEqual(seeded.returncode, 0, seeded.stdout + seeded.stderr)
+        self.assertTrue(json.loads(existing.read_text(encoding="utf-8"))["patches"])
+
+        # This valid long operator chain reaches Python's real AST-construction recursion
+        # limit, not a mock exception. Add it after indexing: the file is tracked and names
+        # Hub, but it is absent from the graph and is not a planned generator input.
+        reader = self.repo / "src/reader.py"
+        # Python 3.15's parser tolerates deeper chains than older supported interpreters.
+        # Bound the real probe to two sizes and at most about 320 KB of source; never mock
+        # ast.parse or change the runtime recursion limit to manufacture the failure.
+        for terms in (5000, 160000):
+            content = "from hub import Hub\nvalue = " + "+".join(["1"] * terms) + "\n"
+            try:
+                ast.parse(content)
+            except RecursionError:
+                break
+        else:
+            self.fail("bounded source did not reach this interpreter's AST recursion limit")
+        reader.write_text(content, encoding="utf-8")
+        _commit_repo(self.repo)
+        plan = self._cli("plan", "src/hub.py::Hub", "--change", "rename_field", "--json")
+        self.assertEqual(plan.returncode, 0, plan.stdout + plan.stderr)
+        self.assertNotIn("src/reader.py", _plan_json(plan.stdout)["files_affected"])
+        before = {path: path.read_bytes() for path in (self.source, reader)}
+
+        fresh = self.tmp / "after-recursion" / "patches.json"
+        fresh.parent.mkdir()
+        for output in (fresh, existing):
+            with self.subTest(output="existing" if output == existing else "new"):
+                result = self._rename(output)
+                with self.subTest(contract="named refusal"):
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn("Rename refused", result.stdout + result.stderr)
+                    self.assertIn("src/reader.py", result.stdout + result.stderr)
+                    self.assertIn("Patches: 0", result.stdout)
+                    self.assertNotIn("Traceback (most recent call last)", result.stderr)
+                if output == existing:
+                    with self.subTest(contract="earlier output invalidated"):
+                        saved = json.loads(output.read_text(encoding="utf-8"))
+                        self.assertEqual(saved["patches"], [])
+                        self.assertTrue(saved["errors"])
+                    with self.subTest(contract="earlier manifest invalidated"):
+                        manifest = json.loads((output.parent / "manifest.json").read_text(encoding="utf-8"))
+                        self.assertTrue(manifest["has_errors"])
+                        self.assertEqual(manifest["patch_count"], 0)
+                else:
+                    self.assertFalse(output.exists())
+                    self.assertFalse((output.parent / "manifest.json").exists())
+                for extra in (("--dry-run",), ()):
+                    applied = self._cli("apply", str(output), *extra, input_text="y\n")
+                    with self.subTest(contract="apply rejects", mode=extra):
+                        self.assertNotEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+                    with self.subTest(contract="source unchanged", mode=extra):
+                        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+
+if __name__ == "__main__":
+    unittest.main()
