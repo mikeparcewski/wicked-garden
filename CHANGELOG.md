@@ -2,10 +2,19 @@
 
 ## [Unreleased]
 
+## [12.74.0] — 2026-12-06
+
 ### Fixed
 
-- Requirements previews select JavaScript and TypeScript code named in the intent even when no separate phrases are supplied. Whole code names take precedence over optional request wording, mixed-language requests can include both COBOL and JS/TS clauses, and unmatched names are explained before Start. COBOL-only scope and explicit-phrase matching remain unchanged (#1674).
-- Setup now checks for the bundled `wicked-garden-repo-learn` skill and recommends running it from an onboarded repository. The optional learning step replaces the archived peer-install guidance, distinguishes skill availability from completed learning, and reports unverified availability when neither the launcher nor the harness skill list can be inspected (#1670).
+- Setup recommends the bundled `wicked-garden-repo-learn` skill from an onboarded repository instead of the archived peer installation. The presence check for this optional step uses the installed launcher, falls back to the harness skill list, and reports unverified availability when neither can be inspected (#1670).
+- Requirements previews derive JavaScript and TypeScript selections from named intent when no explicit phrases are provided, and accept the existing JS-family extensions. Whole names match before narrow request wording is removed, keeping names such as readFile specific. Matching JS/TS clauses can accompany COBOL programs; explicit phrases and pure COBOL outputs keep their behavior (#1674).
+- Unmatched names in JS/TS-only previews produce questions before Start. The existing refusal to start an empty scope remains in place (#1674).
+
+### Known limits
+
+- The presence check does not run repository learning or validate skill contents. Native Windows and PowerShell execution remain unverified; the existing Windows churn-sampling fallback still uses Unix shell syntax.
+- In a COBOL request, an unmatched name beside a matched program can still be dropped without a question.
+- Same-stem JS-family files in one directory can share one Estate symbol ID, so a node-based preview exposes only one representative definition (mikeparcewski/wicked-estate#707).
 
 ## [12.73.0] — 2026-12-06
 
