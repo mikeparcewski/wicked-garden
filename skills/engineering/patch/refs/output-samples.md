@@ -155,7 +155,8 @@ mapping reads. Their annotation/type strings are preserved; runtime defaults and
 expressions on the same line still receive edits and coverage checks. Python dot edits use
 actual attribute-name source spans, including attributes inside f-string expressions; dotted
 annotation/type string literals are never rewritten. Within selected scope, COMMENT tokens and
-actual class/direct-method docstrings also update contiguous dotted field names. These edits
+actual class docstrings and docstrings of functions within classes also update contiguous dotted
+field names, including conditional methods and nested helpers. These edits
 combine with declaration or attribute edits on the same line; a `#` inside a string is not a
 comment. Comments outside selected scope retain the existing coverage checks. Module and
 free-function docstrings retain the ordinary preserved-string behavior. Other runtime dotted
