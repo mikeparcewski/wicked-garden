@@ -140,6 +140,16 @@ patch.py remove "User.java::User" --field legacyStatus
 patch.py remove "Entity.java::Entity" --field oldField --verbose   # preview
 ```
 
+Rename requires sources tracked in one Git repository. Only stored relationships connect types;
+matching names alone do not authorize editing a different type. Before returning patches, rename
+checks the proposed result for old dot-attribute reads in every tracked text file, including files
+absent from the graph. An unresolved read is reported as `file:line`; the command exits nonzero
+with zero patches and saves or applies nothing. Unreadable source or unverifiable paths also refuse.
+
+This check is conservative: an old attribute token in a comment, string, or unrelated type may
+require a manual rename. It does not establish type identity or analyze dynamically computed
+attribute names. Tracked binary assets are excluded; binary data in supported source files refuses.
+
 ## apply — workflow & patches-file schema
 
 ```bash

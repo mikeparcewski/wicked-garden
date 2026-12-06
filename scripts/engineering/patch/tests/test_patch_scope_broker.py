@@ -160,24 +160,52 @@ class PatchScopeThroughTheBrokerTests(unittest.TestCase):
             out[side] = data
         return out["host"], out["seat"]
 
-    def _files(self, data: dict) -> set:
-        return {p["file"] for p in data["patches"]}
+    def _uncovered_rename_is_refused(self, target, *locations, apply=False):
+        # The real store has call edges but no edge for OrderView.render's annotated argument.
+        # Comparing host and seat alone would preserve the same silently incomplete rename.
+        before = {p.relative_to(self.repo): p.read_bytes()
+                  for p in self.repo.rglob("*") if p.is_file() and ".git" not in p.parts}
+        results = {}
+        for side in ("host", "seat"):
+            out = self.tmp / f"{side}-refused.json"
+            args = ("rename", target, "--old", "status", "--new", "provider_status",
+                    "--output", str(out), *(("--apply",) if apply else ()))
+            if side == "host":
+                result = self._patch({}, "--db", str(self.host_db), *args, input_text="y\n")
+            else:
+                with ScopeBroker(self.store) as broker:
+                    result = self._seat(broker, *args, input_text="y\n")
+                self.assertTrue(broker.calls)
+                self.assertEqual({tool for tool, _ in broker.calls}, {"ExportScope"})
+            with self.subTest(side=side, target=target, apply=apply):
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                for location in locations:
+                    self.assertIn(location, result.stdout + result.stderr)
+                self.assertIn("Patches: 0", result.stdout)
+                self.assertFalse(out.exists(), "a refused rename must not save partial patches")
+                self.assertFalse((out.parent / "manifest.json").exists())
+                self.assertNotIn("files? [y/N]", result.stdout)
+                self.assertEqual({p: (self.repo / p).read_bytes() for p in before}, before)
+                self.assertEqual(sorted(self.repo.rglob("*.wicked-backup")), [])
+            results[side] = (result.returncode, result.stdout, result.stderr)
+        self.assertEqual(results["seat"], results["host"])
 
     def test_rename_through_the_broker_is_the_host_rename(self):
-        host, seat = self._both("rename", "src/app.py::Order", "--old", "status", "--new", "provider_status")
-        self.assertEqual(seat, host)
-        self.assertEqual(self._files(seat), {"src/app.py", "src/util.ts", "src/service.py"})
-        # Checkout.handle is the second `handle` in src/service.py: numbered as on the whole graph,
-        # though Audit.handle is not in the walk.
-        ids = {p["symbol_id"] for p in seat["patches"] if p["file"] == "src/service.py"}
-        self.assertEqual(ids, {"src/service.py::handle#2"})
+        self._uncovered_rename_is_refused("src/app.py::Order", "src/views.py:8", "templates/order.jsp:2")
+
+    def test_class_rename_plan_excludes_the_unrelated_typescript_order(self):
+        args = ("plan", "src/app.py::Order", "--change", "rename_field", "--json")
+        host = self._host(*args).stdout
+        with ScopeBroker(self.store) as broker:
+            seat = self._seat(broker, *args)
+        self.assertEqual(seat.returncode, 0, seat.stderr)
+        self.assertEqual(seat.stdout, host)
+        self.assertEqual(set(_plan_json(host)["files_affected"]), {"src/app.py", "src/service.py"})
 
     def test_the_injected_relationship_reaches_the_template(self):
         # templates/order.jsp is bound to src/app.py only by the repo's own extractor rule
-        # (.wicked-estate-extractors/bind.toml, an `other:binds_to` edge).
-        host, seat = self._both("rename", "src/app.py", "--old", "status", "--new", "provider_status")
-        self.assertEqual(seat, host)
-        self.assertEqual(self._files(seat), {"src/app.py", "templates/order.jsp"})
+        # (.wicked-estate-extractors/bind.toml, an `other:binds_to` edge), but that is not all reads.
+        self._uncovered_rename_is_refused("src/app.py", "src/service.py:14", "src/views.py:8")
 
     def test_remove_and_add_field_match_the_host(self):
         for args in (("remove", "src/app.py::Order", "--field", "status"),
@@ -195,19 +223,10 @@ class PatchScopeThroughTheBrokerTests(unittest.TestCase):
         self.assertEqual(r.stdout, host)  # the printed plan names every impacted symbol
         self.assertEqual(_plan_json(r.stdout)["impacts"]["direct"], 1)
 
-    def test_a_rename_read_through_the_broker_applies(self):
-        patches = self.tmp / "rename.json"
-        with ScopeBroker(self.store) as broker:
-            r = self._seat(broker, "rename", "src/app.py", "--old", "status", "--new", "provider_status",
-                           "--output", str(patches))
-            self.assertEqual(r.returncode, 0, r.stderr)
-            r = self._seat(broker, "apply", str(patches), input_text="y\n")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("Applied 2 files successfully", r.stdout)
-        app = (self.repo / "src" / "app.py").read_text()
-        self.assertIn("self.provider_status = status", app)
-        self.assertNotIn("self.status", app)
-        self.assertIn("${order.provider_status}", (self.repo / "templates" / "order.jsp").read_text())
+    def test_an_uncovered_rename_cannot_save_or_apply_partial_patches(self):
+        for target in ("src/app.py", "src/app.py::Order"):
+            with self.subTest(target=target):
+                self._uncovered_rename_is_refused(target, "src/views.py:8", apply=True)
 
     # ---- refusals: exit 3, the reason on stderr, nothing generated ----
 
@@ -388,10 +407,40 @@ class PatchScopeAcrossPagesTests(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def _run(self, *args, env_extra=None):
+    def _run(self, *args, env_extra=None, input_text=None):
         return subprocess.run([sys.executable, str(_PATCH_DIR / "patch.py"), *args], cwd=str(self.repo),
                               env={**_env(), **(env_extra or {})}, capture_output=True, text=True,
-                              timeout=120)
+                              input=input_text, timeout=120)
+
+    def test_a_complete_rename_matches_the_host_and_applies(self):
+        # The existing indexed Hub fixture has one level attribute and no other level reads.
+        # Its complete call graph spans pages, so successful seat generation still uses the broker.
+        args = ("rename", "src/hub.py::Hub", "--old", "level", "--new", "priority")
+        outputs = {}
+        callers_before = (self.repo / "src/callers.py").read_bytes()
+        for side in ("host", "seat"):
+            out = self.repo.parent / f"{side}-rename.json"
+            if side == "host":
+                result = self._run("--db", str(self.host_db), *args, "--output", str(out))
+            else:
+                with ScopeBroker(self.store) as broker:
+                    result = self._run(*args, "--output", str(out), env_extra=broker.env)
+                self.assertGreater(len(broker.calls), 1)
+                self.assertEqual({tool for tool, _ in broker.calls}, {"ExportScope"})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            outputs[side] = json.loads(out.read_text())
+            outputs[side].pop("generated_at")
+        self.assertEqual(outputs["seat"], outputs["host"])
+        self.assertEqual({p["file"] for p in outputs["seat"]["patches"]}, {"src/hub.py"})
+        with ScopeBroker(self.store) as broker:
+            result = self._run("apply", str(self.repo.parent / "seat-rename.json"),
+                               env_extra=broker.env, input_text="y\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Applied 1 files successfully", result.stdout)
+        hub = (self.repo / "src/hub.py").read_text()
+        self.assertIn("self.priority = level", hub)
+        self.assertNotIn("self.level", hub)
+        self.assertEqual((self.repo / "src/callers.py").read_bytes(), callers_before)
 
     def test_a_scope_of_many_pages_plans_like_the_host(self):
         host = self._run("--db", str(self.host_db), *self.ARGS)

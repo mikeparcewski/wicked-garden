@@ -100,7 +100,7 @@ See [refs/output-samples.md](refs/output-samples.md) for examples, a JPA entity 
 wicked-garden run scripts/engineering/patch/patch.py rename "<symbol_id>" --old "<old_name>" --new "<new_name>" [--verbose]
 ```
 
-What gets updated:
+Rename uses stored relationships, not same-name type matches. It refuses unresolved old attribute reads in tracked files, naming their locations and saving/applying nothing; see [coverage limits](refs/output-samples.md). Generators can update:
 
 - Field declarations
 - Getter/setter method names

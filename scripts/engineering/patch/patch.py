@@ -421,6 +421,9 @@ def cmd_rename(args):
         patch_set = engine.generate_patches(change_spec, max_depth=args.depth)
         print(format_patches(patch_set, verbose=args.verbose))
 
+        if patch_set.has_errors:
+            return 1
+
         if args.output:
             save_patches(patch_set, args.output)
             print(f"\nPatches saved to {args.output}")

@@ -15,7 +15,10 @@ automatically propagating changes across all affected code.
 from __future__ import annotations
 
 import json
+import os
+import re
 import sqlite3
+import subprocess
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,6 +33,8 @@ from .base import (
     Patch,
     PatchSet,
 )
+from .python_generator import PythonGenerator
+from safety import SafetyError, TransactionalApplicator
 
 logger = logging.getLogger(__name__)
 
@@ -208,7 +213,10 @@ class PropagationEngine:
         visited: Set[str] = {source["id"]}
 
         # Find direct impacts (symbols that reference or are referenced by source)
-        direct_refs = self._get_direct_references(cursor, source["id"])
+        direct_refs = self._get_direct_references(
+            cursor, source["id"],
+            infer_names=change_spec.change_type != ChangeType.RENAME_FIELD,
+        )
         # Batch-fetch all referenced symbols to avoid N+1 queries
         filtered_refs = [r for r in direct_refs if r["ref_type"] in include_refs or not include_refs]
         ref_ids = [r["related_id"] for r in filtered_refs]
@@ -281,7 +289,90 @@ class PropagationEngine:
         # Add warnings for incomplete propagation
         self._add_warnings(patch_set, plan)
 
+        if change_spec.change_type == ChangeType.RENAME_FIELD:
+            if not patch_set.has_errors:
+                patch_set.errors.extend(self._rename_coverage_errors(patch_set, plan))
+            if patch_set.has_errors:
+                # A failed coverage check must not leave an applicable partial patch set.
+                patch_set.patches.clear()
+
         return patch_set
+
+    def _rename_coverage_errors(self, patch_set: PatchSet, plan: PropagationPlan) -> List[str]:
+        """Refuse unresolved attribute reads outside (or left inside) the graph's patch set.
+
+        Same-spelling reads may belong to another type. They are reasons to refuse an
+        uncertain rename, never evidence that we should rewrite another file.
+        """
+        old_name = patch_set.change_spec.old_name
+        if not old_name:
+            return ["Rename refused: the old field name is required"]
+        source = Path(plan.source_symbol.file_path).absolute()
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(source.parent), "rev-parse", "--show-toplevel"],
+                capture_output=True, text=True, check=True, timeout=30,
+            )
+            root = Path(result.stdout.strip()).resolve()
+            result = subprocess.run(
+                ["git", "-C", str(root), "ls-files", "--cached", "-z"],
+                capture_output=True, check=True, timeout=30,
+            )
+            names = sorted({os.fsdecode(p) for p in result.stdout.split(b"\0") if p})
+            tracked = {root / name for name in names}
+            by_file = {
+                Path(path).absolute(): patches
+                for path, patches in patch_set.patches_by_file().items()
+            }
+            if source not in tracked or not set(by_file).issubset(tracked):
+                return ["Rename refused: the source and every proposed edit must be tracked in one repository"]
+        except (OSError, subprocess.SubprocessError) as error:
+            return [f"Rename refused: cannot enumerate tracked files ({type(error).__name__})"]
+
+        errors = []
+        applicator = TransactionalApplicator(patch_set.patches)
+        source_extensions = GeneratorRegistry.supported_extensions()
+        python_name = PythonGenerator()._camel_to_snake(old_name)
+        for name in names:
+            path = root / name
+            try:
+                if path.is_symlink() or not path.resolve().is_relative_to(root) or not path.is_file():
+                    raise OSError("not a regular tracked file inside the repository")
+                # Tracked images and databases are not source text; a binary source file is
+                # instead unverifiable, just like an unreadable source file.
+                with path.open("rb") as stream:
+                    binary = b"\0" in stream.read(8192)
+                if binary:
+                    if path.suffix.lower() in source_extensions or path in by_file:
+                        raise OSError("source file contains binary data")
+                    continue
+                if path in by_file:
+                    content = applicator._patched_text(str(path), by_file[path])
+                else:
+                    content = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                if path.suffix.lower() in source_extensions or path in by_file:
+                    errors.append(f"Rename refused: cannot read source text in {name}")
+                continue
+            except (OSError, SafetyError) as error:
+                errors.append(f"Rename refused: cannot verify {name} ({error})")
+                continue
+
+            old_names = {old_name}
+            if path.suffix.lower() in {".py", ".pyi", ".pyw"}:
+                old_names.add(python_name)
+            attributes = "|".join(re.escape(n) for n in sorted(old_names))
+            pattern = re.compile(rf"\.\s*(?P<field>{attributes})(?![\w$])")
+            line, offset = 1, 0
+            unresolved = set()
+            for match in pattern.finditer(content):
+                position = match.start("field")
+                line += content.count("\n", offset, position)
+                offset = position
+                unresolved.add(line)
+            for line in sorted(unresolved):
+                errors.append(f"Rename refused: unresolved attribute read at {name}:{line} ({old_name})")
+        return errors
 
     def propagate(
         self,
@@ -348,7 +439,8 @@ class PropagationEngine:
     def _get_direct_references(
         self,
         cursor,
-        symbol_id: str
+        symbol_id: str,
+        infer_names: bool = True,
     ) -> List[Dict[str, Any]]:
         """Get all references to/from a symbol across all reference tables.
 
@@ -464,6 +556,10 @@ class PropagationEngine:
                     _add_result(row[tbl_query[2]], row["ref_type"], tbl_query[1], row["confidence"] or "medium")
             except sqlite3.OperationalError:
                 pass  # intentional: table may not exist in older index versions
+
+        # A shared spelling is not field identity. Renames use only stored relationships.
+        if not infer_names:
+            return results
 
         # 8. Cross-language and name-based reference discovery.
         # Always runs (not just as fallback) to find:
