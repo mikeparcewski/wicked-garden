@@ -240,6 +240,21 @@ class GeneratorContract:
         }
 
         try:
+            if self.generator.name == "python":
+                # The standalone sample names Test; the other fixtures name TestClass
+                # after imports. Resolve this single-class fixture's actual identity
+                # independently of production scope logic, even when oldField is absent.
+                declarations = [
+                    (line_number, match.group(1))
+                    for line_number, line in enumerate(self.sample_content.split("\n"), 1)
+                    if (match := re.match(r"^class ([A-Za-z_]\w*)\b", line))
+                ]
+                if len(declarations) != 1:
+                    raise ValueError("Python conformance sample must contain one top-level class")
+                start, name = declarations[0]
+                symbol.update(id=f"test::{name}", name=name, file_path=f"test/{name}.py", line_start=start)
+                change_spec.target_symbol_id = symbol["id"]
+
             patches = self.generator.generate(
                 change_spec, symbol, self.sample_content
             )

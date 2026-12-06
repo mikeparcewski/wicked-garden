@@ -143,21 +143,47 @@ patch.py remove "Entity.java::Entity" --field oldField --verbose   # preview
 Rename requires sources tracked in one Git repository. Only stored relationships connect types;
 matching names alone do not authorize editing a different type. Before returning patches, rename
 checks the proposed result for old dot-attribute reads in Git-classified tracked text, including
-common snake/camel/Pascal spellings and get/set/is accessor names. A file is related when the
-graph plan reaches it or it names the target class, including an import. An uncovered read in
+common snake/camel/Pascal spellings and get/set/is accessor names. In Python it also checks literal
+string subscript keys, including `asdict(obj)["field"]` and `obj.__dict__["field"]`; mapping
+`get`/`pop`/`setdefault` keys, membership tests and mapping patterns; and literal
+`getattr`/`hasattr`/`setattr`/`delattr` and `attrgetter`/`itemgetter` accesses. Python literal
+accesses match the requested field spelling and its snake_case spelling exactly and
+case-sensitively: renaming `status` does not match `"Status"`. Subscripts in annotations,
+explicitly imported `typing`/`typing_extensions` constructs (including import aliases),
+qualified typing constructs, and builtin `list`/`dict`/`tuple`/`type`/`set` generics are not
+mapping reads. Their annotation/type strings are preserved; runtime defaults and right-hand
+expressions on the same line still receive edits and coverage checks. A file is related
+when the graph plan reaches it or it names the target class, including an import. An uncovered read in
 a related file refuses the rename; other matches become named `file:line` warnings for manual
-review and do not authorize edits. The existing Python generator can still rename matching
-fields in unrelated classes within the same file ([#1661](https://github.com/mikeparcewski/wicked-garden/issues/1661));
-inspect those proposed edits before applying. That class-scoping defect is tracked separately.
+review and do not authorize edits. Python class/function edits stay within the declaration
+identified by its name and indexed declaration or first-decorator line, including its decorators
+and excluding nested classes. Missing or ambiguous identity refuses; refresh the graph. Only
+file/module targets retain whole-file scope; unsupported Python symbol kinds refuse.
+
+In planned Python files, old `self`/`cls` reads in simple unselected classes can become warnings
+when they belong to a plain method's own stable receiver. Inheritance, decorated classes or
+methods, captured receivers, nested scopes, and receiver reassignment retain conservative
+coverage checks. This is a narrow lexical exception, not receiver type inference. Literal keys
+and reflection calls do not get that exception. Runtime keys belonging to other mappings and
+uncertain argument positions in unpacked calls can still require manual work. Outside explicit
+annotation positions, rebinding a recognized type name makes its meaning uncertain; such
+subscripts retain conservative checks. Assignment aliases and wildcard typing imports are
+not resolved as type constructs.
+Multiline, escaped and expression-free f-string literals are checked using Python syntax.
+All required or related Python must parse on the current runtime, including file/module targets
+and Python files related to a non-Python target. Parse failures, including AST recursion limits,
+refuse; other unparseable Python is reported as not scanned.
 
 Comments and line continuations between the dot and name do not hide a read. A refusal exits
 nonzero with zero patches and applies nothing. A new output
 path is left absent. If the requested output already exists, it and its manifest are replaced
 with an error record containing zero patches; `apply` rejects that record, including in dry-run.
 
-The relevance check is conservative and does not establish type identity or analyze dynamically
-computed names. Review warnings before applying: unlinked matches and undecodable text were not
-verified. Git's binary classification, including `.gitattributes`, selects the text to check;
+The relevance check is conservative and does not establish type identity, follow aliases or
+custom wrappers for access functions, or analyze dynamically computed names. The named syntax
+forms above are checked; this is not complete Python data-flow analysis. Review warnings before applying:
+unlinked matches and undecodable text were not verified. Git's binary classification,
+including `.gitattributes`, selects the text to check;
 detected unrelated binary assets are excluded. UTF-8 and BOM-marked UTF-16/UTF-32 are checked
 when classified as text. Unrelated paths that cannot safely be scanned—including tracked
 symlinks, submodules, symlinked directories, missing or sparse-excluded files, index conflicts,

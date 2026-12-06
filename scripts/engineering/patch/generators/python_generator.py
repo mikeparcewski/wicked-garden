@@ -8,6 +8,7 @@ Generates patches for Python files including:
 - FastAPI/Flask endpoints
 """
 
+import ast
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -199,10 +200,11 @@ class PythonGenerator(BaseGenerator):
         symbol: Dict[str, Any],
         file_content: str,
     ) -> List[Patch]:
-        """Rename a field across the file, converting to snake_case."""
+        """Rename a field within the affected symbol, converting to snake_case."""
         patches = []
         old_name = change_spec.old_name
         new_name = change_spec.new_name
+        scope_lines = self.rename_scope_lines(symbol, file_content)
         if not old_name or not new_name:
             return patches
 
@@ -210,7 +212,26 @@ class PythonGenerator(BaseGenerator):
         old_name_py = self._camel_to_snake(old_name)
         new_name_py = self._camel_to_snake(new_name)
 
-        lines = file_content.split("\n")
+        physical_lines = self.source_lines(file_content)
+        lines = [line.rstrip("\r\n") for line in physical_lines]
+        line_offsets, offset = [], 0
+        for line in physical_lines:
+            line_offsets.append(offset)
+            offset += len(line)
+        tree = ast.parse(file_content.removeprefix("\ufeff"))
+        protected = self.type_subscripts(tree) | set(self._annotation_expressions(tree))
+
+        def source_offset(line_number, column):
+            text = physical_lines[line_number - 1]
+            bom = int(line_number == 1 and text.startswith("\ufeff"))
+            return (line_offsets[line_number - 1] + bom
+                    + len(text[bom:].encode("utf-8")[:column].decode("utf-8")))
+
+        protected_ranges = [
+            (source_offset(node.lineno, node.col_offset),
+             source_offset(node.end_lineno, node.end_col_offset))
+            for node in protected
+        ]
         file_path = symbol.get("file_path", "")
 
         # Try both the original name and the snake_case version for matching
@@ -219,6 +240,8 @@ class PythonGenerator(BaseGenerator):
         target_name = new_name_py
 
         for i, line in enumerate(lines):
+            if i + 1 not in scope_lines:
+                continue
             modified = False
             new_line = line
 
@@ -245,12 +268,24 @@ class PythonGenerator(BaseGenerator):
                     modified = True
                     break
 
-                # Method parameters and dict keys
+                # Keep annotation/type strings, including on lines with runtime keys.
                 if f'["{oname}"]' in new_line or f"['{oname}']" in new_line:
-                    new_line = new_line.replace(f'["{oname}"]', f'["{target_name}"]')
-                    new_line = new_line.replace(f"['{oname}']", f"['{target_name}']")
-                    modified = True
-                    break
+                    def replace_key(match):
+                        start = line_offsets[i] + match.start()
+                        end = line_offsets[i] + match.end()
+                        if any(left <= start and end <= right for left, right in protected_ranges):
+                            return match.group()
+                        quote = match.group("quote")
+                        return f"[{quote}{target_name}{quote}]"
+
+                    replaced = re.sub(
+                        rf"\[(?P<quote>['\"]){re.escape(oname)}(?P=quote)\]",
+                        replace_key, new_line,
+                    )
+                    if replaced != new_line:
+                        new_line = replaced
+                        modified = True
+                        break
 
             if modified:
                 patches.append(Patch(
@@ -265,6 +300,118 @@ class PythonGenerator(BaseGenerator):
                 ))
 
         return patches
+
+    @staticmethod
+    def source_lines(file_content: str) -> List[str]:
+        """Physical Python lines, retaining CRLF/CR/LF and ignoring Unicode separators."""
+        return re.split(r"(?<=\n)|(?<=\r)(?!\n)", file_content)
+
+    @staticmethod
+    def _annotation_expressions(tree) -> List[ast.AST]:
+        expressions = []
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.arg, ast.AnnAssign)) and node.annotation is not None:
+                expressions.append(node.annotation)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns is not None:
+                expressions.append(node.returns)
+        return expressions
+
+    @staticmethod
+    def type_subscripts(tree) -> Set[ast.Subscript]:
+        """Recognize annotation positions and unambiguous imported/builtin type syntax.
+
+        Rebound names outside annotations stay uncertain; this does not infer receiver
+        types or follow assignments that alias a typing construct.
+        """
+        excluded = {node for expression in PythonGenerator._annotation_expressions(tree)
+                    for node in ast.walk(expression) if isinstance(node, ast.Subscript)}
+        type_names, type_modules, builtin_modules, rebound = set(), set(), set(), set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                names = {item.asname or item.name for item in node.names if item.name != "*"}
+                (type_names if node.module in {"typing", "typing_extensions"} else rebound).update(names)
+            elif isinstance(node, ast.Import):
+                for item in node.names:
+                    name = item.asname or item.name.split(".")[0]
+                    if item.name in {"typing", "typing_extensions"}:
+                        type_modules.add(name)
+                    elif item.name == "builtins":
+                        builtin_modules.add(name)
+                    else:
+                        rebound.add(name)
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                rebound.add(node.id)
+            elif isinstance(node, ast.arg):
+                rebound.add(node.arg)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                rebound.add(node.name)
+            elif isinstance(node, ast.ExceptHandler) or type(node).__name__ in {"MatchAs", "MatchStar"}:
+                rebound.add(node.name)
+            elif type(node).__name__ == "MatchMapping":
+                rebound.add(node.rest)
+        builtin_types = {"list", "dict", "tuple", "type", "set"}
+        type_names = (type_names | builtin_types) - rebound
+        type_modules -= rebound
+        builtin_modules -= rebound
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Subscript):
+                continue
+            value = node.value
+            if isinstance(value, ast.Name) and value.id in type_names:
+                excluded.add(node)
+            elif isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name):
+                if (value.value.id in type_modules
+                        or (value.value.id in builtin_modules and value.attr in builtin_types)):
+                    excluded.add(node)
+        return excluded
+
+    @staticmethod
+    def declaration_start(node) -> int:
+        """The first decorator belongs to the declaration's scope."""
+        return min([node.lineno] + [item.lineno for item in node.decorator_list])
+
+    @staticmethod
+    def rename_scope_lines(symbol: Dict[str, Any], file_content: str) -> Set[int]:
+        """Resolve 1-based rename lines without entering unrelated Python classes.
+
+        Estate records the declaration's name and start line; together they distinguish
+        duplicate and nested declarations. Current AST boundaries keep added sibling
+        classes outside the target even when the stored end line is stale. Legacy
+        symbols without a start line must still name exactly one declaration.
+        """
+        symbol_type = symbol.get("type")
+        if symbol_type in {"file", "module"}:
+            return set(range(1, len(PythonGenerator.source_lines(file_content)) + 1))
+        if symbol_type in {"class", "entity", "model", "orm_model", "dataclass"}:
+            node_types = (ast.ClassDef,)
+            kind = "class"
+        elif symbol_type in {"function", "method", "constructor"}:
+            node_types = (ast.FunctionDef, ast.AsyncFunctionDef)
+            kind = "function"
+        else:
+            raise ValueError(f"Rename refused: unsupported Python symbol type {symbol_type!r}")
+
+        tree = ast.parse(file_content.removeprefix("\ufeff"))
+        start = symbol.get("line_start")
+        candidates = [
+            node for node in ast.walk(tree)
+            if isinstance(node, node_types) and node.name == symbol.get("name")
+            and (not start or start in {node.lineno, PythonGenerator.declaration_start(node)})
+        ]
+        if len(candidates) != 1:
+            location = f" at line {start}" if start else ""
+            raise ValueError(
+                f"Rename refused: {symbol.get('id', symbol.get('name'))} does not identify "
+                f"a unique Python {kind}{location}; refresh the graph"
+            )
+        target = candidates[0]
+        scope_lines = set(range(PythonGenerator.declaration_start(target), target.end_lineno + 1))
+        for node in ast.walk(target):
+            if isinstance(node, ast.ClassDef) and node is not target:
+                # A nested class owns its own fields, including its method bodies.
+                first = PythonGenerator.declaration_start(node)
+                scope_lines.difference_update(range(first, node.end_lineno + 1))
+        return scope_lines
 
     def _modify_field(
         self,
