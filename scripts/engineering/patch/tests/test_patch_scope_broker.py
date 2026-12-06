@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 _TESTS = Path(__file__).resolve().parent
@@ -33,6 +34,8 @@ for _p in (_PATCH_DIR, _TESTS):
 
 import estate_db  # noqa: E402
 from scope_broker import ScopeBroker, real_exe  # noqa: E402
+from generators import ChangeSpec, ChangeType
+from generators.propagation_engine import PropagationEngine
 
 _FIXTURES = _TESTS / "fixtures"
 # The commits _commit_repo makes of fixtures/estate_scope_repo and of _many_repo's tree: the
@@ -160,7 +163,7 @@ class PatchScopeThroughTheBrokerTests(unittest.TestCase):
             out[side] = data
         return out["host"], out["seat"]
 
-    def _uncovered_rename_is_refused(self, target, *locations, apply=False):
+    def _uncovered_rename_is_refused(self, target, *locations, apply=False, covered=()):
         # The real store has call edges but no edge for OrderView.render's annotated argument.
         # Comparing host and seat alone would preserve the same silently incomplete rename.
         before = {p.relative_to(self.repo): p.read_bytes()
@@ -181,6 +184,8 @@ class PatchScopeThroughTheBrokerTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 for location in locations:
                     self.assertIn(location, result.stdout + result.stderr)
+                for location in covered:
+                    self.assertNotIn(location, result.stdout + result.stderr)
                 self.assertIn("Patches: 0", result.stdout)
                 self.assertFalse(out.exists(), "a refused rename must not save partial patches")
                 self.assertFalse((out.parent / "manifest.json").exists())
@@ -191,7 +196,8 @@ class PatchScopeThroughTheBrokerTests(unittest.TestCase):
         self.assertEqual(results["seat"], results["host"])
 
     def test_rename_through_the_broker_is_the_host_rename(self):
-        self._uncovered_rename_is_refused("src/app.py::Order", "src/views.py:8", "templates/order.jsp:2")
+        self._uncovered_rename_is_refused("src/app.py::Order", "src/views.py:8", "templates/order.jsp:2",
+                                          covered=("src/service.py:14",))
 
     def test_class_rename_plan_excludes_the_unrelated_typescript_order(self):
         args = ("plan", "src/app.py::Order", "--change", "rename_field", "--json")
@@ -201,11 +207,18 @@ class PatchScopeThroughTheBrokerTests(unittest.TestCase):
         self.assertEqual(seat.returncode, 0, seat.stderr)
         self.assertEqual(seat.stdout, host)
         self.assertEqual(set(_plan_json(host)["files_affected"]), {"src/app.py", "src/service.py"})
+        # CLI summaries omit impact IDs. Inspect the real host plan, whose displayed
+        # impacts match the seat and whose covered service read is asserted above.
+        with closing(PropagationEngine(self.host_db)) as engine:
+            plan = engine.plan_propagation(ChangeSpec(
+                change_type=ChangeType.RENAME_FIELD, target_symbol_id="src/app.py::Order"))
+        self.assertEqual({s.id for s in plan.direct_impacts}, {"src/service.py::handle#2"})
 
     def test_the_injected_relationship_reaches_the_template(self):
         # templates/order.jsp is bound to src/app.py only by the repo's own extractor rule
         # (.wicked-estate-extractors/bind.toml, an `other:binds_to` edge), but that is not all reads.
-        self._uncovered_rename_is_refused("src/app.py", "src/service.py:14", "src/views.py:8")
+        self._uncovered_rename_is_refused("src/app.py", "src/service.py:14", "src/views.py:8",
+                                          covered=("templates/order.jsp",))
 
     def test_remove_and_add_field_match_the_host(self):
         for args in (("remove", "src/app.py::Order", "--field", "status"),
@@ -222,6 +235,7 @@ class PatchScopeThroughTheBrokerTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout, host)  # the printed plan names every impacted symbol
         self.assertEqual(_plan_json(r.stdout)["impacts"]["direct"], 1)
+        self.assertIn("templates/order.jsp", _plan_json(r.stdout)["files_affected"])
 
     def test_an_uncovered_rename_cannot_save_or_apply_partial_patches(self):
         for target in ("src/app.py", "src/app.py::Order"):

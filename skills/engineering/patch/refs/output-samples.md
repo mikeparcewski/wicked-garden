@@ -142,13 +142,19 @@ patch.py remove "Entity.java::Entity" --field oldField --verbose   # preview
 
 Rename requires sources tracked in one Git repository. Only stored relationships connect types;
 matching names alone do not authorize editing a different type. Before returning patches, rename
-checks the proposed result for old dot-attribute reads in every tracked text file, including files
-absent from the graph. An unresolved read is reported as `file:line`; the command exits nonzero
-with zero patches and saves or applies nothing. Unreadable source or unverifiable paths also refuse.
+checks the proposed result for old dot-attribute reads in tracked text, including files absent
+from the graph, common snake/camel/Pascal spellings and get/set/is accessor names. Comments and
+line continuations between the dot and name do not hide a read. An unresolved read is reported
+as `file:line`; the command exits nonzero with zero patches and applies nothing. A new output
+path is left absent. If the requested output already exists, it and its manifest are replaced
+with an error record containing zero patches; `apply` rejects that record, including in dry-run.
 
 This check is conservative: an old attribute token in a comment, string, or unrelated type may
 require a manual rename. It does not establish type identity or analyze dynamically computed
-attribute names. Tracked binary assets are excluded; binary data in supported source files refuses.
+attribute names. UTF-8 and BOM-marked UTF-16/UTF-32 text are checked; undecodable text refuses.
+Tracked binary assets are excluded; binary data in supported source files refuses. Unreadable
+files, unresolved index conflicts, tracked symlinks and submodules also refuse. The scan expects
+a stable checkout; it does not lock files against concurrent edits or filesystem replacement.
 
 ## apply — workflow & patches-file schema
 

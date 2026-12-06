@@ -7,6 +7,8 @@ tracked reads the stored graph does not know, without inventing graph JSON.
 
 from __future__ import annotations
 
+import builtins
+import errno
 import json
 import os
 import shutil
@@ -15,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from unittest import mock
 
@@ -25,10 +27,10 @@ for _path in (_PATCH_DIR, _TESTS):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-import estate_db  # noqa: E402
-from generators import ChangeSpec, ChangeType  # noqa: E402
-from generators.propagation_engine import PropagationEngine  # noqa: E402
-from test_patch_scope_broker import MANY_HEAD, _commit_repo, _env, _git, _many_repo, _plan_json  # noqa: E402
+import estate_db
+from generators import ChangeSpec, ChangeType
+from generators.propagation_engine import PropagationEngine
+from test_patch_scope_broker import MANY_HEAD, _commit_repo, _env, _git, _many_repo, _plan_json
 
 _FIXTURES = _TESTS / "fixtures"
 
@@ -60,10 +62,10 @@ class RenameCoverageTests(unittest.TestCase):
         _git(self.repo, "add", relative)
         return path
 
-    def _run(self, *args):
+    def _run(self, *args, input_text=None):
         return subprocess.run(
             [sys.executable, str(_PATCH_DIR / "patch.py"), "--db", str(self.db), *args],
-            cwd=self.repo, env=_env(), capture_output=True, text=True, timeout=60,
+            cwd=self.repo, env=_env(), input=input_text, capture_output=True, text=True, timeout=60,
         )
 
     def _rename(self, old="level", new="priority"):
@@ -154,6 +156,157 @@ class RenameCoverageTests(unittest.TestCase):
         self.assertIn("self.priority = level", patches[0]["new"])
         self.assertEqual(asset.read_bytes(), before)
 
+    def test_non_utf8_python_windows_and_unknown_text_refuse(self):
+        # A real binary asset remains harmless while undecodable text cannot be assumed irrelevant.
+        asset = self.repo / "cache.sqlite"
+        with closing(sqlite3.connect(asset)) as conn, conn:
+            conn.execute("CREATE TABLE cache (key TEXT PRIMARY KEY, value TEXT)")
+        _git(self.repo, "add", "cache.sqlite")
+        result, _ = self._rename()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for relative, content in (
+            ("src/reader.pyw", b"# coding: cp1252\n# caf\xe9\ndef read(hub):\n    return hub.level\n"),
+            ("src/reader.custom", b"# caf\xe9\nhub.level\n"),
+        ):
+            with self.subTest(path=relative):
+                reader = self._track(relative, content)
+                try:
+                    result, out = self._rename()
+                    self._refused(result, out, relative)
+                    self.assertEqual(reader.read_bytes(), content)
+                finally:
+                    reader.write_text("# cleared for the next case\n", encoding="utf-8")
+        result, _ = self._rename()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_comments_and_line_continuations_cannot_hide_attribute_reads(self):
+        hub = self.repo / "src/hub.py"
+        original = hub.read_text()
+        for relative, content, field_line in (
+            ("src/reader.ts", "const value = hub./* explanation\n */level;\n", 2),
+            ("src/reader.py", "def read(hub):\n    return hub.\\\n        level\n", 3),
+            ("src/hub.py", original + "        return self.\\\n            level\n", 5),
+        ):
+            with self.subTest(path=relative):
+                reader = self._track(relative, content)
+                try:
+                    result, out = self._rename()
+                    self._refused(result, out, f"{relative}:{field_line}")
+                    self.assertEqual(reader.read_text(), content)
+                finally:
+                    reader.write_text(original if reader == hub else "# cleared for the next case\n",
+                                      encoding="utf-8")
+
+    def test_refusal_invalidates_existing_output_and_apply_rejects_it(self):
+        result, out = self._rename()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(json.loads(out.read_text())["patches"])
+        manifest = out.parent / "manifest.json"
+        self.assertFalse(json.loads(manifest.read_text())["has_errors"])
+        self._track("src/reader.py", "def read(hub):\n    return hub.level\n")
+        _git(self.repo, "commit", "-qm", "add a field reader")
+        before = {relative: (self.repo / relative).read_bytes()
+                  for relative in ("src/hub.py", "src/reader.py")}
+
+        # A fresh refusal still creates nothing; only an existing saved artifact is invalidated.
+        result, new_out = self._rename()
+        self._refused(result, new_out, "src/reader.py:2")
+        result = self._run("rename", self.target, "--old", "level", "--new", "priority",
+                           "--output", str(out))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        with self.subTest(artifact="patches"):
+            saved = json.loads(out.read_text())
+            self.assertEqual(saved["patches"], [])
+            self.assertTrue(saved["errors"])
+        with self.subTest(artifact="manifest"):
+            saved_manifest = json.loads(manifest.read_text())
+            self.assertTrue(saved_manifest["has_errors"])
+            self.assertEqual(saved_manifest["patch_count"], 0)
+        for extra in (("--dry-run",), ()):
+            with self.subTest(apply=extra):
+                applied = self._run("apply", str(out), *extra, input_text="y\n")
+                self.assertNotEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+                self.assertEqual({relative: (self.repo / relative).read_bytes() for relative in before}, before)
+        self.assertEqual({relative: (self.repo / relative).read_bytes() for relative in before}, before)
+
+    def test_bom_text_and_late_nul_source_cannot_escape_coverage(self):
+        for label, relative, content in (
+            ("utf16", "src/reader.custom", "hub.level\n".encode("utf-16")),
+            ("utf32", "src/reader.custom", "hub.level\n".encode("utf-32")),
+            ("late-nul", "src/reader.py", b"#" + b"x" * 8192 + b"\0\n"),
+        ):
+            with self.subTest(encoding=label):
+                reader = self._track(relative, content)
+                try:
+                    result, out = self._rename()
+                    self._refused(result, out, relative)
+                    self.assertEqual(reader.read_bytes(), content)
+                finally:
+                    reader.write_text("# cleared for the next case\n", encoding="utf-8")
+
+    def test_equivalent_absolute_paths_and_repository_whitespace_remain_supported(self):
+        # Windows filesystem APIs discard trailing spaces; Unicode and internal spaces remain
+        # real path cases there. Other platforms additionally exercise a real trailing space.
+        name = "répo with space" + (" " if os.name != "nt" else "")
+        moved = self.tmp / name
+        self.repo.rename(moved)
+        self.repo = moved
+        absolute = str(self.repo / "src" / ".." / "src" / "hub.py")
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute("UPDATE symbols SET file_path = ? WHERE file_path = 'src/hub.py'", (absolute,))
+
+        result, out = self._rename()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        patches = json.loads(out.read_text())["patches"]
+        self.assertTrue(patches)
+        self.assertEqual({Path(p["file"]).resolve() for p in patches}, {(self.repo / "src/hub.py").resolve()})
+        self.assertIn("self.priority = level", patches[0]["new"])
+
+    def test_common_field_and_accessor_spellings_outside_the_graph_refuse(self):
+        hub = self.repo / "src/hub.py"
+        original = hub.read_text()
+        for old, source_field, relative, read in (
+            ("fieldLevel", "field_level", "templates/reader.j2", "{{ hub.field_level }}"),
+            ("fieldLevel", "field_level", "reader", "hub.field_level"),
+            ("field_level", "field_level", "src/reader.ts", "const value = hub.fieldLevel;"),
+            ("field_level", "field_level", "src/reader.cs", "var value = hub.FieldLevel;"),
+            ("level", "level", "src/reader.java", "hub.getLevel();"),
+            ("level", "level", "src/reader.java", "hub.setLevel(1);"),
+            ("level", "level", "src/reader.java", "hub.isLevel();"),
+        ):
+            with self.subTest(old=old, read=read):
+                hub.write_text(original.replace("self.level", f"self.{source_field}"), encoding="utf-8")
+                reader = self._track(relative, read + "\n")
+                try:
+                    result, out = self._rename(old)
+                    self._refused(result, out, f"{relative}:1")
+                    self.assertEqual(reader.read_text(), read + "\n")
+                finally:
+                    reader.write_text("# cleared for the next case\n", encoding="utf-8")
+                    hub.write_text(original, encoding="utf-8")
+
+    def test_git_index_links_and_submodules_refuse_even_without_filesystem_symlinks(self):
+        relative = "linked/reader.py"
+        reader = self._track(relative, "../outside.py\n")
+        blob = _git(self.repo, "hash-object", "-w", "--", relative)
+        _git(self.repo, "-c", "core.symlinks=false", "update-index", "--add", "--cacheinfo",
+             f"120000,{blob},{relative}")
+        with self.subTest(mode="120000"):
+            self.assertFalse(reader.is_symlink(), "the checkout deliberately materializes a regular file")
+            result, out = self._rename()
+            self._refused(result, out, relative)
+        _git(self.repo, "rm", "--cached", "--force", "--", relative)
+        reader.unlink()
+
+        relative = "vendor/child"
+        (self.repo / relative).mkdir(parents=True)
+        commit = _git(self.repo, "rev-parse", "HEAD")
+        _git(self.repo, "update-index", "--add", "--cacheinfo", f"160000,{commit},{relative}")
+        with self.subTest(mode="160000"):
+            result, out = self._rename()
+            self._refused(result, out, relative)
+
     def test_an_explicit_stored_mapping_propagates_but_a_shared_name_does_not(self):
         self.repo = self.tmp / "orders"
         shutil.copytree(_FIXTURES / "estate_repo", self.repo)
@@ -199,21 +352,51 @@ class RenameCoverageTests(unittest.TestCase):
         outside = self.tmp / "outside"
         outside.mkdir()
         (outside / "reader.py").write_text("return hub.level\n", encoding="utf-8")
+        original_resolve = Path.resolve
+        reader_path = reader.resolve()
         reader.unlink()
         reader.parent.rmdir()
-        reader.parent.symlink_to(outside, target_is_directory=True)
+        simulated_link = False
+        try:
+            reader.parent.symlink_to(outside, target_is_directory=True)
+        except NotImplementedError:
+            simulated_link = True
+        except OSError as error:
+            if (getattr(error, "winerror", None) != 1314
+                    and error.errno not in {errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP}):
+                raise
+            simulated_link = True
+        if simulated_link:
+            # Windows may withhold symlink privileges; some filesystems cannot create links.
+            # Model the same external resolution and keep the no-external-open assertion active.
+            reader.parent.mkdir()
+            reader.write_text("# inside the repository\n", encoding="utf-8")
+
+        def external_reader(path, *args, **kwargs):
+            resolved = original_resolve(path, *args, **kwargs)
+            return original_resolve(outside / "reader.py") if resolved == reader_path else resolved
+
         original_open = Path.open
+        original_builtin_open = builtins.open
 
         def inside_only(path, *args, **kwargs):
             self.assertFalse(path.resolve().is_relative_to(outside.resolve()),
                              "coverage read outside the repository")
             return original_open(path, *args, **kwargs)
 
+        def builtin_inside_only(file, *args, **kwargs):
+            if isinstance(file, (str, bytes, os.PathLike)):
+                self.assertFalse(Path(os.fsdecode(file)).resolve().is_relative_to(outside.resolve()),
+                                 "coverage read outside the repository through builtins.open")
+            return original_builtin_open(file, *args, **kwargs)
+
         cwd = Path.cwd()
         engine = PropagationEngine(self.db)
         try:
             os.chdir(self.repo)
-            with mock.patch.object(Path, "open", inside_only):
+            resolution = mock.patch.object(Path, "resolve", external_reader) if simulated_link else nullcontext()
+            with resolution, mock.patch.object(Path, "open", inside_only), \
+                    mock.patch.object(builtins, "open", builtin_inside_only):
                 patches = engine.generate_patches(ChangeSpec(
                     change_type=ChangeType.RENAME_FIELD, target_symbol_id=self.target,
                     old_name="level", new_name="priority"))

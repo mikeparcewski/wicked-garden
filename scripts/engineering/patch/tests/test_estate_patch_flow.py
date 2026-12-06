@@ -27,8 +27,8 @@ _FIXTURES = Path(__file__).resolve().parent / "fixtures"
 _PY = sys.executable
 sys.path.insert(0, str(_PATCH_DIR))
 
-from generators import ChangeSpec, ChangeType, GeneratorRegistry, PatchSet  # noqa: E402
-from patch import save_patches  # noqa: E402
+from generators import ChangeSpec, ChangeType, GeneratorRegistry, PatchSet
+from patch import save_patches
 
 
 def _run(args, cwd, input_text=None):

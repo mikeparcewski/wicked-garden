@@ -307,21 +307,37 @@ class PropagationEngine:
         old_name = patch_set.change_spec.old_name
         if not old_name:
             return ["Rename refused: the old field name is required"]
-        source = Path(plan.source_symbol.file_path).absolute()
         try:
             result = subprocess.run(
-                ["git", "-C", str(source.parent), "rev-parse", "--show-toplevel"],
-                capture_output=True, text=True, check=True, timeout=30,
-            )
-            root = Path(result.stdout.strip()).resolve()
-            result = subprocess.run(
-                ["git", "-C", str(root), "ls-files", "--cached", "-z"],
+                ["git", "-C", str(Path.cwd()), "rev-parse", "--show-toplevel"],
                 capture_output=True, check=True, timeout=30,
             )
-            names = sorted({os.fsdecode(p) for p in result.stdout.split(b"\0") if p})
+            root = Path(os.fsdecode(result.stdout).rstrip("\r\n")).resolve()
+            result = subprocess.run(
+                ["git", "-C", str(root), "ls-files", "--cached", "--stage", "-z"],
+                capture_output=True, check=True, timeout=30,
+            )
+            entries = {}
+            for entry in filter(None, result.stdout.split(b"\0")):
+                metadata, name = entry.split(b"\t", 1)
+                mode, _, stage = metadata.split()
+                name = os.fsdecode(name)
+                if stage != b"0":
+                    return [f"Rename refused: unresolved index conflict in {name}"]
+                entries[name] = mode
+            names = sorted(entries)
             tracked = {root / name for name in names}
+
+            def checked_path(value):
+                path = Path(value).absolute()
+                # Allow aliases above the checkout, but never follow links inside it.
+                if any(p.is_symlink() for p in (path, *path.parents) if p.is_relative_to(root)):
+                    raise OSError("source or edit path traverses a repository symlink")
+                return path.resolve()
+
+            source = checked_path(plan.source_symbol.file_path)
             by_file = {
-                Path(path).absolute(): patches
+                checked_path(path): patches
                 for path, patches in patch_set.patches_by_file().items()
             }
             if source not in tracked or not set(by_file).issubset(tracked):
@@ -331,38 +347,46 @@ class PropagationEngine:
 
         errors = []
         applicator = TransactionalApplicator(patch_set.patches)
-        source_extensions = GeneratorRegistry.supported_extensions()
-        python_name = PythonGenerator()._camel_to_snake(old_name)
+        source_extensions = set(GeneratorRegistry.supported_extensions()) | {".pyi", ".pyw"}
+        snake_name = PythonGenerator()._camel_to_snake(old_name)
+        pascal_name = "".join(part[:1].upper() + part[1:] for part in snake_name.split("_"))
+        old_names = {old_name, snake_name, pascal_name, pascal_name[:1].lower() + pascal_name[1:]}
+        old_names |= {prefix + name[:1].upper() + name[1:]
+                      for name in old_names for prefix in ("get", "set", "is")}
+        attributes = "|".join(re.escape(n) for n in sorted(old_names) if n)
+        trivia = r"(?:\s|\\\r?\n|/\*[\s\S]*?\*/|//[^\r\n]*|\#[^\r\n]*)*"
+        pattern = re.compile(rf"\.{trivia}(?P<field>{attributes})(?![\w$])")
         for name in names:
             path = root / name
             try:
-                if path.is_symlink() or not path.resolve().is_relative_to(root) or not path.is_file():
+                if entries[name] not in {b"100644", b"100755"}:
+                    raise OSError("tracked symlink or submodule cannot be verified")
+                if not checked_path(path).is_relative_to(root) or not path.is_file():
                     raise OSError("not a regular tracked file inside the repository")
                 # Tracked images and databases are not source text; a binary source file is
                 # instead unverifiable, just like an unreadable source file.
-                with path.open("rb") as stream:
-                    binary = b"\0" in stream.read(8192)
-                if binary:
+                data = path.read_bytes()
+                if data.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+                    content = data.decode("utf-32")
+                elif data.startswith((b"\xff\xfe", b"\xfe\xff")):
+                    content = data.decode("utf-16")
+                elif b"\0" in data:
                     if path.suffix.lower() in source_extensions or path in by_file:
                         raise OSError("source file contains binary data")
                     continue
+                else:
+                    content = data.decode("utf-8-sig")
+                if "\0" in content:
+                    raise OSError("source text contains NUL data")
                 if path in by_file:
                     content = applicator._patched_text(str(path), by_file[path])
-                else:
-                    content = path.read_text(encoding="utf-8")
             except UnicodeDecodeError:
-                if path.suffix.lower() in source_extensions or path in by_file:
-                    errors.append(f"Rename refused: cannot read source text in {name}")
+                errors.append(f"Rename refused: cannot read source text in {name}")
                 continue
             except (OSError, SafetyError) as error:
                 errors.append(f"Rename refused: cannot verify {name} ({error})")
                 continue
 
-            old_names = {old_name}
-            if path.suffix.lower() in {".py", ".pyi", ".pyw"}:
-                old_names.add(python_name)
-            attributes = "|".join(re.escape(n) for n in sorted(old_names))
-            pattern = re.compile(rf"\.\s*(?P<field>{attributes})(?![\w$])")
             line, offset = 1, 0
             unresolved = set()
             for match in pattern.finditer(content):
