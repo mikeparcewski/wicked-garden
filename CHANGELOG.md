@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [12.73.0] — 2026-12-06
+
+Cut d48a70f5, carrying two correction PRs since 12.72.0: #1666 and #1669.
+
+### Fixed
+
+- Python field renames (#1665; PR #1666): annotation/type strings and ordinary string values such as `"job.status"` remain unchanged. Preserved runtime dotted strings receive a warning naming the file and line for manual review. Actual contiguous `.field` accesses remain eligible under the existing declaration-scope rules; spaced and continued forms retain their named refusals. Dotted references in selected comments and actual class/method docstrings continue to update alongside code, including when a longer replacement name shares the line with another edit. A `#` inside a string stays string text.
+- Python nested docstrings (#1668; PR #1669): selected helper functions nested inside methods and methods defined inside class-body conditionals update their dotted field references with the declaration and code accesses, in both sync and async forms. They no longer retain the old name with a preserved-string warning. Nested classes outside the selected scope keep their own declarations, docstrings and field reads unchanged; module/free-function docstrings outside classes and ordinary runtime strings retain their preservation and warning behavior.
+
+### Known limits
+
+- Preserved runtime dotted strings still need manual review: a warning does not prove that a string is unrelated to the renamed field. This release adds no runtime-string rewriting, receiver type inference, dynamic-name resolution or assignment-alias tracking.
+- Rename coverage still uses graph links, names and declaration lines. Uncovered related reads refuse; uncertain unlinked reads and spelling/accessor variants can need manual review. Required or related Python must parse on the current runtime. Stale, ambiguous or unsupported stored declarations require a supported target or a refreshed graph. Unscannable unrelated paths receive named warnings; required paths remain strict.
+- The exception for unrelated classes remains limited to planned Python files and plain methods using their own stable receiver. Inheritance, decorators, nested scopes, captured receivers and uncertain bindings can still cause refusal. Runtime keys belonging to other mappings, uncertain unpacking and rebound type names retain conservative checks; wildcard typing imports, assignment aliases, custom wrappers and dynamically computed names remain unresolved.
+- Keep the checkout stable; concurrent filesystem replacement is outside the analysis. The same-file container-seat variant remains unverified. The existing container-seat path still requires wicked-crew 0.26.0 and wicked-estate 0.39.0 on the daemon.
+
 ## [12.72.0] — 2026-12-06
 
 Train 28 cut 5c82cf40, carrying 3 PRs since 12.71.0: #1659, #1660, #1662.
