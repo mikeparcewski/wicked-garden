@@ -9,7 +9,9 @@ Generates patches for Python files including:
 """
 
 import ast
+import io
 import re
+import tokenize
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 import logging
@@ -243,52 +245,41 @@ class PythonGenerator(BaseGenerator):
                     and node.slice.value in old_names):
                 keys.add(self.source_range(node.slice, physical_lines, line_offsets))
 
+        documentation = self._documentation_rename_spans(file_content, tree, scope_lines, old_names)
         for i, line in enumerate(lines):
             if i + 1 not in scope_lines:
                 continue
-            modified = False
-            new_line = line
+            edits = list(documentation.get(i + 1, []))
 
             for oname in old_names:
                 # Field declaration: old_name = ... or old_name: ...
-                declaration = re.match(rf"^(\s+)({re.escape(oname)})(\s*[:=])", new_line)
+                declaration = re.match(rf"^(\s+)({re.escape(oname)})(\s*[:=])", line)
                 if declaration and line_offsets[i] + declaration.start(2) in declarations:
-                    new_line = re.sub(
-                        rf"^(\s+){re.escape(oname)}(\s*[:=])",
-                        rf"\1{target_name}\2",
-                        new_line,
-                    )
-                    modified = True
+                    edits.append(declaration.span(2))
                     break
 
                 # AST attribute spans include f-string expressions, never literal text.
                 spans = attributes.get((i + 1, oname), [])
                 if spans:
-                    for start, end in sorted(spans, reverse=True):
-                        new_line = new_line[:start] + target_name + new_line[end:]
-                    modified = True
+                    edits.extend(spans)
                     break
 
                 # Keep annotation/type strings, including on lines with runtime keys.
-                if f'["{oname}"]' in new_line or f"['{oname}']" in new_line:
-                    def replace_key(match):
-                        start = line_offsets[i] + match.start()
-                        end = line_offsets[i] + match.end()
-                        if (start + 1, end - 1) not in keys:
-                            return match.group()
-                        quote = match.group("quote")
-                        return f"[{quote}{target_name}{quote}]"
+                key_edits = [
+                    (match.start() + 2, match.end() - 2)
+                    for match in re.finditer(rf"\[(?P<quote>['\"]){re.escape(oname)}(?P=quote)\]", line)
+                    if (line_offsets[i] + match.start() + 1, line_offsets[i] + match.end() - 1) in keys
+                ]
+                if key_edits and oname != target_name:
+                    edits.extend(key_edits)
+                    break
 
-                    replaced = re.sub(
-                        rf"\[(?P<quote>['\"]){re.escape(oname)}(?P=quote)\]",
-                        replace_key, new_line,
-                    )
-                    if replaced != new_line:
-                        new_line = replaced
-                        modified = True
-                        break
-
-            if modified:
+            # Every span refers to the original line. A longer code replacement must
+            # not shift a trailing comment or another documentation/code replacement.
+            new_line = line
+            for start, end in sorted(set(edits), reverse=True):
+                new_line = new_line[:start] + target_name + new_line[end:]
+            if new_line != line:
                 patches.append(Patch(
                     file_path=file_path,
                     line_start=i + 1,
@@ -301,6 +292,51 @@ class PythonGenerator(BaseGenerator):
                 ))
 
         return patches
+
+    @staticmethod
+    def _documentation_rename_spans(file_content, tree, scope_lines, old_names):
+        """Original character spans for scoped comments and class/method docstrings."""
+        pattern = re.compile(r"\.(?P<field>" + "|".join(re.escape(name) for name in old_names) + r")(?![\w$])")
+        edits = {}
+
+        def add_matches(line_number, text, column):
+            if line_number in scope_lines:
+                edits.setdefault(line_number, []).extend(
+                    (column + match.start("field"), column + match.end("field"))
+                    for match in pattern.finditer(text)
+                )
+
+        # Token columns count characters. Normalize only the tokenizer's view so CRLF,
+        # lone CR and BOM input retain the original physical lines and source columns.
+        source = file_content.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+        try:
+            for token in tokenize.generate_tokens(io.StringIO(source).readline):
+                if token.type == tokenize.COMMENT:
+                    row, column = token.start
+                    column += int(row == 1 and file_content.startswith("\ufeff"))
+                    add_matches(row, token.string, column)
+        except tokenize.TokenError as error:
+            raise ValueError(f"Rename refused: cannot tokenize Python comments ({error})") from error
+
+        lines, offsets = PythonGenerator.source_layout(file_content)
+        for owner in ast.walk(tree):
+            if not isinstance(owner, ast.ClassDef):
+                continue
+            declarations = [owner] + [node for node in owner.body
+                                      if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            for declaration in declarations:
+                first = declaration.body[0] if declaration.body else None
+                if not (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+                        and isinstance(first.value.value, str)):
+                    continue
+                docstring = first.value
+                start, end = PythonGenerator.source_range(docstring, lines, offsets)
+                for row in range(docstring.lineno, docstring.end_lineno + 1):
+                    line = lines[row - 1].rstrip("\r\n")
+                    left = max(0, start - offsets[row - 1])
+                    right = min(len(line), end - offsets[row - 1])
+                    add_matches(row, line[left:right], left)
+        return edits
 
     @staticmethod
     def source_lines(file_content: str) -> List[str]:

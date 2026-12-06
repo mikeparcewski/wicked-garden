@@ -720,6 +720,123 @@ class StaticKeyRenameTests(unittest.TestCase):
                     self.assertNotEqual(applied.returncode, 0, applied.stdout + applied.stderr)
                     self.assertEqual({path: path.read_bytes() for path in before}, before)
 
+    def _assert_adjudicated_documentation_rename(self, content, expected, label, patch_count, warnings=()):
+        # Each case keeps the authentic Hub class start and is freshly indexed by the
+        # installed real writer. No recorded fixture, row or revision is rewritten.
+        self.source.write_bytes(content.encode("utf-8"))
+        self._index_current_source()
+        output = self.tmp / label / "patches.json"
+        output.parent.mkdir()
+        before = self.source.read_bytes()
+        result = self._rename(output)
+        self.assertEqual(self.source.read_bytes(), before, "generation cannot mutate source")
+        with self.subTest(contract="successful generation"):
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        if result.returncode:
+            return  # The red refusal has no saved output to parse or apply.
+        saved = json.loads(output.read_text(encoding="utf-8"))
+        with self.subTest(contract="complete saved patch set"):
+            self.assertEqual(len(saved["patches"]), patch_count)
+            self.assertIn(f"Patches: {patch_count}", result.stdout)
+            self.assertEqual(saved["errors"], [])
+        with self.subTest(contract="exact diagnostics"):
+            self.assertEqual(saved["warnings"], list(warnings))
+        manifest = json.loads((output.parent / "manifest.json").read_text(encoding="utf-8"))
+        self.assertFalse(manifest["has_errors"])
+        self.assertEqual(manifest["patch_count"], len(saved["patches"]))
+        preview = self._cli("apply", str(output), "--dry-run")
+        self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+        self.assertEqual(self.source.read_bytes(), before, "dry-run cannot mutate source")
+        applied = self._cli("apply", str(output), input_text="y\n")
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        with self.subTest(contract="exact applied source"):
+            # The existing applicator normalizes input line endings. Compare complete
+            # text independently of that platform behavior; BOM and quoted text remain.
+            self.assertEqual(self.source.read_text(encoding="utf-8"), expected)
+            self.assertEqual(self.source.read_bytes().startswith(b"\xef\xbb\xbf"), content.startswith("\ufeff"))
+
+    def test_adjudication_trailing_comment_and_attribute_rename_together(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        content = prefix + '    def read(self):\n        return self.status  # self.status\n'
+        expected = prefix.replace('    status:', '    provider_status:', 1)
+        expected += '    def read(self):\n        return self.provider_status  # self.provider_status\n'
+        self._assert_adjudicated_documentation_rename(content, expected, "adjudication-trailing", 2)
+
+    def test_adjudication_own_line_comment_renames(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        content = prefix + ('    def read(self):\n'
+                            '        # self.status is set by the loader\n'
+                            '        return self.status\n')
+        expected = prefix.replace('    status:', '    provider_status:', 1)
+        expected += ('    def read(self):\n'
+                     '        # self.provider_status is set by the loader\n'
+                     '        return self.provider_status\n')
+        self._assert_adjudicated_documentation_rename(content, expected, "adjudication-own-line", 3)
+
+    def test_adjudication_comment_only_reference_renames(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        content = prefix + ('    def read(self):\n'
+                            '        # hub.status\n'
+                            '        return "ready"\n')
+        expected = prefix.replace('    status:', '    provider_status:', 1)
+        expected += ('    def read(self):\n'
+                     '        # hub.provider_status\n'
+                     '        return "ready"\n')
+        self._assert_adjudicated_documentation_rename(content, expected, "adjudication-comment-only", 2)
+
+    def test_adjudication_hash_in_string_is_preserved_before_comment(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        cases = (("", "#", "\n"), ("\ufeff", "café # 雪", "\r\n"))
+        for number, (bom, quoted, newline) in enumerate(cases):
+            with self.subTest(bom=bool(bom), quoted=quoted, newline=repr(newline)):
+                content = bom + prefix + f'    def read(self):\n        return self.status, "{quoted}"  # self.status\n'
+                expected = bom + prefix.replace('    status:', '    provider_status:', 1)
+                expected += f'    def read(self):\n        return self.provider_status, "{quoted}"  # self.provider_status\n'
+                self._assert_adjudicated_documentation_rename(
+                    content.replace("\n", newline), expected, f"adjudication-hash-{number}", 2,
+                )
+
+    def test_adjudication_mixed_literal_attribute_and_comment_preserve_runtime_text(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0].replace(
+            'from dataclasses import asdict, dataclass',
+            'from dataclasses import asdict, dataclass; from typing import Literal',
+        )
+        content = prefix + (
+            '    def read(self):\n'
+            '        x = ("job.status", self.status); tag: Literal["job.status"] = "job.status"  # self.status\n'
+            '        return x\n'
+        )
+        expected = prefix.replace('    status:', '    provider_status:', 1) + (
+            '    def read(self):\n'
+            '        x = ("job.status", self.provider_status); tag: Literal["job.status"] = "job.status"  # self.provider_status\n'
+            '        return x\n'
+        )
+        self.assertEqual(prefix.count("\n"), 7)
+        self._assert_adjudicated_documentation_rename(
+            content, expected, "adjudication-mixed", 2,
+            warnings=('Rename warning: preserved dotted string at src/hub.py:9 (status); review manually',),
+        )
+
+    def test_adjudication_class_docstring_renames_as_main_did(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        content = prefix.replace('class Hub:\n', 'class Hub:\n    """Hub.status is set by the loader."""\n')
+        content += '    def read(self):\n        return self.status\n'
+        expected = prefix.replace('    status:', '    provider_status:', 1)
+        expected = expected.replace('class Hub:\n', 'class Hub:\n    """Hub.provider_status is set by the loader."""\n')
+        expected += '    def read(self):\n        return self.provider_status\n'
+        self._assert_adjudicated_documentation_rename(content, expected, "adjudication-class-docstring", 3)
+
+    def test_adjudication_method_docstring_renames_as_main_did(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        content = prefix + ('    def read(self):\n'
+                            '        """Read self.status from the hub."""\n'
+                            '        return self.status\n')
+        expected = prefix.replace('    status:', '    provider_status:', 1)
+        expected += ('    def read(self):\n'
+                     '        """Read self.provider_status from the hub."""\n'
+                     '        return self.provider_status\n')
+        self._assert_adjudicated_documentation_rename(content, expected, "adjudication-method-docstring", 3)
+
     def test_related_parse_failure_refuses_and_unrelated_parse_failure_warns(self):
         self.source.write_text(self.original.split("\ndef read_asdict", 1)[0], encoding="utf-8")
         self._index_current_source()

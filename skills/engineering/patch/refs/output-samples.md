@@ -154,7 +154,12 @@ qualified typing constructs, and builtin `list`/`dict`/`tuple`/`type`/`set` gene
 mapping reads. Their annotation/type strings are preserved; runtime defaults and right-hand
 expressions on the same line still receive edits and coverage checks. Python dot edits use
 actual attribute-name source spans, including attributes inside f-string expressions; dotted
-annotation/type text is never rewritten. Other dotted strings such as `"job.status"` are
+annotation/type string literals are never rewritten. Within selected scope, COMMENT tokens and
+actual class/direct-method docstrings also update contiguous dotted field names. These edits
+combine with declaration or attribute edits on the same line; a `#` inside a string is not a
+comment. Comments outside selected scope retain the existing coverage checks. Module and
+free-function docstrings retain the ordinary preserved-string behavior. Other runtime dotted
+strings such as `"job.status"` are
 preserved with `Rename warning: preserved dotted string at <path>:<line> (<old_name>); review manually`,
 including multiline strings and f-string literal text. Prose with a space or newline between
 the dot and name does not trigger this warning. A known unresolved static access such as
