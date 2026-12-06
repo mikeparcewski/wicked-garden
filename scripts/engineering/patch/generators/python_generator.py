@@ -212,32 +212,36 @@ class PythonGenerator(BaseGenerator):
         old_name_py = self._camel_to_snake(old_name)
         new_name_py = self._camel_to_snake(new_name)
 
-        physical_lines = self.source_lines(file_content)
+        physical_lines, line_offsets = self.source_layout(file_content)
         lines = [line.rstrip("\r\n") for line in physical_lines]
-        line_offsets, offset = [], 0
-        for line in physical_lines:
-            line_offsets.append(offset)
-            offset += len(line)
         tree = ast.parse(file_content.removeprefix("\ufeff"))
-        protected = self.type_subscripts(tree) | set(self._annotation_expressions(tree))
-
-        def source_offset(line_number, column):
-            text = physical_lines[line_number - 1]
-            bom = int(line_number == 1 and text.startswith("\ufeff"))
-            return (line_offsets[line_number - 1] + bom
-                    + len(text[bom:].encode("utf-8")[:column].decode("utf-8")))
-
-        protected_ranges = [
-            (source_offset(node.lineno, node.col_offset),
-             source_offset(node.end_lineno, node.end_col_offset))
-            for node in protected
-        ]
+        type_subscripts = self.type_subscripts(tree)
         file_path = symbol.get("file_path", "")
 
         # Try both the original name and the snake_case version for matching
         # (source might already be snake_case or camelCase)
         old_names = list(dict.fromkeys([old_name_py, old_name]))  # dedupe, prefer snake
         target_name = new_name_py
+        declarations, keys, attributes = set(), set(), {}
+        for node in ast.walk(tree):
+            if ((isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id in old_names)
+                    or (isinstance(node, (ast.arg, ast.keyword)) and node.arg in old_names)):
+                declarations.add(self.source_range(node, physical_lines, line_offsets)[0])
+            elif isinstance(node, ast.Attribute) and node.attr in old_names:
+                end = self.source_range(node, physical_lines, line_offsets)[1]
+                start = end - len(node.attr)
+                if file_content[start:end] != node.attr:
+                    raise ValueError(f"Rename refused: cannot locate Python attribute at {file_path}:{node.end_lineno}")
+                # Keep the existing edit boundary: trivia between dot and field is
+                # covered by the refusal guard, rather than newly made editable.
+                if file_content[start - 1:start] != ".":
+                    continue
+                attributes.setdefault((node.end_lineno, node.attr), []).append(
+                    (start - line_offsets[node.end_lineno - 1], end - line_offsets[node.end_lineno - 1]))
+            elif (isinstance(node, ast.Subscript) and node not in type_subscripts
+                    and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str)
+                    and node.slice.value in old_names):
+                keys.add(self.source_range(node.slice, physical_lines, line_offsets))
 
         for i, line in enumerate(lines):
             if i + 1 not in scope_lines:
@@ -247,7 +251,8 @@ class PythonGenerator(BaseGenerator):
 
             for oname in old_names:
                 # Field declaration: old_name = ... or old_name: ...
-                if re.match(rf"^\s+{re.escape(oname)}\s*[:=]", new_line):
+                declaration = re.match(rf"^(\s+)({re.escape(oname)})(\s*[:=])", new_line)
+                if declaration and line_offsets[i] + declaration.start(2) in declarations:
                     new_line = re.sub(
                         rf"^(\s+){re.escape(oname)}(\s*[:=])",
                         rf"\1{target_name}\2",
@@ -256,15 +261,11 @@ class PythonGenerator(BaseGenerator):
                     modified = True
                     break
 
-                # Attribute access: self.old_name
-                if f"self.{oname}" in new_line:
-                    new_line = new_line.replace(f"self.{oname}", f"self.{target_name}")
-                    modified = True
-                    break
-
-                # Bare word-boundary match (dot access like order.status)
-                if re.search(rf"\.{re.escape(oname)}\b", new_line):
-                    new_line = re.sub(rf"\.{re.escape(oname)}\b", f".{target_name}", new_line)
+                # AST attribute spans include f-string expressions, never literal text.
+                spans = attributes.get((i + 1, oname), [])
+                if spans:
+                    for start, end in sorted(spans, reverse=True):
+                        new_line = new_line[:start] + target_name + new_line[end:]
                     modified = True
                     break
 
@@ -273,7 +274,7 @@ class PythonGenerator(BaseGenerator):
                     def replace_key(match):
                         start = line_offsets[i] + match.start()
                         end = line_offsets[i] + match.end()
-                        if any(left <= start and end <= right for left, right in protected_ranges):
+                        if (start + 1, end - 1) not in keys:
                             return match.group()
                         quote = match.group("quote")
                         return f"[{quote}{target_name}{quote}]"
@@ -307,6 +308,25 @@ class PythonGenerator(BaseGenerator):
         return re.split(r"(?<=\n)|(?<=\r)(?!\n)", file_content)
 
     @staticmethod
+    def source_layout(file_content: str):
+        lines = PythonGenerator.source_lines(file_content)
+        offsets, offset = [], 0
+        for line in lines:
+            offsets.append(offset)
+            offset += len(line)
+        return lines, offsets
+
+    @staticmethod
+    def source_range(node, lines, offsets):
+        """Convert AST UTF-8 columns to source characters, retaining BOM and line endings."""
+        def position(line_number, column):
+            text = lines[line_number - 1]
+            bom = int(line_number == 1 and text.startswith("\ufeff"))
+            return offsets[line_number - 1] + bom + len(text[bom:].encode("utf-8")[:column].decode("utf-8"))
+
+        return position(node.lineno, node.col_offset), position(node.end_lineno, node.end_col_offset)
+
+    @staticmethod
     def _annotation_expressions(tree) -> List[ast.AST]:
         expressions = []
         for node in ast.walk(tree):
@@ -314,6 +334,13 @@ class PythonGenerator(BaseGenerator):
                 expressions.append(node.annotation)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns is not None:
                 expressions.append(node.returns)
+            elif isinstance(node, getattr(ast, "TypeAlias", ())):
+                expressions.append(node.value)
+            elif type(node).__name__ in {"TypeVar", "ParamSpec", "TypeVarTuple"}:
+                for attribute in ("bound", "default_value"):
+                    expression = getattr(node, attribute, None)
+                    if expression is not None:
+                        expressions.append(expression)
         return expressions
 
     @staticmethod
