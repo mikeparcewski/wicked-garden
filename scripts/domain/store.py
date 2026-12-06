@@ -53,7 +53,7 @@ PROSE_FILES = ("prompts/prose.txt", "prompts/prose_check.txt", "prompts/prose_re
 # is no frozen file. A change to it that alters what is stated bumps HOST, which moves the stating version as a changed
 # prompt would; tests/domain/test_v3_frozen.py pins these files, and every other file of the package is named there
 # as not stating, so a new module is judged too.
-HOST = 0
+HOST = 1  # garden#1674: intent-only JS/TS scope now selects the definitions it will state
 HOST_FILES = ("batches.py", "check.py", "cobol_ctx.py", "cobol_flow.py", "defs.py", "extract.py", "graph.py", "lookup.py",
               "model_calls.py", "r_stage.py", "reach.py", "render.py", "run.py", "scope.py", "scope_config.json",
               "store.py", "union.py")

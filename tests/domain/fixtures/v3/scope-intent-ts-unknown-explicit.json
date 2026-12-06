@@ -1,0 +1,43 @@
+{
+ "intent": "start telemetry",
+ "model_calls": 0,
+ "phrases": {
+  "nonexistent selection": {
+   "words": [
+    "nonex",
+    "selec"
+   ],
+   "used": "none",
+   "n": 0,
+   "files": [],
+   "defs": []
+  }
+ },
+ "unmatched_phrases": [
+  "nonexistent selection"
+ ],
+ "questions": [
+  "'nonexistent selection' matches no code: type a file, function or screen name, or drop it"
+ ],
+ "reached_from": [],
+ "reached_files": [],
+ "config_read": {},
+ "target_files": [],
+ "matched_defs": {},
+ "context_files": [],
+ "big_files": [],
+ "matched_def_ids": {},
+ "registrations_scanned": 0,
+ "file_tokens": {},
+ "reached_from_count": 0,
+ "reached_shown": [],
+ "reached_more": 0,
+ "targets": [],
+ "n_targets": 0,
+ "n_node": 0,
+ "n_range": 0,
+ "n_files": 0,
+ "stats": {},
+ "scope_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+ "wall_s": 0.0
+}

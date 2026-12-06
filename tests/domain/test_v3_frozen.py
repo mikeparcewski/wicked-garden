@@ -59,7 +59,7 @@ def test_every_prompt_the_pipeline_reads_is_listed():
 # check, what a prompt shows, what counts as accounted, the answer parsing, the reuse, the rendered or stored text),
 # bump store.HOST in the same change, so a store the old code stated says it was made by an earlier pipeline version
 # (garden#1601); if it does not, re-pin and leave HOST. Hashes are over LF line endings, whatever the checkout does.
-HOST_AT = 0
+HOST_AT = 1
 HOST_PIN = {
     "batches.py": "ef00e51c60fc7d2fbebcfba8795a936417b8ed028e2b83a60b73ef74073e3671",
     "check.py": "21a7f21aa6c2cd47e4180ff9d8ad4ff106124315c5638e5b2ddc3b9006b39487",
@@ -74,9 +74,9 @@ HOST_PIN = {
     "reach.py": "52861ef241e965193704c9bf9f39674e3c362df937b6a1deb46df7223e8d7ab8",
     "render.py": "17335e132b454b675b55f2ba0630a4da50d1e4f19443cf2d4a02ed924cf7b310",
     "run.py": "f312109833ac071a0144bae2e24a0cc9b83ba3a2593e747cd3b0aa9f412dd952",
-    "scope.py": "95c476e1c154fad7f7bd03b7cc4f1f81c60772ab44930d60a1fd1b86f282bc42",
+    "scope.py": "32e263cd5425c013458b02db30d4cad334b02179034b783b3117a7eb58919010",
     "scope_config.json": "6dfd5940bb3750adf4a3f1742b57571bb66b52a809ce2fbc7031e95a198f8c49",
-    "store.py": "a4c92cf448163cc8426a54d4b4294523db568edaf973df27a4f91126b6ed3d68",
+    "store.py": "e6362115be0b06a31499ec3eda4e6a748f0d4ab0ac4a4e21effe08f60fafc206",
     "union.py": "c1a4e4efb3d7492868cb55321b0c9d901f7cb3e1fcffc02e8fdb57bbc2a60230",
 }
 # garden#1625: the host code that decides what the prose says, pinned with the store.PROSE_HOST it was last judged
