@@ -66,29 +66,22 @@ PY
 - `MISSING` → **recommended, not blocking.** wicked-estate is the memory/context layer (cross-session memory, knowledge recall with citations, the code graph behind `wicked-garden-search`); the rest of the toolkit works without it — hooks fail open. Show "wicked-estate isn't installed — you'll lose cross-session memory + knowledge recall until you add it (binaries `wicked-estate` + `wicked-estate-mcp` on PATH or ~/.local/bin)." Continue setup either way.
 - `READY` → show "wicked-estate — ready (binary present)."
 
-### 2.5c Verify wicked-understanding (Recommended — repo-playbooks layer)
+### 2.5c Verify repo learning (Optional — bundled skill)
 
-wicked-understanding installs as **`skills`-standard skills** (multi-CLI; no server). It analyzes the current repo at HEAD into task playbooks (`fix-bug`/`add-feature`/`verify`/`write-tests`) the agent loads on demand — the "how to work in THIS repo" layer that pairs with the knowledge layer's "what". Per-repo, so verify by presence of its generated skills rather than a version probe.
+`wicked-garden-repo-learn` is included with wicked-garden. It combines bounded git churn with the code graph, reads the relevant code, and proposes knowledge and policies for human review. Let the user know this optional step is available after onboarding in Step 5, from the onboarded repo, when they want deeper learning. Availability here does not mean the repo has already been learned or any proposals approved.
+
+Check for the bundled skill file in the package selected by the launcher:
 
 ```bash
-wicked-garden python - <<'PY' 2>/dev/null || python - <<'PY'
-import os
-from pathlib import Path
-found = False
-roots = [Path.home()/".claude"/"skills"]
-cfg = os.environ.get("CLAUDE_CONFIG_DIR")
-if cfg: roots.append(Path(cfg)/"skills")
-for r in roots:
-    try:
-        if r.exists() and any(e.is_dir() and e.name.startswith(("repo-", "fix-bug", "add-feature")) for e in r.iterdir()):
-            found = True; break
-    except OSError: continue
-print("READY" if found else "ABSENT")
-PY
+wicked-garden path skills/repo-learn/SKILL.md
 ```
 
-- `ABSENT` → **recommended, not blocking.** Show "wicked-understanding isn't set up — without it the agent re-derives *how to work in this repo* each task. Add the repo-playbooks layer: `npx skills add mikeparcewski/wicked-understanding --all`, then run its `repo-analyst` to generate this repo's playbooks." **INTERACTIVE mode**: native prompt header "wicked-understanding (optional layer)", options "Install now" = "Run: npx skills add mikeparcewski/wicked-understanding --all" / "Skip" = "Continue without repo playbooks". **PLAIN_TEXT mode**: offer the choice and CONTINUE. If skipped: continue setup.
-- `READY` → show "wicked-understanding — ready (repo playbooks installed)." Suggest re-running `repo-analyst` after large changes so the playbooks track HEAD.
+An exit code of zero with the resolved path means `READY`. If the launcher is unavailable or the probe fails, inspect the harness's available skills list for the exact name `wicked-garden-repo-learn`. If neither surface can be inspected, report availability as unverified and continue setup; never invent a probe result.
+
+- `READY` → show "Repo learning — bundled skill available." Tell the user they can optionally invoke `wicked-garden-repo-learn` from the onboarded repo through the harness's Skill tool; on other seats, open the named skill from the harness's installed skill catalog and follow it inline. If onboarding was skipped, advise finishing onboarding before starting this optional learning step.
+- `ABSENT` → **optional, not blocking.** Show "The bundled repo-learn skill is unavailable. Repair or upgrade wicked-garden through your existing installation method, then check again." Continue setup.
+- Keep the learning step separate from the presence check: no indexing, repository learning or proposal submission runs merely to report availability.
+
 
 ### 2.6 Verify wicked-vault (Required — the evidence gate)
 
@@ -320,6 +313,7 @@ Storage:         Local (DomainStore)
 wicked-estate:   {"ready (binary present)" or "MISSING — memory/context layer degraded"}
 wicked-bus:      {"ready (skills installed)" or "MISSING — install required"}
 wicked-vault:    {version e.g. "0.8.0 — ready" or "MISSING — install required" or "{version} — below the 0.8.0 floor, upgrade required"}
+Repo learning:   wicked-garden-repo-learn {available | unavailable | unverified}; optional, run after onboarding from that repo
 loom engine:     {"ready (internal — scripts/loom/)" or "MISSING — garden installation problem"}
 Onboarding:      {Full | Quick scout | Skipped}
 Directories:     {paths onboarded}
