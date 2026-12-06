@@ -14,7 +14,6 @@ automatically propagating changes across all affected code.
 
 from __future__ import annotations
 
-import ast
 import json
 import os
 import re
@@ -343,7 +342,7 @@ class PropagationEngine:
             }
             if source not in tracked or not set(by_file).issubset(tracked):
                 return ["Rename refused: the source and every proposed edit must be tracked in one repository"]
-            planned = {checked_path(path): symbols for path, symbols in plan.by_file().items()}
+            planned = {checked_path(path) for path in plan.files_affected}
             # Validate paths before Git reads them, including symlinked parent directories.
             for name in names:
                 path = root / name
@@ -414,16 +413,10 @@ class PropagationEngine:
                     raise OSError("source text contains NUL data")
                 if path in by_file:
                     content = applicator._patched_text(str(path), by_file[path])
-                unrelated = set()
-                if path.suffix.lower() in {".py", ".pyi", ".pyw"} and path in planned:
-                    selected_lines = set()
-                    for symbol in planned[path]:
-                        selected_lines.update(PythonGenerator.rename_scope_lines(vars(symbol), content))
-                    unrelated = self._unrelated_python_attributes(content, selected_lines)
             except UnicodeDecodeError:
                 patch_set.warnings.append(f"Rename warning: cannot decode Git-classified text in {name}; review manually")
                 continue
-            except (OSError, SafetyError, ValueError, SyntaxError) as error:
+            except (OSError, SafetyError) as error:
                 errors.append(f"Rename refused: cannot verify {name} ({error})")
                 continue
 
@@ -434,42 +427,12 @@ class PropagationEngine:
                 position = match.start("field")
                 line += content.count("\n", offset, position)
                 offset = position
-                (unresolved if related_file and position not in unrelated else unlinked).add(line)
+                (unresolved if related_file else unlinked).add(line)
             for line in sorted(unresolved):
                 errors.append(f"Rename refused: unresolved attribute read at {name}:{line} ({old_name})")
             for line in sorted(unlinked):
                 patch_set.warnings.append(f"Rename warning: unlinked attribute read at {name}:{line} ({old_name}); review manually")
         return errors
-
-    @staticmethod
-    def _unrelated_python_attributes(content: str, selected_lines: Set[int]) -> Set[int]:
-        """Own-instance reads in unselected, independent classes do not block a rename.
-
-        Leave arbitrary receivers and inheritance uncertain: those still use the normal
-        related-file check. This only recognizes an unrelated class's self/cls attributes.
-        """
-        lines = content.splitlines(keepends=True)
-        starts, offset = [], 0
-        for line in lines:
-            starts.append(offset)
-            offset += len(line)
-        positions = set()
-
-        def visit(node, independent=False):
-            if isinstance(node, ast.ClassDef):
-                independent = node.lineno not in selected_lines and all(
-                    isinstance(base, ast.Name) and base.id == "object" for base in node.bases)
-            if (independent and isinstance(node, ast.Attribute)
-                    and isinstance(node.value, ast.Name) and node.value.id in {"self", "cls"}
-                    and node.end_lineno not in selected_lines):
-                # AST columns count UTF-8 bytes; the regex scans Unicode characters.
-                end = len(lines[node.end_lineno - 1].encode("utf-8")[:node.end_col_offset].decode("utf-8"))
-                positions.add(starts[node.end_lineno - 1] + end - len(node.attr))
-            for child in ast.iter_child_nodes(node):
-                visit(child, independent)
-
-        visit(ast.parse(content))
-        return positions
 
     def propagate(
         self,
