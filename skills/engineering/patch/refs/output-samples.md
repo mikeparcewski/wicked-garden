@@ -158,10 +158,14 @@ with an error record containing zero patches; `apply` rejects that record, inclu
 The relevance check is conservative and does not establish type identity or analyze dynamically
 computed names. Review warnings before applying: unlinked matches and undecodable text were not
 verified. Git's binary classification, including `.gitattributes`, selects the text to check;
-detected binary assets are excluded. UTF-8 and BOM-marked UTF-16/UTF-32 are checked when classified
-as text. Undecodable text warns; a binary rename target or proposed edit refuses. Unreadable
-paths, unresolved index conflicts, tracked symlinks and submodules also refuse. The scan expects
-a stable checkout; it does not lock files against concurrent edits or filesystem replacement.
+detected unrelated binary assets are excluded. UTF-8 and BOM-marked UTF-16/UTF-32 are checked
+when classified as text. Unrelated paths that cannot safely be scanned—including tracked
+symlinks, submodules, symlinked directories, missing or sparse-excluded files, index conflicts,
+and unreadable or undecodable text—are skipped with named `not scanned` warnings. The rename
+source, every planned file, and every proposed edit must remain tracked, regular, contained,
+and readable: the same conditions on those paths refuse, as do binary required inputs.
+The scan expects a stable checkout; it does not lock files against concurrent edits or
+filesystem replacement.
 
 ## apply — workflow & patches-file schema
 

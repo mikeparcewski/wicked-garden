@@ -38,6 +38,9 @@ from safety import SafetyError, TransactionalApplicator
 
 logger = logging.getLogger(__name__)
 
+# Leave room for Git's fixed arguments on platforms with small command-line limits.
+_RENAME_GREP_ARGUMENT_BYTES = 16 * 1024
+
 
 @dataclass
 class AffectedSymbol:
@@ -275,6 +278,13 @@ class PropagationEngine:
 
         patch_set = PatchSet(change_spec=change_spec)
 
+        if change_spec.change_type == ChangeType.RENAME_FIELD:
+            # Generators open planned files before coverage validation. Reject escapes
+            # here so a later refusal cannot hide an earlier read outside the checkout.
+            patch_set.errors.extend(self._rename_path_preflight(plan))
+            if patch_set.has_errors:
+                return patch_set
+
         # Process each affected file
         for file_path, symbols in plan.by_file().items():
             try:
@@ -298,6 +308,40 @@ class PropagationEngine:
 
         return patch_set
 
+    @staticmethod
+    def _rename_repository_root() -> Path:
+        result = subprocess.run(
+            ["git", "-C", str(Path.cwd()), "rev-parse", "--show-toplevel"],
+            capture_output=True, check=True, timeout=30,
+        )
+        return Path(os.fsdecode(result.stdout).rstrip("\r\n")).resolve()
+
+    @staticmethod
+    def _rename_checked_path(value, root: Path) -> Path:
+        path = Path(value).absolute()
+        # Allow aliases above the checkout, but never follow links inside it.
+        if any(p.is_symlink() for p in (path, *path.parents) if p.is_relative_to(root)):
+            raise OSError("path traverses a repository symlink")
+        resolved = path.resolve()
+        if not resolved.is_relative_to(root):
+            raise OSError("path is outside the repository")
+        return resolved
+
+    def _rename_path_preflight(self, plan: PropagationPlan) -> List[str]:
+        try:
+            root = self._rename_repository_root()
+        except (OSError, subprocess.SubprocessError) as error:
+            return [f"Rename refused: cannot enumerate tracked files ({type(error).__name__})"]
+        errors = []
+        for value in sorted(plan.files_affected):
+            try:
+                path = self._rename_checked_path(value, root)
+                if not path.is_file():
+                    raise OSError("not a regular file inside the repository")
+            except OSError as error:
+                errors.append(f"Rename refused: cannot verify {value} ({error})")
+        return errors
+
     def _rename_coverage_errors(self, patch_set: PatchSet, plan: PropagationPlan) -> List[str]:
         """Refuse unresolved attribute reads outside (or left inside) the graph's patch set.
 
@@ -308,60 +352,87 @@ class PropagationEngine:
         if not old_name:
             return ["Rename refused: the old field name is required"]
         try:
+            root = self._rename_repository_root()
             result = subprocess.run(
-                ["git", "-C", str(Path.cwd()), "rev-parse", "--show-toplevel"],
-                capture_output=True, check=True, timeout=30,
-            )
-            root = Path(os.fsdecode(result.stdout).rstrip("\r\n")).resolve()
-            result = subprocess.run(
-                ["git", "-C", str(root), "ls-files", "--cached", "--stage", "-z"],
+                ["git", "-C", str(root), "ls-files", "--cached", "--stage", "-t", "-z"],
                 capture_output=True, check=True, timeout=30,
             )
             entries = {}
+            conflicted, skip_worktree = set(), set()
             for entry in filter(None, result.stdout.split(b"\0")):
                 metadata, name = entry.split(b"\t", 1)
-                mode, _, stage = metadata.split()
+                tag, mode, _, stage = metadata.split()
                 name = os.fsdecode(name)
                 if stage != b"0":
-                    return [f"Rename refused: unresolved index conflict in {name}"]
+                    conflicted.add(name)
+                if tag == b"S":
+                    skip_worktree.add(name)
                 entries[name] = mode
             names = sorted(entries)
             tracked = {root / name for name in names}
 
             def checked_path(value):
-                path = Path(value).absolute()
-                # Allow aliases above the checkout, but never follow links inside it.
-                if any(p.is_symlink() for p in (path, *path.parents) if p.is_relative_to(root)):
-                    raise OSError("source or edit path traverses a repository symlink")
-                return path.resolve()
+                return self._rename_checked_path(value, root)
 
             source = checked_path(plan.source_symbol.file_path)
             by_file = {
                 checked_path(path): patches
                 for path, patches in patch_set.patches_by_file().items()
             }
-            if source not in tracked or not set(by_file).issubset(tracked):
-                return ["Rename refused: the source and every proposed edit must be tracked in one repository"]
             planned = {checked_path(path) for path in plan.files_affected}
-            # Validate paths before Git reads them, including symlinked parent directories.
+            required = {source} | set(by_file) | planned
+            if not required.issubset(tracked):
+                return [f"Rename refused: required path is not tracked in this repository: {path}"
+                        for path in sorted(required - tracked)]
+
+            # Git grep also reads files. Exclude unsafe/unreadable entries before invoking
+            # it, rather than relying only on checks around Python's later reads.
+            scan_names, errors = [], []
             for name in names:
                 path = root / name
-                if entries[name] not in {b"100644", b"100755"}:
-                    return [f"Rename refused: cannot verify {name} (tracked symlink or submodule)"]
                 try:
-                    inside = checked_path(path).is_relative_to(root)
+                    if name in conflicted:
+                        raise OSError("unresolved index conflict")
+                    if name in skip_worktree:
+                        raise OSError("skip-worktree entry")
+                    if entries[name] not in {b"100644", b"100755"}:
+                        raise OSError("tracked symlink or submodule")
+                    checked_path(path)
+                    if not path.is_file():
+                        raise OSError("not a regular tracked file")
+                    with path.open("rb"):
+                        pass  # Check readability without loading content a second time.
                 except OSError as error:
-                    return [f"Rename refused: cannot verify {name} ({error})"]
-                if not inside or not path.is_file():
-                    return [f"Rename refused: cannot verify {name} (not a regular tracked file)"]
-            result = subprocess.run(
-                ["git", "-C", str(root), "grep", "-I", "--null", "-l", "-e", "", "--"],
-                capture_output=True, timeout=30,
-            )
-            if result.returncode not in (0, 1):
-                return ["Rename refused: Git could not classify tracked text files"]
-            text_files = {os.fsdecode(name) for name in result.stdout.split(b"\0") if name}
-        except (OSError, subprocess.SubprocessError) as error:
+                    if path in required:
+                        errors.append(f"Rename refused: cannot verify {name} ({error})")
+                    else:
+                        patch_set.warnings.append(f"Rename warning: not scanned {name} ({error})")
+                    continue
+                scan_names.append(name)
+            if errors:
+                return errors
+
+            batches, batch, argument_bytes = [], [], 0
+            for name in scan_names:
+                size = len(os.fsencode(name)) + 1
+                if batch and argument_bytes + size > _RENAME_GREP_ARGUMENT_BYTES:
+                    batches.append(batch)
+                    batch, argument_bytes = [], 0
+                batch.append(name)
+                argument_bytes += size
+            if batch:
+                batches.append(batch)
+            text_files = set()
+            for batch in batches:
+                result = subprocess.run(
+                    ["git", "-C", str(root), "--literal-pathspecs", "grep", "-I", "--null",
+                     "-l", "-e", "", "--", *batch],
+                    capture_output=True, timeout=30,
+                )
+                if result.returncode not in (0, 1):
+                    return ["Rename refused: Git could not classify tracked text files"]
+                text_files.update(os.fsdecode(name) for name in result.stdout.split(b"\0") if name)
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
             return [f"Rename refused: cannot enumerate tracked files ({type(error).__name__})"]
 
         errors = []
@@ -388,14 +459,14 @@ class PropagationEngine:
         attributes = "|".join(re.escape(n) for n in sorted(old_names) if n)
         trivia = r"(?:\s|\\\r?\n|/\*[\s\S]*?\*/|//[^\r\n]*|\#[^\r\n]*)*"
         pattern = re.compile(rf"\.{trivia}(?P<field>{attributes})(?![\w$])")
-        for name in names:
+        for name in scan_names:
             path = root / name
             try:
                 if not checked_path(path).is_relative_to(root) or not path.is_file():
                     raise OSError("not a regular tracked file inside the repository")
                 # Git's binary classification respects .gitattributes, including -diff.
-                # A proposed source/edit must still be readable before it can be applied.
-                if name not in text_files and path != source and path not in by_file:
+                # Source, edited and planned files must all remain verifiable.
+                if name not in text_files and path not in required:
                     continue
                 data = path.read_bytes()
                 if data.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
@@ -403,9 +474,9 @@ class PropagationEngine:
                 elif data.startswith((b"\xff\xfe", b"\xfe\xff")):
                     content = data.decode("utf-16")
                 elif b"\0" in data:
-                    if path == source or path in by_file:
+                    if path in required:
                         raise OSError("source file contains binary data")
-                    patch_set.warnings.append(f"Rename warning: cannot verify NUL-containing text in {name}")
+                    patch_set.warnings.append(f"Rename warning: not scanned {name} (NUL-containing text)")
                     continue
                 else:
                     content = data.decode("utf-8-sig")
@@ -414,10 +485,16 @@ class PropagationEngine:
                 if path in by_file:
                     content = applicator._patched_text(str(path), by_file[path])
             except UnicodeDecodeError:
-                patch_set.warnings.append(f"Rename warning: cannot decode Git-classified text in {name}; review manually")
+                if path in required:
+                    errors.append(f"Rename refused: cannot verify {name} (cannot decode required text)")
+                else:
+                    patch_set.warnings.append(f"Rename warning: not scanned {name} (cannot decode text)")
                 continue
             except (OSError, SafetyError) as error:
-                errors.append(f"Rename refused: cannot verify {name} ({error})")
+                if path in required:
+                    errors.append(f"Rename refused: cannot verify {name} ({error})")
+                else:
+                    patch_set.warnings.append(f"Rename warning: not scanned {name} ({error})")
                 continue
 
             related_file = path in planned or class_pattern.search(content) is not None

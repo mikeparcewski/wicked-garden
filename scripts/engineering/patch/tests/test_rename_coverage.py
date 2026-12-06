@@ -83,6 +83,71 @@ class RenameCoverageTests(unittest.TestCase):
         self.assertFalse(out.exists(), "coverage failure must not save applicable partial patches")
         self.assertFalse((out.parent / "manifest.json").exists())
 
+    def _same_patches_with_warning(self, result, out, relative, expected):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        saved = json.loads(out.read_text())
+        self.assertEqual(saved["patches"], expected)
+        self.assertEqual(saved["errors"], [])
+        self.assertIn(f"not scanned {relative}", "\n".join(saved["warnings"]))
+
+    def _generate_in_repo(self):
+        cwd = Path.cwd()
+        engine = PropagationEngine(self.db)
+        try:
+            os.chdir(self.repo)
+            return engine.generate_patches(ChangeSpec(
+                change_type=ChangeType.RENAME_FIELD, target_symbol_id=self.target,
+                old_name="level", new_name="priority"))
+        finally:
+            os.chdir(cwd)
+            engine.close()
+
+    def _restore_fixture_tree(self):
+        # Only this test's disposable repository is reset; restore index stages and sparse flags too.
+        _git(self.repo, "reset", "--hard", MANY_HEAD)
+        _git(self.repo, "sparse-checkout", "disable")
+        _git(self.repo, "clean", "-fd")
+
+    def _make_unscannable(self, relative, kind):
+        path = self.repo / relative
+        if kind == "symlink":
+            path.write_text("outside.py\n", encoding="utf-8")
+            blob = _git(self.repo, "hash-object", "-w", "--", relative)
+            _git(self.repo, "-c", "core.symlinks=false", "update-index", "--add", "--cacheinfo",
+                 f"120000,{blob},{relative}")
+            self.assertFalse(path.is_symlink())  # Git's symlink mode also applies to regular-file checkouts.
+        elif kind == "submodule":
+            path.unlink()
+            path.mkdir()
+            _git(self.repo, "update-index", "--add", "--cacheinfo", f"160000,{MANY_HEAD},{relative}")
+        elif kind == "deleted":
+            path.unlink()
+        elif kind == "sparse":
+            _git(self.repo, "commit", "--allow-empty", "-qm", "sparse fixture")
+            _git(self.repo, "sparse-checkout", "set", "--no-cone", "/*", f"!/{relative}")
+            self.assertFalse(path.exists())
+            self.assertTrue(_git(self.repo, "ls-files", "-v", "--", relative).startswith("S "))
+        elif kind == "skip-worktree":
+            _git(self.repo, "update-index", "--skip-worktree", "--", relative)
+            self.assertTrue(path.is_file())
+            self.assertTrue(_git(self.repo, "ls-files", "-v", "--", relative).startswith("S "))
+        elif kind == "conflict":
+            blob = _git(self.repo, "hash-object", "-w", "--", relative)
+            _git(self.repo, "update-index", "--force-remove", "--", relative)
+            result = subprocess.run(
+                ["git", "-c", "core.fsmonitor=false", "update-index", "--index-info"], cwd=self.repo,
+                input="".join(f"100644 {blob} {stage}\t{relative}\n" for stage in (1, 2, 3)),
+                env=_env(), capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(_git(self.repo, "ls-files", "--unmerged", "--", relative).splitlines()), 3)
+        elif kind == "binary":
+            path.write_bytes(b"\0")
+        elif kind == "non-utf8":
+            path.write_bytes(b"\xff")
+        else:
+            raise AssertionError(f"unknown fixture state {kind}")
+
     def test_a_tracked_read_missing_from_the_graph_refuses(self):
         reader = self._track("src/reader.py", "def read(hub: Hub):\n    return hub.level\n")
         before = reader.read_bytes()
@@ -343,26 +408,64 @@ class RenameCoverageTests(unittest.TestCase):
                     reader.write_text("# cleared for the next case\n", encoding="utf-8")
                     hub.write_text(original, encoding="utf-8")
 
-    def test_git_index_links_and_submodules_refuse_even_without_filesystem_symlinks(self):
-        relative = "linked/reader.py"
-        reader = self._track(relative, "../outside.py\n")
-        blob = _git(self.repo, "hash-object", "-w", "--", relative)
-        _git(self.repo, "-c", "core.symlinks=false", "update-index", "--add", "--cacheinfo",
-             f"120000,{blob},{relative}")
-        with self.subTest(mode="120000"):
-            self.assertFalse(reader.is_symlink(), "the checkout deliberately materializes a regular file")
-            result, out = self._rename()
-            self._refused(result, out, relative)
-        _git(self.repo, "rm", "--cached", "--force", "--", relative)
-        reader.unlink()
+    def test_unrelated_unscannable_entries_warn_without_changing_the_rename(self):
+        result, out = self._rename()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        expected = json.loads(out.read_text())["patches"]
+        for kind in ("symlink", "submodule", "deleted", "sparse", "skip-worktree", "conflict"):
+            with self.subTest(kind=kind):
+                relative = "docs/unrelated.txt"
+                self._track(relative, "unrelated documentation\n")
+                try:
+                    self._make_unscannable(relative, kind)
+                    result, out = self._rename()
+                    self._same_patches_with_warning(result, out, relative, expected)
+                finally:
+                    self._restore_fixture_tree()
 
-        relative = "vendor/child"
-        (self.repo / relative).mkdir(parents=True)
-        commit = _git(self.repo, "rev-parse", "HEAD")
-        _git(self.repo, "update-index", "--add", "--cacheinfo", f"160000,{commit},{relative}")
-        with self.subTest(mode="160000"):
-            result, out = self._rename()
-            self._refused(result, out, relative)
+    def test_source_edit_and_planned_paths_still_refuse_unscannable_entries(self):
+        # Hub is both the source and the proposed edit. The real call graph plans callers.py,
+        # which contains no level attribute and therefore contributes no generated patch.
+        for relative in ("src/hub.py", "src/callers.py"):
+            for kind in ("symlink", "submodule", "deleted", "sparse", "skip-worktree", "conflict",
+                         "binary", "non-utf8"):
+                with self.subTest(path=relative, kind=kind):
+                    try:
+                        self._make_unscannable(relative, kind)
+                        result, out = self._rename()
+                        self._refused(result, out, relative)
+                    finally:
+                        self._restore_fixture_tree()
+
+    def test_unreadable_unrelated_entries_warn_but_required_files_refuse(self):
+        self._track("docs/unreadable.txt", "unrelated documentation\n")
+        expected = [patch.to_dict() for patch in self._generate_in_repo().patches]
+        original_open = Path.open
+        original_builtin_open = builtins.open
+        for relative in ("docs/unreadable.txt", "src/hub.py", "src/callers.py"):
+            blocked = (self.repo / relative).resolve()
+
+            def unreadable(path, *args, **kwargs):
+                if path.resolve() == blocked:
+                    raise PermissionError("fixture read denied")
+                return original_open(path, *args, **kwargs)
+
+            def builtin_unreadable(file, *args, **kwargs):
+                if isinstance(file, (str, bytes, os.PathLike)) and Path(os.fsdecode(file)).resolve() == blocked:
+                    raise PermissionError("fixture read denied")
+                return original_builtin_open(file, *args, **kwargs)
+
+            with self.subTest(path=relative), mock.patch.object(Path, "open", unreadable), \
+                    mock.patch.object(builtins, "open", builtin_unreadable):
+                patches = self._generate_in_repo()
+                if relative.startswith("docs/"):
+                    self.assertEqual(patches.errors, [])
+                    self.assertEqual([patch.to_dict() for patch in patches.patches], expected)
+                    self.assertIn(f"not scanned {relative}", "\n".join(patches.warnings))
+                else:
+                    self.assertTrue(patches.has_errors)
+                    self.assertEqual(patches.patches, [])
+                    self.assertIn(relative, "\n".join(patches.errors))
 
     def test_an_explicit_stored_mapping_propagates_but_a_shared_name_does_not(self):
         self.repo = self.tmp / "orders"
@@ -406,6 +509,7 @@ class RenameCoverageTests(unittest.TestCase):
 
     def test_a_symlinked_parent_cannot_read_outside_the_repository(self):
         reader = self._track("linked/reader.py", "# inside the repository\n")
+        expected = [patch.to_dict() for patch in self._generate_in_repo().patches]
         outside = self.tmp / "outside"
         outside.mkdir()
         (outside / "reader.py").write_text("return hub.level\n", encoding="utf-8")
@@ -435,34 +539,56 @@ class RenameCoverageTests(unittest.TestCase):
 
         original_open = Path.open
         original_builtin_open = builtins.open
+        original_run = subprocess.run
+        attempted_outside = []
+
+        def reject_outside(path, via):
+            if path.resolve().is_relative_to(outside.resolve()):
+                attempted_outside.append(via)
+                raise AssertionError(f"coverage attempted an outside read through {via}")
 
         def inside_only(path, *args, **kwargs):
-            self.assertFalse(path.resolve().is_relative_to(outside.resolve()),
-                             "coverage read outside the repository")
+            reject_outside(path, "Path.open")
             return original_open(path, *args, **kwargs)
 
         def builtin_inside_only(file, *args, **kwargs):
             if isinstance(file, (str, bytes, os.PathLike)):
-                self.assertFalse(Path(os.fsdecode(file)).resolve().is_relative_to(outside.resolve()),
-                                 "coverage read outside the repository through builtins.open")
+                reject_outside(Path(os.fsdecode(file)), "builtins.open")
             return original_builtin_open(file, *args, **kwargs)
 
-        cwd = Path.cwd()
-        engine = PropagationEngine(self.db)
-        try:
-            os.chdir(self.repo)
-            resolution = mock.patch.object(Path, "resolve", external_reader) if simulated_link else nullcontext()
-            with resolution, mock.patch.object(Path, "open", inside_only), \
-                    mock.patch.object(builtins, "open", builtin_inside_only):
-                patches = engine.generate_patches(ChangeSpec(
-                    change_type=ChangeType.RENAME_FIELD, target_symbol_id=self.target,
-                    old_name="level", new_name="priority"))
-        finally:
-            os.chdir(cwd)
-            engine.close()
-        self.assertTrue(patches.has_errors)
-        self.assertEqual(patches.patches, [])
-        self.assertIn("linked/reader.py", "\n".join(patches.errors))
+        def bounded_git_read(args, *positional, **kwargs):
+            if args[0] == "git" and "grep" in args:
+                paths = args[args.index("--") + 1:] if "--" in args else []
+                if not paths:
+                    attempted_outside.append("unrestricted git grep")
+                    raise AssertionError("Git grep must exclude the unrelated symlinked path")
+                for path in paths:
+                    reject_outside(Path(path.removeprefix(":(literal)")), "git grep")
+            return original_run(args, *positional, **kwargs)
+
+        for required in (False, True):
+            with self.subTest(required=required):
+                if required:
+                    # Real translated caller rows make this path planned without adding graph JSON.
+                    with closing(sqlite3.connect(self.db)) as conn, conn:
+                        conn.execute("UPDATE symbols SET file_path = 'linked/reader.py' "
+                                     "WHERE file_path = 'src/callers.py'")
+                attempted_outside.clear()
+                resolution = mock.patch.object(Path, "resolve", external_reader) if simulated_link else nullcontext()
+                with resolution, mock.patch.object(Path, "open", inside_only), \
+                        mock.patch.object(builtins, "open", builtin_inside_only), \
+                        mock.patch.object(subprocess, "run", bounded_git_read):
+                    patches = self._generate_in_repo()
+                # The generator catches read errors: a mock assertion alone would be swallowed.
+                self.assertEqual(attempted_outside, [], "nothing outside the repo may even be opened")
+                if required:
+                    self.assertTrue(patches.has_errors)
+                    self.assertEqual(patches.patches, [])
+                    self.assertIn("linked/reader.py", "\n".join(patches.errors))
+                else:
+                    self.assertEqual(patches.errors, [])
+                    self.assertEqual([patch.to_dict() for patch in patches.patches], expected)
+                    self.assertIn("not scanned linked/reader.py", "\n".join(patches.warnings))
 
 
 if __name__ == "__main__":
