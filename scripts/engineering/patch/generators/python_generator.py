@@ -9,7 +9,9 @@ Generates patches for Python files including:
 """
 
 import ast
+import io
 import re
+import tokenize
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 import logging
@@ -212,82 +214,72 @@ class PythonGenerator(BaseGenerator):
         old_name_py = self._camel_to_snake(old_name)
         new_name_py = self._camel_to_snake(new_name)
 
-        physical_lines = self.source_lines(file_content)
+        physical_lines, line_offsets = self.source_layout(file_content)
         lines = [line.rstrip("\r\n") for line in physical_lines]
-        line_offsets, offset = [], 0
-        for line in physical_lines:
-            line_offsets.append(offset)
-            offset += len(line)
         tree = ast.parse(file_content.removeprefix("\ufeff"))
-        protected = self.type_subscripts(tree) | set(self._annotation_expressions(tree))
-
-        def source_offset(line_number, column):
-            text = physical_lines[line_number - 1]
-            bom = int(line_number == 1 and text.startswith("\ufeff"))
-            return (line_offsets[line_number - 1] + bom
-                    + len(text[bom:].encode("utf-8")[:column].decode("utf-8")))
-
-        protected_ranges = [
-            (source_offset(node.lineno, node.col_offset),
-             source_offset(node.end_lineno, node.end_col_offset))
-            for node in protected
-        ]
+        type_subscripts = self.type_subscripts(tree)
         file_path = symbol.get("file_path", "")
 
         # Try both the original name and the snake_case version for matching
         # (source might already be snake_case or camelCase)
         old_names = list(dict.fromkeys([old_name_py, old_name]))  # dedupe, prefer snake
         target_name = new_name_py
+        declarations, keys, attributes = set(), set(), {}
+        for node in ast.walk(tree):
+            if ((isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id in old_names)
+                    or (isinstance(node, (ast.arg, ast.keyword)) and node.arg in old_names)):
+                declarations.add(self.source_range(node, physical_lines, line_offsets)[0])
+            elif isinstance(node, ast.Attribute) and node.attr in old_names:
+                end = self.source_range(node, physical_lines, line_offsets)[1]
+                start = end - len(node.attr)
+                if file_content[start:end] != node.attr:
+                    raise ValueError(f"Rename refused: cannot locate Python attribute at {file_path}:{node.end_lineno}")
+                # Keep the existing edit boundary: trivia between dot and field is
+                # covered by the refusal guard, rather than newly made editable.
+                if file_content[start - 1:start] != ".":
+                    continue
+                attributes.setdefault((node.end_lineno, node.attr), []).append(
+                    (start - line_offsets[node.end_lineno - 1], end - line_offsets[node.end_lineno - 1]))
+            elif (isinstance(node, ast.Subscript) and node not in type_subscripts
+                    and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str)
+                    and node.slice.value in old_names):
+                keys.add(self.source_range(node.slice, physical_lines, line_offsets))
 
+        documentation = self._documentation_rename_spans(file_content, tree, scope_lines, old_names)
         for i, line in enumerate(lines):
             if i + 1 not in scope_lines:
                 continue
-            modified = False
-            new_line = line
+            edits = list(documentation.get(i + 1, []))
 
             for oname in old_names:
                 # Field declaration: old_name = ... or old_name: ...
-                if re.match(rf"^\s+{re.escape(oname)}\s*[:=]", new_line):
-                    new_line = re.sub(
-                        rf"^(\s+){re.escape(oname)}(\s*[:=])",
-                        rf"\1{target_name}\2",
-                        new_line,
-                    )
-                    modified = True
+                declaration = re.match(rf"^(\s+)({re.escape(oname)})(\s*[:=])", line)
+                if declaration and line_offsets[i] + declaration.start(2) in declarations:
+                    edits.append(declaration.span(2))
                     break
 
-                # Attribute access: self.old_name
-                if f"self.{oname}" in new_line:
-                    new_line = new_line.replace(f"self.{oname}", f"self.{target_name}")
-                    modified = True
-                    break
-
-                # Bare word-boundary match (dot access like order.status)
-                if re.search(rf"\.{re.escape(oname)}\b", new_line):
-                    new_line = re.sub(rf"\.{re.escape(oname)}\b", f".{target_name}", new_line)
-                    modified = True
+                # AST attribute spans include f-string expressions, never literal text.
+                spans = attributes.get((i + 1, oname), [])
+                if spans:
+                    edits.extend(spans)
                     break
 
                 # Keep annotation/type strings, including on lines with runtime keys.
-                if f'["{oname}"]' in new_line or f"['{oname}']" in new_line:
-                    def replace_key(match):
-                        start = line_offsets[i] + match.start()
-                        end = line_offsets[i] + match.end()
-                        if any(left <= start and end <= right for left, right in protected_ranges):
-                            return match.group()
-                        quote = match.group("quote")
-                        return f"[{quote}{target_name}{quote}]"
+                key_edits = [
+                    (match.start() + 2, match.end() - 2)
+                    for match in re.finditer(rf"\[(?P<quote>['\"]){re.escape(oname)}(?P=quote)\]", line)
+                    if (line_offsets[i] + match.start() + 1, line_offsets[i] + match.end() - 1) in keys
+                ]
+                if key_edits and oname != target_name:
+                    edits.extend(key_edits)
+                    break
 
-                    replaced = re.sub(
-                        rf"\[(?P<quote>['\"]){re.escape(oname)}(?P=quote)\]",
-                        replace_key, new_line,
-                    )
-                    if replaced != new_line:
-                        new_line = replaced
-                        modified = True
-                        break
-
-            if modified:
+            # Every span refers to the original line. A longer code replacement must
+            # not shift a trailing comment or another documentation/code replacement.
+            new_line = line
+            for start, end in sorted(set(edits), reverse=True):
+                new_line = new_line[:start] + target_name + new_line[end:]
+            if new_line != line:
                 patches.append(Patch(
                     file_path=file_path,
                     line_start=i + 1,
@@ -302,9 +294,73 @@ class PythonGenerator(BaseGenerator):
         return patches
 
     @staticmethod
+    def _documentation_rename_spans(file_content, tree, scope_lines, old_names):
+        """Original character spans for scoped comments and class/method docstrings."""
+        pattern = re.compile(r"\.(?P<field>" + "|".join(re.escape(name) for name in old_names) + r")(?![\w$])")
+        edits = {}
+
+        def add_matches(line_number, text, column):
+            if line_number in scope_lines:
+                edits.setdefault(line_number, []).extend(
+                    (column + match.start("field"), column + match.end("field"))
+                    for match in pattern.finditer(text)
+                )
+
+        # Token columns count characters. Normalize only the tokenizer's view so CRLF,
+        # lone CR and BOM input retain the original physical lines and source columns.
+        source = file_content.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+        try:
+            for token in tokenize.generate_tokens(io.StringIO(source).readline):
+                if token.type == tokenize.COMMENT:
+                    row, column = token.start
+                    column += int(row == 1 and file_content.startswith("\ufeff"))
+                    add_matches(row, token.string, column)
+        except tokenize.TokenError as error:
+            raise ValueError(f"Rename refused: cannot tokenize Python comments ({error})") from error
+
+        lines, offsets = PythonGenerator.source_layout(file_content)
+        for owner in ast.walk(tree):
+            if not isinstance(owner, ast.ClassDef):
+                continue
+            declarations = [owner] + [node for node in owner.body
+                                      if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            for declaration in declarations:
+                first = declaration.body[0] if declaration.body else None
+                if not (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+                        and isinstance(first.value.value, str)):
+                    continue
+                docstring = first.value
+                start, end = PythonGenerator.source_range(docstring, lines, offsets)
+                for row in range(docstring.lineno, docstring.end_lineno + 1):
+                    line = lines[row - 1].rstrip("\r\n")
+                    left = max(0, start - offsets[row - 1])
+                    right = min(len(line), end - offsets[row - 1])
+                    add_matches(row, line[left:right], left)
+        return edits
+
+    @staticmethod
     def source_lines(file_content: str) -> List[str]:
         """Physical Python lines, retaining CRLF/CR/LF and ignoring Unicode separators."""
         return re.split(r"(?<=\n)|(?<=\r)(?!\n)", file_content)
+
+    @staticmethod
+    def source_layout(file_content: str):
+        lines = PythonGenerator.source_lines(file_content)
+        offsets, offset = [], 0
+        for line in lines:
+            offsets.append(offset)
+            offset += len(line)
+        return lines, offsets
+
+    @staticmethod
+    def source_range(node, lines, offsets):
+        """Convert AST UTF-8 columns to source characters, retaining BOM and line endings."""
+        def position(line_number, column):
+            text = lines[line_number - 1]
+            bom = int(line_number == 1 and text.startswith("\ufeff"))
+            return offsets[line_number - 1] + bom + len(text[bom:].encode("utf-8")[:column].decode("utf-8"))
+
+        return position(node.lineno, node.col_offset), position(node.end_lineno, node.end_col_offset)
 
     @staticmethod
     def _annotation_expressions(tree) -> List[ast.AST]:
@@ -314,6 +370,13 @@ class PythonGenerator(BaseGenerator):
                 expressions.append(node.annotation)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns is not None:
                 expressions.append(node.returns)
+            elif isinstance(node, getattr(ast, "TypeAlias", ())):
+                expressions.append(node.value)
+            elif type(node).__name__ in {"TypeVar", "ParamSpec", "TypeVarTuple"}:
+                for attribute in ("bound", "default_value"):
+                    expression = getattr(node, attribute, None)
+                    if expression is not None:
+                        expressions.append(expression)
         return expressions
 
     @staticmethod
