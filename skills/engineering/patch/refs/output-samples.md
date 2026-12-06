@@ -142,18 +142,25 @@ patch.py remove "Entity.java::Entity" --field oldField --verbose   # preview
 
 Rename requires sources tracked in one Git repository. Only stored relationships connect types;
 matching names alone do not authorize editing a different type. Before returning patches, rename
-checks the proposed result for old dot-attribute reads in tracked text, including files absent
-from the graph, common snake/camel/Pascal spellings and get/set/is accessor names. Comments and
-line continuations between the dot and name do not hide a read. An unresolved read is reported
-as `file:line`; the command exits nonzero with zero patches and applies nothing. A new output
+checks the proposed result for old dot-attribute reads in Git-classified tracked text, including
+common snake/camel/Pascal spellings and get/set/is accessor names. A file is related when the
+graph plan reaches it or it names the target class, including an import. An uncovered read in
+a related file refuses the rename; other matches become named `file:line` warnings for manual
+review and do not authorize edits. Python class/function edits stay within the declaration
+identified by its name and indexed start line, excluding nested classes. Own-instance reads in
+unselected independent classes also warn. Uncertain receivers and inheritance are not inferred.
+
+Comments and line continuations between the dot and name do not hide a read. A refusal exits
+nonzero with zero patches and applies nothing. A new output
 path is left absent. If the requested output already exists, it and its manifest are replaced
 with an error record containing zero patches; `apply` rejects that record, including in dry-run.
 
-This check is conservative: an old attribute token in a comment, string, or unrelated type may
-require a manual rename. It does not establish type identity or analyze dynamically computed
-attribute names. UTF-8 and BOM-marked UTF-16/UTF-32 text are checked; undecodable text refuses.
-Tracked binary assets are excluded; binary data in supported source files refuses. Unreadable
-files, unresolved index conflicts, tracked symlinks and submodules also refuse. The scan expects
+The relevance check is conservative and does not establish type identity or analyze dynamically
+computed names. Review warnings before applying: unlinked matches and undecodable text were not
+verified. Git's binary classification, including `.gitattributes`, selects the text to check;
+detected binary assets are excluded. UTF-8 and BOM-marked UTF-16/UTF-32 are checked when classified
+as text. Undecodable text warns; a binary rename target or proposed edit refuses. Unreadable
+paths, unresolved index conflicts, tracked symlinks and submodules also refuse. The scan expects
 a stable checkout; it does not lock files against concurrent edits or filesystem replacement.
 
 ## apply — workflow & patches-file schema

@@ -84,7 +84,7 @@ class RenameCoverageTests(unittest.TestCase):
         self.assertFalse((out.parent / "manifest.json").exists())
 
     def test_a_tracked_read_missing_from_the_graph_refuses(self):
-        reader = self._track("src/reader.py", "def read(hub):\n    return hub.level\n")
+        reader = self._track("src/reader.py", "def read(hub: Hub):\n    return hub.level\n")
         before = reader.read_bytes()
         plan = self._run("plan", self.target, "--change", "rename_field", "--json")
         self.assertEqual(plan.returncode, 0, plan.stderr)
@@ -111,9 +111,9 @@ class RenameCoverageTests(unittest.TestCase):
         hub.write_text(hub.read_text().replace("self.level", "self.field_level"), encoding="utf-8")
         reader = self._track(
             "src/reader.py",
-            "def read(hub):\n    return (hub.field_level_extra, hub.field_level2, hub.field_levelé)\n",
+            "def read(hub: Hub):\n    return (hub.field_level_extra, hub.field_level2, hub.field_levelé)\n",
         )
-        self._track("src/reader.ts", "const longer = hub.fieldLevel$extra;\n")
+        self._track("src/reader.ts", "const hub: Hub = source; const longer = hub.fieldLevel$extra;\n")
         result, out = self._rename("fieldLevel")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         patches = json.loads(out.read_text())["patches"]
@@ -128,18 +128,19 @@ class RenameCoverageTests(unittest.TestCase):
         self.assertNotIn("src/reader.ts:", result.stdout)
 
     def test_missing_or_nontext_supported_source_refuses(self):
-        for state, content in (("missing", None), ("non-utf8", b"\xff"), ("binary", b"\0")):
+        source = self.repo / "src/hub.py"
+        before = source.read_bytes()
+        for state, content in (("missing", None), ("binary", b"\0")):
             with self.subTest(state=state):
-                source = self._track("src/unreadable.py", "# tracked source\n")
-                if content is None:
-                    source.unlink()
-                else:
-                    source.write_bytes(content)
-
-                result, out = self._rename()
-
-                self._refused(result, out, "src/unreadable.py")
-                self.assertIn("self.level = level", (self.repo / "src/hub.py").read_text())
+                try:
+                    if content is None:
+                        source.unlink()
+                    else:
+                        source.write_bytes(content)
+                    result, out = self._rename()
+                    self._refused(result, out, "src/hub.py")
+                finally:
+                    source.write_bytes(before)
 
     def test_a_tracked_binary_database_asset_does_not_block_complete_coverage(self):
         asset = self.repo / "cache.sqlite"
@@ -156,8 +157,56 @@ class RenameCoverageTests(unittest.TestCase):
         self.assertIn("self.priority = level", patches[0]["new"])
         self.assertEqual(asset.read_bytes(), before)
 
-    def test_non_utf8_python_windows_and_unknown_text_refuse(self):
-        # A real binary asset remains harmless while undecodable text cannot be assumed irrelevant.
+    def test_an_unrelated_sensor_status_warns_without_blocking_the_hub_rename(self):
+        hub = self.repo / "src/hub.py"
+        hub.write_text(hub.read_text().replace("self.level", "self.status"), encoding="utf-8")
+        sensor = self._track(
+            "src/sensor.py", "class Sensor:\n    status: str\n\n    def read(self):\n        return self.status\n")
+        before = sensor.read_bytes()
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-qm", "add an unrelated sensor")
+
+        result, out = self._rename("status", "provider_status")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        saved = json.loads(out.read_text())
+        self.assertEqual({p["file"] for p in saved["patches"]}, {"src/hub.py"})
+        self.assertIn("WARNINGS:", result.stdout)
+        self.assertIn("src/sensor.py:5", "\n".join(saved["warnings"]))
+        applied = self._run("apply", str(out), input_text="y\n")
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        self.assertIn("self.provider_status = level", hub.read_text())
+        self.assertEqual(sensor.read_bytes(), before)
+
+    def test_a_valid_nul_free_pdf_asset_does_not_block_the_rename(self):
+        # Minimal PDF writer: three real indirect objects, measured byte offsets, xref and trailer.
+        # The binary header uses high bytes but no NUL, matching the coordinator's R-B reproduction.
+        data = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"
+        objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>",
+        ]
+        offsets = []
+        for number, obj in enumerate(objects, 1):
+            offsets.append(len(data))
+            data += f"{number} 0 obj\n".encode() + obj + b"\nendobj\n"
+        xref = len(data)
+        data += b"xref\n0 4\n0000000000 65535 f \n"
+        for offset in offsets:
+            data += f"{offset:010d} 00000 n \n".encode()
+        data += f"trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+        asset = self._track("docs/manual.pdf", data)
+        self.assertNotIn(b"\0", data)
+
+        result, out = self._rename()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual({p["file"] for p in json.loads(out.read_text())["patches"]}, {"src/hub.py"})
+        self.assertEqual(asset.read_bytes(), data)
+
+    def test_non_utf8_python_windows_and_unknown_text_warn_and_proceed(self):
+        # Undecodable files Git treats as text are named uncertainties, not rename blockers.
         asset = self.repo / "cache.sqlite"
         with closing(sqlite3.connect(asset)) as conn, conn:
             conn.execute("CREATE TABLE cache (key TEXT PRIMARY KEY, value TEXT)")
@@ -165,14 +214,19 @@ class RenameCoverageTests(unittest.TestCase):
         result, _ = self._rename()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for relative, content in (
-            ("src/reader.pyw", b"# coding: cp1252\n# caf\xe9\ndef read(hub):\n    return hub.level\n"),
-            ("src/reader.custom", b"# caf\xe9\nhub.level\n"),
+            ("src/reader.pyw", b"# coding: cp1252\n# caf\xe9\ndef read(hub: Hub):\n    return hub.level\n"),
+            ("src/reader.custom", b"# Hub caf\xe9\nhub.level\n"),
+            ("src/reader.py", b"# Hub \xff\nhub.level\n"),
         ):
             with self.subTest(path=relative):
                 reader = self._track(relative, content)
                 try:
                     result, out = self._rename()
-                    self._refused(result, out, relative)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    saved = json.loads(out.read_text())
+                    self.assertEqual({p["file"] for p in saved["patches"]}, {"src/hub.py"})
+                    self.assertIn("WARNINGS:", result.stdout)
+                    self.assertIn(relative, "\n".join(saved["warnings"]))
                     self.assertEqual(reader.read_bytes(), content)
                 finally:
                     reader.write_text("# cleared for the next case\n", encoding="utf-8")
@@ -183,8 +237,8 @@ class RenameCoverageTests(unittest.TestCase):
         hub = self.repo / "src/hub.py"
         original = hub.read_text()
         for relative, content, field_line in (
-            ("src/reader.ts", "const value = hub./* explanation\n */level;\n", 2),
-            ("src/reader.py", "def read(hub):\n    return hub.\\\n        level\n", 3),
+            ("src/reader.ts", "const hub: Hub = source; const value = hub./* explanation\n */level;\n", 2),
+            ("src/reader.py", "def read(hub: Hub):\n    return hub.\\\n        level\n", 3),
             ("src/hub.py", original + "        return self.\\\n            level\n", 5),
         ):
             with self.subTest(path=relative):
@@ -203,7 +257,7 @@ class RenameCoverageTests(unittest.TestCase):
         self.assertTrue(json.loads(out.read_text())["patches"])
         manifest = out.parent / "manifest.json"
         self.assertFalse(json.loads(manifest.read_text())["has_errors"])
-        self._track("src/reader.py", "def read(hub):\n    return hub.level\n")
+        self._track("src/reader.py", "def read(hub: Hub):\n    return hub.level\n")
         _git(self.repo, "commit", "-qm", "add a field reader")
         before = {relative: (self.repo / relative).read_bytes()
                   for relative in ("src/hub.py", "src/reader.py")}
@@ -230,10 +284,13 @@ class RenameCoverageTests(unittest.TestCase):
         self.assertEqual({relative: (self.repo / relative).read_bytes() for relative in before}, before)
 
     def test_bom_text_and_late_nul_source_cannot_escape_coverage(self):
+        self._track(".gitattributes", "src/reader.custom diff\n")
+        hub = self.repo / "src/hub.py"
+        original = hub.read_bytes()
         for label, relative, content in (
-            ("utf16", "src/reader.custom", "hub.level\n".encode("utf-16")),
-            ("utf32", "src/reader.custom", "hub.level\n".encode("utf-32")),
-            ("late-nul", "src/reader.py", b"#" + b"x" * 8192 + b"\0\n"),
+            ("utf16", "src/reader.custom", "hub = Hub(); hub.level\n".encode("utf-16")),
+            ("utf32", "src/reader.custom", "hub = Hub(); hub.level\n".encode("utf-32")),
+            ("late-nul", "src/hub.py", original + b"#" + b"x" * 8192 + b"\0\n"),
         ):
             with self.subTest(encoding=label):
                 reader = self._track(relative, content)
@@ -242,7 +299,7 @@ class RenameCoverageTests(unittest.TestCase):
                     self._refused(result, out, relative)
                     self.assertEqual(reader.read_bytes(), content)
                 finally:
-                    reader.write_text("# cleared for the next case\n", encoding="utf-8")
+                    reader.write_bytes(original if reader == hub else b"# cleared for the next case\n")
 
     def test_equivalent_absolute_paths_and_repository_whitespace_remain_supported(self):
         # Windows filesystem APIs discard trailing spaces; Unicode and internal spaces remain
@@ -267,13 +324,13 @@ class RenameCoverageTests(unittest.TestCase):
         hub = self.repo / "src/hub.py"
         original = hub.read_text()
         for old, source_field, relative, read in (
-            ("fieldLevel", "field_level", "templates/reader.j2", "{{ hub.field_level }}"),
-            ("fieldLevel", "field_level", "reader", "hub.field_level"),
-            ("field_level", "field_level", "src/reader.ts", "const value = hub.fieldLevel;"),
-            ("field_level", "field_level", "src/reader.cs", "var value = hub.FieldLevel;"),
-            ("level", "level", "src/reader.java", "hub.getLevel();"),
-            ("level", "level", "src/reader.java", "hub.setLevel(1);"),
-            ("level", "level", "src/reader.java", "hub.isLevel();"),
+            ("fieldLevel", "field_level", "templates/reader.j2", "{% set hub = Hub() %} {{ hub.field_level }}"),
+            ("fieldLevel", "field_level", "reader", "hub = Hub(); hub.field_level"),
+            ("field_level", "field_level", "src/reader.ts", "const hub: Hub = source; const value = hub.fieldLevel;"),
+            ("field_level", "field_level", "src/reader.cs", "Hub hub = source; var value = hub.FieldLevel;"),
+            ("level", "level", "src/reader.java", "Hub hub = source; hub.getLevel();"),
+            ("level", "level", "src/reader.java", "Hub hub = source; hub.setLevel(1);"),
+            ("level", "level", "src/reader.java", "Hub hub = source; hub.isLevel();"),
         ):
             with self.subTest(old=old, read=read):
                 hub.write_text(original.replace("self.level", f"self.{source_field}"), encoding="utf-8")

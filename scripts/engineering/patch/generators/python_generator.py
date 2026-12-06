@@ -8,6 +8,7 @@ Generates patches for Python files including:
 - FastAPI/Flask endpoints
 """
 
+import ast
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -199,7 +200,7 @@ class PythonGenerator(BaseGenerator):
         symbol: Dict[str, Any],
         file_content: str,
     ) -> List[Patch]:
-        """Rename a field across the file, converting to snake_case."""
+        """Rename a field within the affected symbol, converting to snake_case."""
         patches = []
         old_name = change_spec.old_name
         new_name = change_spec.new_name
@@ -264,7 +265,51 @@ class PythonGenerator(BaseGenerator):
                     confidence="high" if "self." in line else "medium",
                 ))
 
-        return patches
+        if not patches:
+            return patches
+        scope_lines = self.rename_scope_lines(symbol, file_content)
+        return [patch for patch in patches if patch.line_start in scope_lines]
+
+    @staticmethod
+    def rename_scope_lines(symbol: Dict[str, Any], file_content: str) -> Set[int]:
+        """Resolve 1-based rename lines without entering unrelated Python classes.
+
+        Estate records the declaration's name and start line; together they distinguish
+        duplicate and nested declarations. Current AST boundaries keep added sibling
+        classes outside the target even when the stored end line is stale. Legacy
+        symbols without a start line must still name exactly one declaration.
+        """
+        symbol_type = symbol.get("type")
+        if symbol_type in {"class", "entity", "model", "orm_model", "dataclass"}:
+            node_types = (ast.ClassDef,)
+            kind = "class"
+        elif symbol_type in {"function", "method", "constructor"}:
+            node_types = (ast.FunctionDef, ast.AsyncFunctionDef)
+            kind = "function"
+        else:
+            return set(range(1, len(file_content.split("\n")) + 1))
+
+        tree = ast.parse(file_content)
+        start = symbol.get("line_start")
+        candidates = [
+            node for node in ast.walk(tree)
+            if isinstance(node, node_types) and node.name == symbol.get("name")
+            and (not start or node.lineno == start)
+        ]
+        if len(candidates) != 1:
+            location = f" at line {start}" if start else ""
+            raise ValueError(
+                f"Rename refused: {symbol.get('id', symbol.get('name'))} does not identify "
+                f"a unique Python {kind}{location}; refresh the graph"
+            )
+        target = candidates[0]
+        scope_lines = set(range(target.lineno, target.end_lineno + 1))
+        for node in ast.walk(target):
+            if isinstance(node, ast.ClassDef) and node is not target:
+                # A nested class owns its own fields, including its method bodies.
+                first = min([node.lineno] + [item.lineno for item in node.decorator_list])
+                scope_lines.difference_update(range(first, node.end_lineno + 1))
+        return scope_lines
 
     def _modify_field(
         self,

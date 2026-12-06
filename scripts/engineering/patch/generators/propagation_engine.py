@@ -14,6 +14,7 @@ automatically propagating changes across all affected code.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -301,8 +302,8 @@ class PropagationEngine:
     def _rename_coverage_errors(self, patch_set: PatchSet, plan: PropagationPlan) -> List[str]:
         """Refuse unresolved attribute reads outside (or left inside) the graph's patch set.
 
-        Same-spelling reads may belong to another type. They are reasons to refuse an
-        uncertain rename, never evidence that we should rewrite another file.
+        Refuse related reads; report other same-spelling reads for manual review.
+        A spelling match alone is never evidence that we should rewrite a file.
         """
         old_name = patch_set.change_spec.old_name
         if not old_name:
@@ -342,12 +343,44 @@ class PropagationEngine:
             }
             if source not in tracked or not set(by_file).issubset(tracked):
                 return ["Rename refused: the source and every proposed edit must be tracked in one repository"]
+            planned = {checked_path(path): symbols for path, symbols in plan.by_file().items()}
+            # Validate paths before Git reads them, including symlinked parent directories.
+            for name in names:
+                path = root / name
+                if entries[name] not in {b"100644", b"100755"}:
+                    return [f"Rename refused: cannot verify {name} (tracked symlink or submodule)"]
+                try:
+                    inside = checked_path(path).is_relative_to(root)
+                except OSError as error:
+                    return [f"Rename refused: cannot verify {name} ({error})"]
+                if not inside or not path.is_file():
+                    return [f"Rename refused: cannot verify {name} (not a regular tracked file)"]
+            result = subprocess.run(
+                ["git", "-C", str(root), "grep", "-I", "--null", "-l", "-e", "", "--"],
+                capture_output=True, timeout=30,
+            )
+            if result.returncode not in (0, 1):
+                return ["Rename refused: Git could not classify tracked text files"]
+            text_files = {os.fsdecode(name) for name in result.stdout.split(b"\0") if name}
         except (OSError, subprocess.SubprocessError) as error:
             return [f"Rename refused: cannot enumerate tracked files ({type(error).__name__})"]
 
         errors = []
         applicator = TransactionalApplicator(patch_set.patches)
-        source_extensions = set(GeneratorRegistry.supported_extensions()) | {".pyi", ".pyw"}
+        class_types = {"class", "interface", "struct", "record", "entity", "model", "orm_model", "dataclass"}
+        if plan.source_symbol.type in class_types:
+            class_names = {plan.source_symbol.name}
+        else:
+            # File targets need the same class names on host and scoped seats. Read the
+            # source rather than relying on class nodes being present in the scoped graph.
+            try:
+                source_text = source.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                source_text = ""
+            class_names = set(re.findall(r"\b(?:class|interface|struct|record)\s+([\w$]+)", source_text))
+            if not class_names:
+                class_names = {plan.source_symbol.name, source.stem}
+        class_pattern = re.compile(r"(?<![\w$])(?:" + "|".join(re.escape(n) for n in sorted(class_names)) + r")(?![\w$])")
         snake_name = PythonGenerator()._camel_to_snake(old_name)
         pascal_name = "".join(part[:1].upper() + part[1:] for part in snake_name.split("_"))
         old_names = {old_name, snake_name, pascal_name, pascal_name[:1].lower() + pascal_name[1:]}
@@ -359,20 +392,21 @@ class PropagationEngine:
         for name in names:
             path = root / name
             try:
-                if entries[name] not in {b"100644", b"100755"}:
-                    raise OSError("tracked symlink or submodule cannot be verified")
                 if not checked_path(path).is_relative_to(root) or not path.is_file():
                     raise OSError("not a regular tracked file inside the repository")
-                # Tracked images and databases are not source text; a binary source file is
-                # instead unverifiable, just like an unreadable source file.
+                # Git's binary classification respects .gitattributes, including -diff.
+                # A proposed source/edit must still be readable before it can be applied.
+                if name not in text_files and path != source and path not in by_file:
+                    continue
                 data = path.read_bytes()
                 if data.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
                     content = data.decode("utf-32")
                 elif data.startswith((b"\xff\xfe", b"\xfe\xff")):
                     content = data.decode("utf-16")
                 elif b"\0" in data:
-                    if path.suffix.lower() in source_extensions or path in by_file:
+                    if path == source or path in by_file:
                         raise OSError("source file contains binary data")
+                    patch_set.warnings.append(f"Rename warning: cannot verify NUL-containing text in {name}")
                     continue
                 else:
                     content = data.decode("utf-8-sig")
@@ -380,23 +414,62 @@ class PropagationEngine:
                     raise OSError("source text contains NUL data")
                 if path in by_file:
                     content = applicator._patched_text(str(path), by_file[path])
+                unrelated = set()
+                if path.suffix.lower() in {".py", ".pyi", ".pyw"} and path in planned:
+                    selected_lines = set()
+                    for symbol in planned[path]:
+                        selected_lines.update(PythonGenerator.rename_scope_lines(vars(symbol), content))
+                    unrelated = self._unrelated_python_attributes(content, selected_lines)
             except UnicodeDecodeError:
-                errors.append(f"Rename refused: cannot read source text in {name}")
+                patch_set.warnings.append(f"Rename warning: cannot decode Git-classified text in {name}; review manually")
                 continue
-            except (OSError, SafetyError) as error:
+            except (OSError, SafetyError, ValueError, SyntaxError) as error:
                 errors.append(f"Rename refused: cannot verify {name} ({error})")
                 continue
 
+            related_file = path in planned or class_pattern.search(content) is not None
             line, offset = 1, 0
-            unresolved = set()
+            unresolved, unlinked = set(), set()
             for match in pattern.finditer(content):
                 position = match.start("field")
                 line += content.count("\n", offset, position)
                 offset = position
-                unresolved.add(line)
+                (unresolved if related_file and position not in unrelated else unlinked).add(line)
             for line in sorted(unresolved):
                 errors.append(f"Rename refused: unresolved attribute read at {name}:{line} ({old_name})")
+            for line in sorted(unlinked):
+                patch_set.warnings.append(f"Rename warning: unlinked attribute read at {name}:{line} ({old_name}); review manually")
         return errors
+
+    @staticmethod
+    def _unrelated_python_attributes(content: str, selected_lines: Set[int]) -> Set[int]:
+        """Own-instance reads in unselected, independent classes do not block a rename.
+
+        Leave arbitrary receivers and inheritance uncertain: those still use the normal
+        related-file check. This only recognizes an unrelated class's self/cls attributes.
+        """
+        lines = content.splitlines(keepends=True)
+        starts, offset = [], 0
+        for line in lines:
+            starts.append(offset)
+            offset += len(line)
+        positions = set()
+
+        def visit(node, independent=False):
+            if isinstance(node, ast.ClassDef):
+                independent = node.lineno not in selected_lines and all(
+                    isinstance(base, ast.Name) and base.id == "object" for base in node.bases)
+            if (independent and isinstance(node, ast.Attribute)
+                    and isinstance(node.value, ast.Name) and node.value.id in {"self", "cls"}
+                    and node.end_lineno not in selected_lines):
+                # AST columns count UTF-8 bytes; the regex scans Unicode characters.
+                end = len(lines[node.end_lineno - 1].encode("utf-8")[:node.end_col_offset].decode("utf-8"))
+                positions.add(starts[node.end_lineno - 1] + end - len(node.attr))
+            for child in ast.iter_child_nodes(node):
+                visit(child, independent)
+
+        visit(ast.parse(content))
+        return positions
 
     def propagate(
         self,
