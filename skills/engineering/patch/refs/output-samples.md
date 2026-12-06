@@ -152,7 +152,16 @@ case-sensitively: renaming `status` does not match `"Status"`. Subscripts in ann
 explicitly imported `typing`/`typing_extensions` constructs (including import aliases),
 qualified typing constructs, and builtin `list`/`dict`/`tuple`/`type`/`set` generics are not
 mapping reads. Their annotation/type strings are preserved; runtime defaults and right-hand
-expressions on the same line still receive edits and coverage checks. A file is related
+expressions on the same line still receive edits and coverage checks. Python dot edits use
+actual attribute-name source spans, including attributes inside f-string expressions; dotted
+annotation/type text is never rewritten. Other dotted strings such as `"job.status"` are
+preserved with `Rename warning: preserved dotted string at <path>:<line> (<old_name>); review manually`,
+including multiline strings and f-string literal text. Prose with a space or newline between
+the dot and name does not trigger this warning. A known unresolved static access such as
+`attrgetter("job.status")` still refuses in a related file and warns in an unrelated file.
+Lines already covered by an access diagnostic do not receive a duplicate preserved-string warning.
+Protected type text includes bytes literals and native type-alias/type-parameter annotations
+supported by the current Python runtime. A file is related
 when the graph plan reaches it or it names the target class, including an import. An uncovered read in
 a related file refuses the rename; other matches become named `file:line` warnings for manual
 review and do not authorize edits. Python class/function edits stay within the declaration

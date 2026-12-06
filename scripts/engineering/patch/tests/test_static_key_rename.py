@@ -413,6 +413,313 @@ class StaticKeyRenameTests(unittest.TestCase):
                     self.assertNotEqual(applied.returncode, 0, applied.stdout + applied.stderr)
                     self.assertEqual(self.source.read_bytes(), before)
 
+    def test_dotted_annotation_strings_are_preserved_by_real_apply(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0].replace(
+            'from dataclasses import asdict, dataclass',
+            'from dataclasses import asdict, dataclass; from typing import Literal',
+        )
+        cases = (
+            '    tag: Literal["job.status"]\n',
+            '    tag: Literal["self.status"]\n',
+            '    Kind = Literal["job.status"]\n',
+            '    Kind = Literal["self.status"]\n',
+            '    def typed(self, value: Literal["job.status"]) -> Literal["self.status"]:\n'
+            '        return value\n',
+        )
+        for number, addition in enumerate(cases):
+            with self.subTest(annotation=addition):
+                self._assert_annotation_variant_renames(prefix + addition, f"dotted-type-{number}")
+        for number, (imports, expression) in enumerate((
+            ('from typing import Literal as L', 'L["job.status"]'),
+            ('import typing as t', 't.Literal["job.status"]'),
+        )):
+            with self.subTest(imports=imports):
+                content = prefix.replace('from typing import Literal', imports)
+                self._assert_annotation_variant_renames(
+                    content + f"    Kind = {expression}\n", f"dotted-import-{number}",
+                )
+
+    def _assert_dotted_runtime_is_not_silently_changed(
+        self, content, label, expected, *, allow_refusal=True,
+        expected_runtime_lines=(), forbidden_type_lines=(),
+    ):
+        self.source.write_text(content, encoding="utf-8")
+        self._index_current_source()
+        output = self.tmp / label / "patches.json"
+        output.parent.mkdir()
+        before = self.source.read_bytes()
+        literal_lines = set()
+        for node in ast.walk(ast.parse(content)):
+            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                continue
+            if re.search(r"\.status\b", node.value):
+                # A multiline literal may be diagnosed at its AST start or at the
+                # physical line containing the dotted text; both identify the string.
+                literal_lines.update(range(node.lineno, node.end_lineno + 1))
+        self.assertTrue(literal_lines)
+        result = self._rename(output)
+        self.assertEqual(self.source.read_bytes(), before, "generation cannot mutate source")
+        if result.returncode:
+            self.assertTrue(allow_refusal, result.stdout + result.stderr)
+            self.assertIn("Rename refused", result.stdout + result.stderr)
+            self.assertIn("Patches: 0", result.stdout)
+            self.assertTrue(any(f"src/hub.py:{line}" in result.stdout + result.stderr
+                                for line in literal_lines))
+            self.assertFalse(output.exists())
+            self.assertFalse((output.parent / "manifest.json").exists())
+            for extra in (("--dry-run",), ()):
+                applied = self._cli("apply", str(output), *extra, input_text="y\n")
+                self.assertNotEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+                self.assertEqual(self.source.read_bytes(), before)
+            return
+        saved = json.loads(output.read_text(encoding="utf-8"))
+        self.assertTrue(saved["patches"])
+        self.assertEqual(saved["errors"], [])
+        # Continue through real apply on the red implementation even when its warning
+        # is absent: this captures the actual silent mutation, not just missing wording.
+        with self.subTest(contract="named runtime warning"):
+            warnings = "\n".join(saved["warnings"])
+            if expected_runtime_lines:
+                for line in expected_runtime_lines:
+                    self.assertIn(
+                        f"Rename warning: preserved dotted string at src/hub.py:{line} (status); review manually",
+                        warnings,
+                    )
+            else:
+                self.assertTrue(any(
+                    f"Rename warning: preserved dotted string at src/hub.py:{line} (status); review manually"
+                    in warnings for line in literal_lines
+                ), warnings)
+            for line in forbidden_type_lines:
+                self.assertNotIn(f"src/hub.py:{line} (status)", warnings)
+        manifest = json.loads((output.parent / "manifest.json").read_text(encoding="utf-8"))
+        self.assertFalse(manifest["has_errors"])
+        preview = self._cli("apply", str(output), "--dry-run")
+        self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+        self.assertEqual(self.source.read_bytes(), before)
+        applied = self._cli("apply", str(output), input_text="y\n")
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        with self.subTest(contract="quoted text unchanged after real apply"):
+            self.assertEqual(self.source.read_text(encoding="utf-8"), expected)
+
+    def test_dotted_literal_annotation_and_value_never_silently_change(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0].replace(
+            'from dataclasses import asdict, dataclass',
+            'from dataclasses import asdict, dataclass; from typing import Literal',
+        )
+        cases = (
+            ('    tag: Literal["job.status"] = "job.status"\n', (8,), ()),
+            ('    tag: Literal["self.status"] = "self.status"\n', (8,), ()),
+            # Public #1665 repro uses this type-alias form rather than a direct annotation.
+            # These exact lines are an independent oracle, not production AST helpers:
+            # the authentic prefix is seven lines; only KIND's value on line 9 may warn.
+            ('    Kind = Literal["job.status"]\n    KIND: Kind = "job.status"\n', (9,), (8,)),
+        )
+        self.assertEqual(prefix.count("\n"), 7)
+        for number, (addition, runtime_lines, type_lines) in enumerate(cases):
+            with self.subTest(annotation_and_value=addition):
+                content = prefix + addition
+                expected = content.replace("    status:", "    provider_status:", 1)
+                self._assert_dotted_runtime_is_not_silently_changed(
+                    content, f"dotted-value-{number}", expected, allow_refusal=False,
+                    expected_runtime_lines=runtime_lines, forbidden_type_lines=type_lines,
+                )
+
+    def test_dotted_runtime_strings_beside_attributes_are_not_silently_changed(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0].replace(
+            'from dataclasses import asdict, dataclass',
+            'from dataclasses import asdict, dataclass; from typing import Literal',
+        )
+        cases = (
+            ('return "self.status"', 'return "self.status"'),
+            ('return "job.status"', 'return "job.status"'),
+            ('return "self.status", self.status', 'return "self.status", self.provider_status'),
+            ('return "job.status", job.status', 'return "job.status", job.provider_status'),
+            ('value: Literal["self.status"] = "self.status"; return self.status',
+             'value: Literal["self.status"] = "self.status"; return self.provider_status'),
+        )
+        for number, (statement, changed_statement) in enumerate(cases):
+            with self.subTest(statement=statement):
+                content = prefix + f"    def read(self, job):\n        {statement}\n"
+                expected = prefix.replace("    status:", "    provider_status:", 1)
+                expected += f"    def read(self, job):\n        {changed_statement}\n"
+                self._assert_dotted_runtime_is_not_silently_changed(content, f"dotted-runtime-{number}", expected)
+
+    def test_fstring_expression_and_multiline_dotted_text_have_distinct_spans(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        cases = (
+            ('return f"{self.status} job.status"', 'return f"{self.provider_status} job.status"'),
+            ('return """first line\njob.status\nlast line"""',
+             'return """first line\njob.status\nlast line"""'),
+        )
+        for number, (statement, changed_statement) in enumerate(cases):
+            with self.subTest(statement=statement):
+                content = prefix + f"    def read(self, job):\n        {statement}\n"
+                expected = prefix.replace("    status:", "    provider_status:", 1)
+                expected += f"    def read(self, job):\n        {changed_statement}\n"
+                self._assert_dotted_runtime_is_not_silently_changed(
+                    content, f"dotted-span-{number}", expected, allow_refusal=False,
+                )
+
+    def test_actual_attribute_nodes_still_rename_through_real_apply(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        for number, receiver in enumerate(("self", "job")):
+            with self.subTest(receiver=receiver):
+                content = prefix + f"    def read(self, job):\n        return {receiver}.status\n"
+                self.source.write_text(content, encoding="utf-8")
+                self._index_current_source()
+                output = self.tmp / f"actual-attribute-{number}" / "patches.json"
+                output.parent.mkdir()
+                result = self._rename(output)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                saved = json.loads(output.read_text(encoding="utf-8"))
+                self.assertEqual(saved["errors"], [])
+                self.assertEqual(saved["warnings"], [])
+                self.assertTrue(saved["patches"])
+                applied = self._cli("apply", str(output), input_text="y\n")
+                self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+                expected = content.replace("    status:", "    provider_status:", 1)
+                expected = expected.replace(f"return {receiver}.status", f"return {receiver}.provider_status")
+                self.assertEqual(self.source.read_text(encoding="utf-8"), expected)
+
+    def test_decoded_strings_and_multiline_code_like_text_are_preserved(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        cases = (
+            r'return "job.\x73tatus"',
+            r'return "job\x2estatus"',
+            'return "job." "status"',
+            'return """job.status\n    status: str\n    status = 1\n    data["status"]\n"""',
+        )
+        for number, statement in enumerate(cases):
+            with self.subTest(statement=statement):
+                content = prefix + f"    def read(self):\n        {statement}\n"
+                expected = content.replace("    status:", "    provider_status:", 1)
+                self._assert_dotted_runtime_is_not_silently_changed(
+                    content, f"decoded-{number}", expected, allow_refusal=False,
+                    expected_runtime_lines=(9,),
+                )
+
+    def test_non_ascii_and_bom_offsets_edit_only_real_attribute_or_key(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        cases = (('self.status', 'self.provider_status'),
+                 ('asdict(self)["status"]', 'asdict(self)["provider_status"]'))
+        for bom in ("", "\ufeff"):
+            for number, (expression, changed) in enumerate(cases):
+                with self.subTest(bom=bool(bom), expression=expression):
+                    content = bom + prefix + f'    def read(self):\n        return "café 雪", {expression}\n'
+                    self.source.write_text(content, encoding="utf-8")
+                    self._index_current_source()
+                    output = self.tmp / f"utf8-{bool(bom)}-{number}" / "patches.json"
+                    output.parent.mkdir()
+                    result = self._rename(output)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    saved = json.loads(output.read_text(encoding="utf-8"))
+                    self.assertEqual(saved["warnings"], [])
+                    self.assertEqual(saved["errors"], [])
+                    self.assertTrue(saved["patches"])
+                    applied = self._cli("apply", str(output), input_text="y\n")
+                    self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+                    expected = content.replace("    status:", "    provider_status:", 1)
+                    expected = expected.replace(f'"café 雪", {expression}', f'"café 雪", {changed}')
+                    self.assertEqual(self.source.read_bytes(), expected.encode("utf-8"))
+
+    def test_prose_with_whitespace_after_dot_does_not_warn(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        for number, expression in enumerate(('"Updated job. status is active."',
+                                             '"""Updated job.\nstatus is active."""')):
+            with self.subTest(expression=expression):
+                content = prefix + f"    def prose(self):\n        return {expression}\n"
+                self._assert_annotation_variant_renames(content, f"prose-{number}")
+
+    def test_bytes_and_supported_type_alias_bound_literals_do_not_warn(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0].replace(
+            'from dataclasses import asdict, dataclass',
+            'from dataclasses import asdict, dataclass; from typing import Literal',
+        )
+        cases = [('bytes-literal', '    tag: Literal[b"job.status"]\n')]
+        # PEP 695 syntax is not parseable before Python 3.12; bytes runs on every
+        # supported interpreter. No production exception or fabricated AST is used.
+        if sys.version_info >= (3, 12):
+            cases.extend((
+                ('type-alias', '    type Kind = "job.status"\n'),
+                ('type-bound', '    def typed[T: "job.status"](self, value: T):\n        return value\n'),
+            ))
+        if sys.version_info >= (3, 13):
+            cases.append(('type-default', '    type Kind[T = "job.status"] = list[T]\n'))
+        for label, addition in cases:
+            with self.subTest(type_construct=label):
+                self._assert_annotation_variant_renames(prefix + addition, f"type-literal-{label}")
+
+    def test_unrelated_static_and_debug_accesses_emit_one_warning_per_line(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        self.source.write_text(prefix, encoding="utf-8")
+        self._index_current_source()
+        reader = self.repo / "src/reader.py"
+        cases = (
+            ('import operator\ndef read(job):\n    return operator.attrgetter("job.status")(job)\n',
+             3, 'unlinked static field access'),
+            ('def read(job):\n    return f"{job.status=}"\n', 2, 'unlinked attribute read'),
+        )
+        for number, (content, line, reason) in enumerate(cases):
+            with self.subTest(reader=content):
+                self.source.write_text(prefix, encoding="utf-8")
+                reader.write_text(content, encoding="utf-8")
+                _commit_repo(self.repo)  # Intentional unrelated, graph-absent tracked reader.
+                output = self.tmp / f"one-warning-{number}" / "patches.json"
+                output.parent.mkdir()
+                result = self._rename(output)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                saved = json.loads(output.read_text(encoding="utf-8"))
+                warnings = [warning for warning in saved["warnings"] if "src/reader.py:" in warning]
+                with self.subTest(contract="one diagnostic per source line"):
+                    self.assertEqual(warnings, [
+                        f"Rename warning: {reason} at src/reader.py:{line} (status); review manually",
+                    ])
+                applied = self._cli("apply", str(output), input_text="y\n")
+                self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+                self.assertEqual(reader.read_text(encoding="utf-8"), content)
+                self.assertEqual(self.source.read_text(encoding="utf-8"),
+                                 prefix.replace("    status:", "    provider_status:", 1))
+
+    def test_unplanned_related_escaped_fstring_attributes_refuse_at_field_line(self):
+        prefix = self.original.split("\ndef read_asdict", 1)[0]
+        reader = self.repo / "src/reader.py"
+        expressions = (r'f"\t{job.status}"', r'f"\n{job.status}"',
+                       r'f"\" {job.status}"', r'f"\x61{job.status}"', r'f"{job.status=}"')
+        for number, expression in enumerate(expressions):
+            with self.subTest(expression=expression):
+                reader.unlink(missing_ok=True)
+                self.source.write_text(prefix, encoding="utf-8")
+                self._index_current_source()
+                output = self.tmp / f"escaped-reader-{number}" / "patches.json"
+                output.parent.mkdir()
+                seeded = self._rename(output)
+                self.assertEqual(seeded.returncode, 0, seeded.stdout + seeded.stderr)
+                self.assertTrue(json.loads(output.read_text(encoding="utf-8"))["patches"])
+                content = f"from hub import Hub\ndef read(job):\n    return {expression}\n"
+                reader.write_text(content, encoding="utf-8")
+                _commit_repo(self.repo)
+                plan = self._cli("plan", "src/hub.py::Hub", "--change", "rename_field", "--json")
+                self.assertEqual(plan.returncode, 0, plan.stdout + plan.stderr)
+                self.assertNotIn("src/reader.py", _plan_json(plan.stdout)["files_affected"])
+                before = {path: path.read_bytes() for path in (self.source, reader)}
+                result = self._rename(output)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("Rename refused: unresolved attribute read at src/reader.py:3 (status)",
+                              result.stdout + result.stderr)
+                self.assertIn("Patches: 0", result.stdout)
+                self.assertNotIn("Traceback", result.stderr)
+                saved = json.loads(output.read_text(encoding="utf-8"))
+                self.assertEqual(saved["patches"], [])
+                self.assertTrue(saved["errors"])
+                manifest = json.loads((output.parent / "manifest.json").read_text(encoding="utf-8"))
+                self.assertTrue(manifest["has_errors"])
+                self.assertEqual(manifest["patch_count"], 0)
+                for extra in (("--dry-run",), ()):
+                    applied = self._cli("apply", str(output), *extra, input_text="y\n")
+                    self.assertNotEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+                    self.assertEqual({path: path.read_bytes() for path in before}, before)
+
     def test_related_parse_failure_refuses_and_unrelated_parse_failure_warns(self):
         self.source.write_text(self.original.split("\ndef read_asdict", 1)[0], encoding="utf-8")
         self._index_current_source()

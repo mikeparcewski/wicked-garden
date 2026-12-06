@@ -529,10 +529,15 @@ class PropagationEngine:
                 continue
 
             related_file = path in planned or class_pattern.search(content) is not None
+            python_attributes, python_strings, python_types = set(), [], []
+            static_reads = set()
+            python_names = {old_name, snake_name}
             if path.suffix.lower() in {".py", ".pyi", ".pyw"}:
                 try:
+                    tree = ast.parse(content.removeprefix("\ufeff"))
                     # Python generation renames only these exact, case-sensitive spellings.
-                    static_reads = self._python_static_field_reads(content, {old_name, snake_name})
+                    static_reads = self._python_static_field_reads(content, python_names, tree)
+                    python_attributes, python_strings, python_types = self._python_dotted_context(content, tree)
                 except (SyntaxError, ValueError, RecursionError) as error:
                     if path in required or related_file:
                         errors.append(f"Rename refused: cannot verify {name} ({error})")
@@ -546,27 +551,63 @@ class PropagationEngine:
                         patch_set.warnings.append(
                             f"Rename warning: unlinked static field access at {name}:{line} ({old_name}); review manually")
             line, offset = 1, 0
-            unresolved, unlinked = set(), set()
+            unresolved, unlinked, preserved = set(), set(), set()
             for match in pattern.finditer(content):
                 position = match.start("field")
                 line += len(re.findall(r"\r\n|\r|\n", content[offset:position]))
                 offset = position
+                # Constant ranges can cover an entire f-string on Python 3.11. Actual
+                # Attribute positions take precedence over that enclosing literal range.
+                if (position not in python_attributes
+                        and any(left <= position < right for left, right, _ in python_strings)):
+                    if (content[position - 1:position] == "." and match.group("field") in python_names
+                            and not any(left <= position < right for left, right in python_types)):
+                        preserved.add(line)
+                    continue
                 (unresolved if related_file and position not in unrelated else unlinked).add(line)
+            literal_pattern = re.compile(r"\.(?:" + "|".join(re.escape(n) for n in python_names) + r")(?![\w$])")
+            for left, right, node in python_strings:
+                # Decoded/concatenated strings may name the field without a raw-source
+                # dot match. Point to their literal when no precise source line exists.
+                if (isinstance(node.value, str) and literal_pattern.search(node.value)
+                        and not any(start <= left and right <= end for start, end in python_types)
+                        and not any(node.lineno <= found <= node.end_lineno for found in preserved)):
+                    preserved.add(node.lineno)
+            preserved.difference_update(static_reads, unresolved, unlinked)
             for line in sorted(unresolved):
                 errors.append(f"Rename refused: unresolved attribute read at {name}:{line} ({old_name})")
             for line in sorted(unlinked):
                 patch_set.warnings.append(f"Rename warning: unlinked attribute read at {name}:{line} ({old_name}); review manually")
+            for line in sorted(preserved):
+                patch_set.warnings.append(f"Rename warning: preserved dotted string at {name}:{line} ({old_name}); review manually")
         return errors
 
     @staticmethod
-    def _python_static_field_reads(content: str, old_names: Set[str]) -> Set[int]:
+    def _python_dotted_context(content: str, tree):
+        lines, offsets = PythonGenerator.source_layout(content)
+        protected = PythonGenerator.type_subscripts(tree) | set(PythonGenerator._annotation_expressions(tree))
+        types = [PythonGenerator.source_range(node, lines, offsets) for node in protected]
+        attributes, strings = set(), []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                end = PythonGenerator.source_range(node, lines, offsets)[1]
+                attributes.add(end - len(node.attr))
+            elif isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+                left, right = PythonGenerator.source_range(node, lines, offsets)
+                if isinstance(node.value, str) or any(start <= left and right <= end for start, end in types):
+                    strings.append((left, right, node))
+        return attributes, strings, types
+
+    @staticmethod
+    def _python_static_field_reads(content: str, old_names: Set[str], tree=None) -> Set[int]:
         """Find literal mapping keys and reflection accesses after proposed edits.
 
         A mapping may come from asdict or __dict__, so a same-name key is conservatively
         relevant without inferring its origin. Literal unpacking and expression-free
         f-strings are static too; imported aliases and computed names are not resolved.
         """
-        tree = ast.parse(content.removeprefix("\ufeff"))
+        if tree is None:
+            tree = ast.parse(content.removeprefix("\ufeff"))
         type_subscripts = PythonGenerator.type_subscripts(tree)
         lines = set()
         for node in ast.walk(tree):
