@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+## [12.72.0] — 2026-12-06
+
+Train 28 cut 5c82cf40, carrying 3 PRs since 12.71.0: #1659, #1660, #1662.
+
+### Fixed
+
+- Field renames (#1658; PR #1660): a rename checks for uncovered reads of the old field in related code and refuses when it finds them. It reports uncertain matches elsewhere by file and line and leaves no applicable partial patches after a refusal. A refused rerun also invalidates older saved output. Unrelated same-named fields and unrelated paths that cannot be scanned produce warnings instead of blocking an otherwise covered rename.
+- Python declaration scope (#1661; PR #1662): class-targeted field renames keep unrelated and nested classes unchanged, and indexed callers use their own declaration scope. Stored declaration names and start boundaries are checked; stale, ambiguous or unsupported identities are reported. When different stored paths name the same file, applying saved patches preserves all caller edits.
+- Python static-access coverage (#1661; PR #1662): the proposed result is checked for uncovered attributes and supported literal subscripts, mapping methods and membership, mapping patterns, reflection calls and operator getters. Literal argument unpacking and expression-free f-strings are handled without evaluating code. An uncovered related read causes a named refusal with zero patches. Annotation and recognized typing/builtin generic subscripts are excluded from these checks and their strings stay unchanged; runtime reads on the same line remain checked. Python literal names match the requested spelling and its actual snake_case spelling case-sensitively.
+
+### CI
+
+- The PR selftest uses the corrected S04 harness, restoring a passing mixed-roster bug-run check and a SUCCESS advisory verdict (garden PR #1659; wicked-ci PR #101).
+
+### Known limits
+
+- Patch rename coverage (#1658, #1661):
+  - Coverage uses graph links and names, not complete type inference. Review warnings before applying; unlinked reads, spelling or accessor variants, comments, strings, and undecodable text can still need manual review.
+  - Unscannable unrelated paths are skipped with named warnings. The source, planned files, and proposed edits remain strict: the same conditions on required paths refuse the rename.
+  - Keep the checkout stable. Concurrent filesystem replacement is outside the analysis.
+- Python scope and static accesses (#1661):
+  - The exception for reads in unrelated classes applies only to planned Python files and plain methods reading their own stable receiver. Inheritance, decorators, nested scopes, captured receivers, or uncertain bindings can still cause refusal.
+  - Every required or related Python file must parse on the current runtime, including file/module targets and Python related to a non-Python rename. Other unparseable Python receives a named not-scanned warning. Unsupported stored symbol kinds require a supported target or a refreshed graph.
+  - Runtime literal keys belonging to another mapping and uncertain unpacked calls can still require manual work. Outside annotations, rebound type names retain conservative checks; wildcard typing imports and assignment aliases are not resolved. Custom access wrappers and dynamically computed names are outside this syntax analysis.
+  - The new same-file class case has host CLI coverage; its container-seat variant remains unverified.
+
 ## [12.71.0] — 2026-12-05
 
 Release on the train-27 cut 6decf112, carrying 2 PRs since 12.70.0: #1650, #1655. Minor, not patch: #1655 lets `patch.py`
