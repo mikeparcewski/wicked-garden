@@ -10,7 +10,7 @@ Train 28 cut 5c82cf40, carrying 3 PRs since 12.71.0: #1659, #1660, #1662.
 
 - Field renames (#1658; PR #1660): a rename checks for uncovered reads of the old field in related code and refuses when it finds them. It reports uncertain matches elsewhere by file and line and leaves no applicable partial patches after a refusal. A refused rerun also invalidates older saved output. Unrelated same-named fields and unrelated paths that cannot be scanned produce warnings instead of blocking an otherwise covered rename.
 - Python declaration scope (#1661; PR #1662): class-targeted field renames keep unrelated and nested classes unchanged, and indexed callers use their own declaration scope. Stored declaration names and start boundaries are checked; stale, ambiguous or unsupported identities are reported. When different stored paths name the same file, applying saved patches preserves all caller edits.
-- Python static-access coverage (#1661; PR #1662): the proposed result is checked for uncovered attributes and supported literal subscripts, mapping methods and membership, mapping patterns, reflection calls and operator getters. Literal argument unpacking and expression-free f-strings are handled without evaluating code. An uncovered related read causes a named refusal with zero patches. Annotation and recognized typing/builtin generic subscripts are excluded from these checks and their strings stay unchanged; runtime reads on the same line remain checked. Python literal names match the requested spelling and its actual snake_case spelling case-sensitively.
+- Python static-access coverage (#1661; PR #1662): the proposed result is checked for uncovered attributes and supported literal subscripts, mapping methods and membership, mapping patterns, reflection calls and operator getters. Literal argument unpacking and expression-free f-strings are handled without evaluating code. An uncovered related read causes a named refusal with zero patches. Annotation-position and recognized typing/builtin generic subscripts are excluded from mapping-read checks. Plain annotation literal names, such as `Literal["status"]`, stay unchanged; runtime static-key reads on the same line remain checked. Dotted strings naming the field can still be rewritten silently; see #1665 under Known limits. Python literal names match the requested spelling and its actual snake_case spelling case-sensitively.
 
 ### CI
 
@@ -18,6 +18,7 @@ Train 28 cut 5c82cf40, carrying 3 PRs since 12.71.0: #1659, #1660, #1662.
 
 ### Known limits
 
+- Python dotted strings ([#1665](https://github.com/mikeparcewski/wicked-garden/issues/1665); W10, filed and counted): renaming `status` can still change text such as `"job.status"` in string values, including inside `Literal` annotations and their values, without a warning. Review these strings before applying a rename. The pending correction in PR #1666 is not included in 12.72.0.
 - Patch rename coverage (#1658, #1661):
   - Coverage uses graph links and names, not complete type inference. Review warnings before applying; unlinked reads, spelling or accessor variants, comments, strings, and undecodable text can still need manual review.
   - Unscannable unrelated paths are skipped with named warnings. The source, planned files, and proposed edits remain strict: the same conditions on required paths refuse the rename.
