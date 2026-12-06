@@ -34,8 +34,12 @@ same model.
 
 Run the **Map the domain** job (wicked-crew's `domain-extraction` preset) on
 a registered repository, with a scope: what part of the system the person wants
-mapped ("how refunds are approved"). Studio's Start shows the scope card first
+mapped ("refund approval"). Studio's Start shows the scope card first
 (the files and units it found) and carries the scope into the run.
+
+For JavaScript and TypeScript, name functions or files, for example "start telemetry
+and export enabled". Check the preview's selected files and any unmatched-name
+questions before starting. The matcher uses code names, not semantic synonyms.
 
 The run is two host steps and no agent seat of its own:
 

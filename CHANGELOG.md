@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Requirements previews select JavaScript and TypeScript code named in the intent even when no separate phrases are supplied. Whole code names take precedence over optional request wording, mixed-language requests can include both COBOL and JS/TS clauses, and unmatched names are explained before Start. COBOL-only scope and explicit-phrase matching remain unchanged (#1674).
 - Setup now checks for the bundled `wicked-garden-repo-learn` skill and recommends running it from an onboarded repository. The optional learning step replaces the archived peer-install guidance, distinguishes skill availability from completed learning, and reports unverified availability when neither the launcher nor the harness skill list can be inspected (#1670).
 
 ## [12.73.0] — 2026-12-06

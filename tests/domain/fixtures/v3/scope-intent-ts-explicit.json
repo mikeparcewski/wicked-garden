@@ -1,0 +1,116 @@
+{
+ "intent": "unrelated words",
+ "model_calls": 0,
+ "phrases": {
+  "start telemetry": {
+   "words": [
+    "start",
+    "telem"
+   ],
+   "used": "name",
+   "n": 1,
+   "files": [
+    "src/telemetry.ts"
+   ],
+   "defs": [
+    "startTelemetry"
+   ]
+  },
+  "export enabled": {
+   "words": [
+    "expor",
+    "enabl"
+   ],
+   "used": "name",
+   "n": 1,
+   "files": [
+    "src/export.ts"
+   ],
+   "defs": [
+    "exportEnabled"
+   ]
+  }
+ },
+ "unmatched_phrases": [],
+ "questions": [],
+ "reached_from": [],
+ "reached_files": [],
+ "config_read": {},
+ "target_files": [
+  "src/telemetry.ts",
+  "src/export.ts"
+ ],
+ "matched_defs": {
+  "src/telemetry.ts": [
+   "startTelemetry"
+  ],
+  "src/export.ts": [
+   "exportEnabled"
+  ]
+ },
+ "context_files": [],
+ "big_files": [],
+ "matched_def_ids": {},
+ "registrations_scanned": 0,
+ "file_tokens": {
+  "src/telemetry.ts": 20,
+  "src/export.ts": 19
+ },
+ "reached_from_count": 0,
+ "reached_shown": [],
+ "reached_more": 0,
+ "targets": [
+  {
+   "id": "ts-typescript . . . src/telemetry/startTelemetry().",
+   "kind": "node",
+   "node_kind": "function",
+   "name": "startTelemetry",
+   "file": "src/telemetry.ts",
+   "lines": [
+    1,
+    3
+   ],
+   "anchor_symbol": "ts-typescript . . . src/telemetry/startTelemetry().",
+   "anchor_name": "startTelemetry",
+   "node_complete": true,
+   "code_lines": 3
+  },
+  {
+   "id": "ts-typescript . . . src/export/exportEnabled().",
+   "kind": "node",
+   "node_kind": "function",
+   "name": "exportEnabled",
+   "file": "src/export.ts",
+   "lines": [
+    1,
+    3
+   ],
+   "anchor_symbol": "ts-typescript . . . src/export/exportEnabled().",
+   "anchor_name": "exportEnabled",
+   "node_complete": true,
+   "code_lines": 3
+  }
+ ],
+ "n_targets": 2,
+ "n_node": 2,
+ "n_range": 0,
+ "n_files": 2,
+ "stats": {
+  "src/telemetry.ts": {
+   "lines": 3,
+   "code": 3,
+   "covered": 3,
+   "ranges": 0,
+   "behaviour_nodes": 1
+  },
+  "src/export.ts": {
+   "lines": 3,
+   "code": 3,
+   "covered": 3,
+   "ranges": 0,
+   "behaviour_nodes": 1
+  }
+ },
+ "scope_hash": "ca48c4758cbc151b4f30635b76d9d6d15ac65aded55b28608d9930198968e836",
+ "wall_s": 0.0
+}

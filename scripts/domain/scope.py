@@ -3,12 +3,13 @@
 the scoped files -> targets. 0 model calls.
 
 Ported from the J6 v3 proof (``proof-v3/scripts/scope.py``) with three changes: the proof's per-repository
-branches are per-language (COBOL program ids named in the intent; TypeScript phrases matched against definitions),
+branches are per-language (COBOL program ids named in the intent; JS/TS phrases matched against definitions),
 S2 "Reached from" for TypeScript is the per-registration reach (``reach.py``, DES-j6-v3 §3) instead of v2's
 depth-2 file list, and the proof's ground-truth reach fields are not computed (they were the proof's measurement).
 
 Usage: scope.py --root <tree> --db <estate.db> --scope <scope-in.json> --out <scope.json>
-``scope-in.json`` is ``{"intent": "...", "phrases": ["...", ...]}`` (phrases optional).
+``scope-in.json`` is ``{"intent": "...", "phrases": ["...", ...]}`` (phrases optional). Without phrases, JS/TS
+uses named clauses from the intent; explicit phrases keep their literal matching semantics.
 """
 import argparse
 import collections
@@ -105,7 +106,33 @@ def scope_cobol(repo, intent, all_files):
         matched_defs={}, context_files=context_files, big_files=[], matched_def_ids={})
 
 
-def scope_ts(repo, phrase_list, cfg):
+def intent_phrases(intent):
+    """Keep named clauses intact so real identifiers win over optional request wording."""
+    text = " ".join(intent.split())
+    phrases = [p.strip(" .!?") for p in re.split(r" (?:and|or) |[,;]", text, flags=re.I) if p.strip(" .!?")]
+    return list(dict.fromkeys(phrases)) or [intent.strip()]
+
+
+def intent_name(phrase):
+    """A fallback only after the whole clause matched no definition or filename."""
+    original = phrase
+    phrase = re.sub(r"^(?:please )?(?:extract|map) ", "", phrase, flags=re.I)
+    phrase = re.sub(r"^(?:the )?(?:business )?rules? (?:for|of|in) ", "", phrase, flags=re.I)
+    phrase = re.sub(r"^(?:the )?(?:function|method|file) ", "", phrase, flags=re.I)
+    phrase = re.sub(r"^the ", "", phrase, flags=re.I)
+    words = phrase.split()
+    while len(words) > 1 and words[-1].lower() in ("rule", "rules", "function", "method", "file"):
+        role = words.pop().lower()
+        if role in ("rule", "rules") and len(words) > 1 and words[-1].lower() == "business":
+            words.pop()
+    phrase = " ".join(words)
+    # The existing matcher uses the basename; this does not promise exact-path disambiguation.
+    if " " not in phrase and lib.ext(phrase) in lib.JS:
+        phrase = os.path.splitext(phrase.replace("\\", "/").rsplit("/", 1)[-1])[0]
+    return phrase or original
+
+
+def scope_ts(repo, phrase_list, cfg, automatic=False):
     """A/B. Each phrase's words (sub-word split, stemmed, stopwords dropped) all match a definition's name (else its
     name plus file name); C. the registrations whose own handler reaches a matched definition (reach.py)."""
     g = lib.load(repo)
@@ -116,22 +143,34 @@ def scope_ts(repo, phrase_list, cfg):
     docs = []
     for sid, n in N.items():
         f = n["file"] or ""
-        if n["kind"] not in cfg["name_kinds"] or test_rx.search(f) or vend_rx.search(f) or not f.endswith((".ts", ".tsx")):
+        if (n["kind"] not in cfg["name_kinds"] or test_rx.search(f) or vend_rx.search(f)
+                or lib.ext(f) not in lib.JS
+                or (not f.endswith((".ts", ".tsx")) and lib.is_test_path(f))):
             continue
         docs.append((sid, n["name"], f, {key(w) for w in sub(n["name"])},
                      {key(w) for w in sub(os.path.splitext(os.path.basename(f))[0])}))
     # by place, so the order (and the scope hash) never depends on the store's row order
     docs.sort(key=lambda d: (d[2], N[d[0]]["sl"], d[1], N[d[0]]["sym"]))
     res, sel_files, sel_defs, questions = {}, collections.OrderedDict(), collections.defaultdict(set), []
+    def matches(phrase):
+        ws = [key(w) for w in sub(phrase) if w not in stop]
+        if not ws:
+            return ws, [], []
+        return (ws, [d for d in docs if all(w in d[3] for w in ws)],
+                [d for d in docs if all(w in (d[3] | d[4]) for w in ws)])
+
     for p in phrase_list:
-        ws = [key(w) for w in sub(p) if w not in stop]
+        ws, name_hits, file_hits = matches(p)
+        if automatic and not (name_hits or file_hits):
+            p = intent_name(p)
+            ws, name_hits, file_hits = matches(p)
+        if automatic and p in res:
+            continue
         if not ws:
             # no word left to match: `all([])` would match every definition
             res[p] = dict(words=[], used="none", n=0, files=[], defs=[])
             questions.append(f"'{p}' has no word to match: type a file, function or screen name, or drop it")
             continue
-        name_hits = [d for d in docs if all(w in d[3] for w in ws)]
-        file_hits = [d for d in docs if all(w in (d[3] | d[4]) for w in ws)]
         hits = name_hits or file_hits
         res[p] = dict(words=ws, used="name" if name_hits else ("name+file" if file_hits else "none"), n=len(hits),
                       files=sorted({d[2] for d in hits}), defs=sorted({d[1] for d in hits}))
@@ -152,7 +191,8 @@ def scope_ts(repo, phrase_list, cfg):
     matched_defs = {f: sorted(N[s]["name"] for s in sel_defs[f]) for f in sel_files}
     scanned, hit = reach_mod.reached_from(repo, matched_defs)
     return dict(
-        phrases=res, unmatched_phrases=[p for p in phrase_list if not res[p]["n"]], questions=questions,
+        phrases=res, unmatched_phrases=[p for p in (res if automatic else phrase_list) if not res[p]["n"]],
+        questions=questions,
         reached_from=[reach_mod.describe(r) for r in hit], reached_files=[],
         registrations_scanned=scanned, config_read=dict(cfg_read), target_files=list(sel_files), file_tokens=tok,
         big_files=sorted(big), matched_defs=matched_defs,
@@ -284,7 +324,36 @@ def build_scope(repo, intent, phrases=None, cfg=None):
     out = dict(intent=intent, model_calls=0, phrases={}, unmatched_phrases=[], questions=[], reached_from=[],
                reached_files=[], config_read={}, target_files=[], matched_defs={}, context_files=[], big_files=[],
                matched_def_ids={})
-    parts = [p for p in (scope_cobol(repo, intent, all_files), scope_ts(repo, phrases, cfg) if phrases else None) if p]
+    cobol = scope_cobol(repo, intent, all_files)
+    js = scope_ts(repo, phrases, cfg) if phrases else None
+    extensions = {lib.ext(f) for f in all_files}
+    if not phrases and extensions.intersection(lib.JS):
+        clauses = intent_phrases(intent)
+        if cobol and extensions.intersection((".cbl", ".cob")):
+            known = set(cobol.get("phrases", {})) | set(cobol.get("ambiguous_phrases", []))
+
+            def mentions(clause, name):
+                return re.search(r"\b" + re.escape(name) + r"\b", clause, re.I)
+
+            # A known program's descriptive clause stays COBOL; separate named JS clauses can still join it.
+            clauses = [p for p in clauses if not any(mentions(p, name) for name in known)]
+            candidate = scope_ts(repo, clauses, cfg, automatic=True) if clauses else None
+            if candidate and candidate["target_files"]:
+                js = candidate
+                # An uppercase token such as SHA256 can be a JS name rather than a missing COBOL program.
+                resolved = {name for name in cobol.get("unmatched_phrases", [])
+                            if any(v["n"] and mentions(p, name) for p, v in js["phrases"].items())}
+                if resolved:
+                    cobol["unmatched_phrases"] = [p for p in cobol["unmatched_phrases"] if p not in resolved]
+                    asks = {f"'{p}' matches no code: type a file, function or screen name, or drop it" for p in resolved}
+                    cobol["questions"] = [q for q in cobol["questions"] if q not in asks]
+                    if not known and not cobol["unmatched_phrases"]:
+                        cobol = None
+            # With no matching JS clause, retain every COBOL-only field and question byte-for-byte.
+        else:
+            cobol = None
+            js = scope_ts(repo, clauses, cfg, automatic=True)
+    parts = [p for p in (cobol, js) if p]
     for part in parts:
         for k, v in part.items():
             if isinstance(v, list):

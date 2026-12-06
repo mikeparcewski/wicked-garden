@@ -1,0 +1,40 @@
+{
+  "writer": "wicked-estate index",
+  "writerVersion": "0.39.0",
+  "writerBinarySha256": "ae97db9eb5eeebdfe24aaba1355bbf6da571ae85e0d647de1fda53ed51068b58",
+  "originalWriterDumpSha256": "b66b6a67087dd5a8b26b702c1013d4e4552ba63a699305c703d154bd39523905",
+  "fixtureSqlSha256": "550fdc9f9c7e762dd2256e78275f1d85c1b021034a229b9f927872208e268e36",
+  "nodes": 26,
+  "edges": 13,
+  "sourceHashes": {
+    "src/delete-user.js": "19fdccc854004aac956f36b02b7d8ae51c4656334bbaa99decff0b38b4d01095",
+    "src/extract-invoice.js": "e8e9d6459633bf82796ec6299b86165d4103f935f58e9df810abfaa4d1987d66",
+    "src/file-loader.js": "4e990ff741908a11fd97add4413fb9093c9033470dc5972105bddafed0bd420f",
+    "src/lazy-loader.js": "c6556f8101a89158269a29fda520f9201bfc27c1e7016911d475048030f7e8ca",
+    "src/map-user.js": "5b8cc6146c797444a697a5f2d20914c6900950ccc50e701e9b8a8823d615aad4",
+    "src/read-file.js": "fef855b41b59e6cfdd3c81a2a11749137fe03861368cfd89d00665985870a45b",
+    "src/read-network.js": "df5e87064e81bf6a5ec0f0433cb834352467d32606ea06702c01849db0156f92",
+    "src/review-invoice.js": "32aa29453ace1424807abc4206a54c2bda6930bd2351f7335867b0179a245318",
+    "src/sha256-hash.js": "05ff7d7fb10e98c4657af137b6ac94571111c70bacbbd18b5d61df95bcca1737",
+    "src/typed.TS": "4488389b059c0f684dffeae77a7f1c6f9d69b5e1d8f6c1e3c9cd3f1946510767",
+    "src/upper.JS": "1adce66ef738a17c7467f5bf4a5bf3de6e1b157d2c1b80a7b823811aab30f658",
+    "src/validate-invoice.js": "3fb395d4217f6610dbf46fcf90c9b33ac5254220582f9b2c689d04ba68b42b31",
+    "src/validate-rule.js": "651e06ac8151cfaf002d6004943729dcf705175dfea22f530c1133be1831e7a0"
+  },
+  "indexedFiles": [
+    "src/delete-user.js",
+    "src/extract-invoice.js",
+    "src/file-loader.js",
+    "src/lazy-loader.js",
+    "src/map-user.js",
+    "src/read-file.js",
+    "src/read-network.js",
+    "src/review-invoice.js",
+    "src/sha256-hash.js",
+    "src/typed.TS",
+    "src/upper.JS",
+    "src/validate-invoice.js",
+    "src/validate-rule.js"
+  ],
+  "extraction": "Unmodified nodes/edges CREATE and INSERT statements copied from real writer dump; no generated graph records."
+}
