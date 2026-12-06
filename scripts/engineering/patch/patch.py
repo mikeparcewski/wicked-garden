@@ -421,6 +421,13 @@ def cmd_rename(args):
         patch_set = engine.generate_patches(change_spec, max_depth=args.depth)
         print(format_patches(patch_set, verbose=args.verbose))
 
+        if patch_set.has_errors:
+            if args.output and Path(args.output).exists():
+                # A failed rerun must not leave an earlier successful artifact usable.
+                save_patches(patch_set, args.output)
+                print(f"\nPrevious output invalidated: {args.output}")
+            return 1
+
         if args.output:
             save_patches(patch_set, args.output)
             print(f"\nPatches saved to {args.output}")
@@ -483,6 +490,10 @@ def cmd_apply(args):
 
     with open(patches_file) as f:
         data = json.load(f)
+
+    if data.get('errors'):
+        print("Error: Saved patch set contains errors; regenerate it before applying.", file=sys.stderr)
+        return 1
 
     print(f"Loaded {len(data.get('patches', []))} patches from {patches_file}")
     print(f"Files affected: {len(data.get('files_affected', []))}")

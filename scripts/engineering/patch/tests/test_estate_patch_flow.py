@@ -19,11 +19,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 _PATCH_DIR = Path(__file__).resolve().parents[1]
 _FIXTURES = Path(__file__).resolve().parent / "fixtures"
 _PY = sys.executable
+sys.path.insert(0, str(_PATCH_DIR))
+
+from generators import ChangeSpec, ChangeType, GeneratorRegistry, PatchSet
+from patch import save_patches
 
 
 def _run(args, cwd, input_text=None):
@@ -92,40 +97,38 @@ class EstatePatchFlowTests(unittest.TestCase):
         self.assertIn("multiply", result.stdout)
         self.assertIn("in 2 files", result.stdout)
 
-    def test_rename_apply_end_to_end(self):
-        """The A3 functional gate: rename Order.status across languages and APPLY it."""
+    def test_rename_refuses_unresolved_reads_in_an_unrelated_typescript_order(self):
+        """A same-name interface is not evidence that it shares the Python field's identity."""
+        before = {f: (self.repo / f).read_bytes() for f in ("src/app.py", "src/util.ts")}
         result = self._patch("rename", "src/app.py::Order",
                              "--old", "status", "--new", "provider_status",
-                             "--output", "patches.json")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        patches = json.loads((self.repo / "patches.json").read_text())
-        touched = {p["file"] for p in patches["patches"]}
-        self.assertEqual(touched, {"src/app.py", "src/util.ts"},
-                         "rename must reach the Python class AND the TS interface")
-
-        # commit the generated artifacts so the git-clean safety check passes
-        self.assertEqual(_git(self.repo, "add", "-A").returncode, 0)
-        self.assertEqual(_git(self.repo, "commit", "-qm", "artifacts").returncode, 0)
-
-        result = self._patch("apply", "patches.json", input_text="y\n")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Applied 2 files successfully", result.stdout)
-
-        app = (self.repo / "src" / "app.py").read_text()
-        util = (self.repo / "src" / "util.ts").read_text()
-        self.assertIn("self.provider_status = status", app)
-        self.assertNotIn("self.status", app)
-        self.assertIn("provider_status: string;", util)
-        self.assertIn("o.provider_status", util)
-        self.assertNotIn("o.status", util)
+                             "--output", "patches.json", "--apply", input_text="y\n")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/util.ts:6", result.stdout + result.stderr)
+        self.assertIn("Patches: 0", result.stdout)
+        self.assertFalse((self.repo / "patches.json").exists())
+        self.assertFalse((self.repo / "manifest.json").exists())
+        self.assertEqual({f: (self.repo / f).read_bytes() for f in before}, before)
+        self.assertEqual(_git(self.repo, "status", "--porcelain").stdout, "")
 
     def test_apply_refuses_a_patch_whose_old_text_moved(self):
         """wicked-garden#1654: a file committed between generate and apply shifts its lines; apply
         refuses the whole set and writes nothing, not even the file whose patches still match."""
-        result = self._patch("rename", "src/app.py::Order",
-                             "--old", "status", "--new", "provider_status",
-                             "--output", "patches.json")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        # Test apply's independent atomicity with real generator output and the real serializer
+        # (patch.save_patches). This does not claim that an ambiguous cross-language rename is safe.
+        spec = ChangeSpec(change_type=ChangeType.RENAME_FIELD, target_symbol_id="src/app.py::Order",
+                          old_name="status", new_name="provider_status")
+        patch_set = PatchSet(change_spec=spec)
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.row_factory = sqlite3.Row
+            for symbol_id in ("src/app.py::Order", "src/util.ts::Order"):
+                symbol = dict(conn.execute("SELECT * FROM symbols WHERE id = ?", (symbol_id,)).fetchone())
+                symbol["metadata"] = json.loads(symbol["metadata"] or "{}")
+                file_path = symbol["file_path"]
+                patch_set.patches.extend(GeneratorRegistry.generate(
+                    spec, symbol, (self.repo / file_path).read_text(), file_path, self.db))
+        self.assertEqual(patch_set.files_affected, {"src/app.py", "src/util.ts"})
+        save_patches(patch_set, str(self.repo / "patches.json"))
         util_path = self.repo / "src" / "util.ts"
         util_path.write_text("// a line added after the patches were made\n" + util_path.read_text())
         self.assertEqual(_git(self.repo, "add", "-A").returncode, 0)

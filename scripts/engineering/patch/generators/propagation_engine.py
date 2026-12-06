@@ -15,7 +15,10 @@ automatically propagating changes across all affected code.
 from __future__ import annotations
 
 import json
+import os
+import re
 import sqlite3
+import subprocess
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,8 +33,13 @@ from .base import (
     Patch,
     PatchSet,
 )
+from .python_generator import PythonGenerator
+from safety import SafetyError, TransactionalApplicator
 
 logger = logging.getLogger(__name__)
+
+# Leave room for Git's fixed arguments on platforms with small command-line limits.
+_RENAME_GREP_ARGUMENT_BYTES = 16 * 1024
 
 
 @dataclass
@@ -208,7 +216,10 @@ class PropagationEngine:
         visited: Set[str] = {source["id"]}
 
         # Find direct impacts (symbols that reference or are referenced by source)
-        direct_refs = self._get_direct_references(cursor, source["id"])
+        direct_refs = self._get_direct_references(
+            cursor, source["id"],
+            infer_names=change_spec.change_type != ChangeType.RENAME_FIELD,
+        )
         # Batch-fetch all referenced symbols to avoid N+1 queries
         filtered_refs = [r for r in direct_refs if r["ref_type"] in include_refs or not include_refs]
         ref_ids = [r["related_id"] for r in filtered_refs]
@@ -267,6 +278,13 @@ class PropagationEngine:
 
         patch_set = PatchSet(change_spec=change_spec)
 
+        if change_spec.change_type == ChangeType.RENAME_FIELD:
+            # Generators open planned files before coverage validation. Reject escapes
+            # here so a later refusal cannot hide an earlier read outside the checkout.
+            patch_set.errors.extend(self._rename_path_preflight(plan))
+            if patch_set.has_errors:
+                return patch_set
+
         # Process each affected file
         for file_path, symbols in plan.by_file().items():
             try:
@@ -281,7 +299,217 @@ class PropagationEngine:
         # Add warnings for incomplete propagation
         self._add_warnings(patch_set, plan)
 
+        if change_spec.change_type == ChangeType.RENAME_FIELD:
+            if not patch_set.has_errors:
+                patch_set.errors.extend(self._rename_coverage_errors(patch_set, plan))
+            if patch_set.has_errors:
+                # A failed coverage check must not leave an applicable partial patch set.
+                patch_set.patches.clear()
+
         return patch_set
+
+    @staticmethod
+    def _rename_repository_root() -> Path:
+        result = subprocess.run(
+            ["git", "-C", str(Path.cwd()), "rev-parse", "--show-toplevel"],
+            capture_output=True, check=True, timeout=30,
+        )
+        return Path(os.fsdecode(result.stdout).rstrip("\r\n")).resolve()
+
+    @staticmethod
+    def _rename_checked_path(value, root: Path) -> Path:
+        path = Path(value).absolute()
+        # Allow aliases above the checkout, but never follow links inside it.
+        if any(p.is_symlink() for p in (path, *path.parents) if p.is_relative_to(root)):
+            raise OSError("path traverses a repository symlink")
+        resolved = path.resolve()
+        if not resolved.is_relative_to(root):
+            raise OSError("path is outside the repository")
+        return resolved
+
+    def _rename_path_preflight(self, plan: PropagationPlan) -> List[str]:
+        try:
+            root = self._rename_repository_root()
+        except (OSError, subprocess.SubprocessError) as error:
+            return [f"Rename refused: cannot enumerate tracked files ({type(error).__name__})"]
+        errors = []
+        for value in sorted(plan.files_affected):
+            try:
+                path = self._rename_checked_path(value, root)
+                if not path.is_file():
+                    raise OSError("not a regular file inside the repository")
+            except OSError as error:
+                errors.append(f"Rename refused: cannot verify {value} ({error})")
+        return errors
+
+    def _rename_coverage_errors(self, patch_set: PatchSet, plan: PropagationPlan) -> List[str]:
+        """Refuse unresolved attribute reads outside (or left inside) the graph's patch set.
+
+        Refuse related reads; report other same-spelling reads for manual review.
+        A spelling match alone is never evidence that we should rewrite a file.
+        """
+        old_name = patch_set.change_spec.old_name
+        if not old_name:
+            return ["Rename refused: the old field name is required"]
+        try:
+            root = self._rename_repository_root()
+            result = subprocess.run(
+                ["git", "-C", str(root), "ls-files", "--cached", "--stage", "-t", "-z"],
+                capture_output=True, check=True, timeout=30,
+            )
+            entries = {}
+            conflicted, skip_worktree = set(), set()
+            for entry in filter(None, result.stdout.split(b"\0")):
+                metadata, name = entry.split(b"\t", 1)
+                tag, mode, _, stage = metadata.split()
+                name = os.fsdecode(name)
+                if stage != b"0":
+                    conflicted.add(name)
+                if tag == b"S":
+                    skip_worktree.add(name)
+                entries[name] = mode
+            names = sorted(entries)
+            tracked = {root / name for name in names}
+
+            def checked_path(value):
+                return self._rename_checked_path(value, root)
+
+            source = checked_path(plan.source_symbol.file_path)
+            by_file = {
+                checked_path(path): patches
+                for path, patches in patch_set.patches_by_file().items()
+            }
+            planned = {checked_path(path) for path in plan.files_affected}
+            required = {source} | set(by_file) | planned
+            if not required.issubset(tracked):
+                return [f"Rename refused: required path is not tracked in this repository: {path}"
+                        for path in sorted(required - tracked)]
+
+            # Git grep also reads files. Exclude unsafe/unreadable entries before invoking
+            # it, rather than relying only on checks around Python's later reads.
+            scan_names, errors = [], []
+            for name in names:
+                path = root / name
+                try:
+                    if name in conflicted:
+                        raise OSError("unresolved index conflict")
+                    if name in skip_worktree:
+                        raise OSError("skip-worktree entry")
+                    if entries[name] not in {b"100644", b"100755"}:
+                        raise OSError("tracked symlink or submodule")
+                    checked_path(path)
+                    if not path.is_file():
+                        raise OSError("not a regular tracked file")
+                    with path.open("rb"):
+                        pass  # Check readability without loading content a second time.
+                except OSError as error:
+                    if path in required:
+                        errors.append(f"Rename refused: cannot verify {name} ({error})")
+                    else:
+                        patch_set.warnings.append(f"Rename warning: not scanned {name} ({error})")
+                    continue
+                scan_names.append(name)
+            if errors:
+                return errors
+
+            batches, batch, argument_bytes = [], [], 0
+            for name in scan_names:
+                size = len(os.fsencode(name)) + 1
+                if batch and argument_bytes + size > _RENAME_GREP_ARGUMENT_BYTES:
+                    batches.append(batch)
+                    batch, argument_bytes = [], 0
+                batch.append(name)
+                argument_bytes += size
+            if batch:
+                batches.append(batch)
+            text_files = set()
+            for batch in batches:
+                result = subprocess.run(
+                    ["git", "-C", str(root), "--literal-pathspecs", "grep", "-I", "--null",
+                     "-l", "-e", "", "--", *batch],
+                    capture_output=True, timeout=30,
+                )
+                if result.returncode not in (0, 1):
+                    return ["Rename refused: Git could not classify tracked text files"]
+                text_files.update(os.fsdecode(name) for name in result.stdout.split(b"\0") if name)
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            return [f"Rename refused: cannot enumerate tracked files ({type(error).__name__})"]
+
+        errors = []
+        applicator = TransactionalApplicator(patch_set.patches)
+        class_types = {"class", "interface", "struct", "record", "entity", "model", "orm_model", "dataclass"}
+        if plan.source_symbol.type in class_types:
+            class_names = {plan.source_symbol.name}
+        else:
+            # File targets need the same class names on host and scoped seats. Read the
+            # source rather than relying on class nodes being present in the scoped graph.
+            try:
+                source_text = source.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                source_text = ""
+            class_names = set(re.findall(r"\b(?:class|interface|struct|record)\s+([\w$]+)", source_text))
+            if not class_names:
+                class_names = {plan.source_symbol.name, source.stem}
+        class_pattern = re.compile(r"(?<![\w$])(?:" + "|".join(re.escape(n) for n in sorted(class_names)) + r")(?![\w$])")
+        snake_name = PythonGenerator()._camel_to_snake(old_name)
+        pascal_name = "".join(part[:1].upper() + part[1:] for part in snake_name.split("_"))
+        old_names = {old_name, snake_name, pascal_name, pascal_name[:1].lower() + pascal_name[1:]}
+        old_names |= {prefix + name[:1].upper() + name[1:]
+                      for name in old_names for prefix in ("get", "set", "is")}
+        attributes = "|".join(re.escape(n) for n in sorted(old_names) if n)
+        trivia = r"(?:\s|\\\r?\n|/\*[\s\S]*?\*/|//[^\r\n]*|\#[^\r\n]*)*"
+        pattern = re.compile(rf"\.{trivia}(?P<field>{attributes})(?![\w$])")
+        for name in scan_names:
+            path = root / name
+            try:
+                if not checked_path(path).is_relative_to(root) or not path.is_file():
+                    raise OSError("not a regular tracked file inside the repository")
+                # Git's binary classification respects .gitattributes, including -diff.
+                # Source, edited and planned files must all remain verifiable.
+                if name not in text_files and path not in required:
+                    continue
+                data = path.read_bytes()
+                if data.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+                    content = data.decode("utf-32")
+                elif data.startswith((b"\xff\xfe", b"\xfe\xff")):
+                    content = data.decode("utf-16")
+                elif b"\0" in data:
+                    if path in required:
+                        raise OSError("source file contains binary data")
+                    patch_set.warnings.append(f"Rename warning: not scanned {name} (NUL-containing text)")
+                    continue
+                else:
+                    content = data.decode("utf-8-sig")
+                if "\0" in content:
+                    raise OSError("source text contains NUL data")
+                if path in by_file:
+                    content = applicator._patched_text(str(path), by_file[path])
+            except UnicodeDecodeError:
+                if path in required:
+                    errors.append(f"Rename refused: cannot verify {name} (cannot decode required text)")
+                else:
+                    patch_set.warnings.append(f"Rename warning: not scanned {name} (cannot decode text)")
+                continue
+            except (OSError, SafetyError) as error:
+                if path in required:
+                    errors.append(f"Rename refused: cannot verify {name} ({error})")
+                else:
+                    patch_set.warnings.append(f"Rename warning: not scanned {name} ({error})")
+                continue
+
+            related_file = path in planned or class_pattern.search(content) is not None
+            line, offset = 1, 0
+            unresolved, unlinked = set(), set()
+            for match in pattern.finditer(content):
+                position = match.start("field")
+                line += content.count("\n", offset, position)
+                offset = position
+                (unresolved if related_file else unlinked).add(line)
+            for line in sorted(unresolved):
+                errors.append(f"Rename refused: unresolved attribute read at {name}:{line} ({old_name})")
+            for line in sorted(unlinked):
+                patch_set.warnings.append(f"Rename warning: unlinked attribute read at {name}:{line} ({old_name}); review manually")
+        return errors
 
     def propagate(
         self,
@@ -348,7 +576,8 @@ class PropagationEngine:
     def _get_direct_references(
         self,
         cursor,
-        symbol_id: str
+        symbol_id: str,
+        infer_names: bool = True,
     ) -> List[Dict[str, Any]]:
         """Get all references to/from a symbol across all reference tables.
 
@@ -464,6 +693,10 @@ class PropagationEngine:
                     _add_result(row[tbl_query[2]], row["ref_type"], tbl_query[1], row["confidence"] or "medium")
             except sqlite3.OperationalError:
                 pass  # intentional: table may not exist in older index versions
+
+        # A shared spelling is not field identity. Renames use only stored relationships.
+        if not infer_names:
+            return results
 
         # 8. Cross-language and name-based reference discovery.
         # Always runs (not just as fallback) to find:

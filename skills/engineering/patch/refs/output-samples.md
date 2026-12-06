@@ -140,6 +140,33 @@ patch.py remove "User.java::User" --field legacyStatus
 patch.py remove "Entity.java::Entity" --field oldField --verbose   # preview
 ```
 
+Rename requires sources tracked in one Git repository. Only stored relationships connect types;
+matching names alone do not authorize editing a different type. Before returning patches, rename
+checks the proposed result for old dot-attribute reads in Git-classified tracked text, including
+common snake/camel/Pascal spellings and get/set/is accessor names. A file is related when the
+graph plan reaches it or it names the target class, including an import. An uncovered read in
+a related file refuses the rename; other matches become named `file:line` warnings for manual
+review and do not authorize edits. The existing Python generator can still rename matching
+fields in unrelated classes within the same file ([#1661](https://github.com/mikeparcewski/wicked-garden/issues/1661));
+inspect those proposed edits before applying. That class-scoping defect is tracked separately.
+
+Comments and line continuations between the dot and name do not hide a read. A refusal exits
+nonzero with zero patches and applies nothing. A new output
+path is left absent. If the requested output already exists, it and its manifest are replaced
+with an error record containing zero patches; `apply` rejects that record, including in dry-run.
+
+The relevance check is conservative and does not establish type identity or analyze dynamically
+computed names. Review warnings before applying: unlinked matches and undecodable text were not
+verified. Git's binary classification, including `.gitattributes`, selects the text to check;
+detected unrelated binary assets are excluded. UTF-8 and BOM-marked UTF-16/UTF-32 are checked
+when classified as text. Unrelated paths that cannot safely be scanned—including tracked
+symlinks, submodules, symlinked directories, missing or sparse-excluded files, index conflicts,
+and unreadable or undecodable text—are skipped with named `not scanned` warnings. The rename
+source, every planned file, and every proposed edit must remain tracked, regular, contained,
+and readable: the same conditions on those paths refuse, as do binary required inputs.
+The scan expects a stable checkout; it does not lock files against concurrent edits or
+filesystem replacement.
+
 ## apply — workflow & patches-file schema
 
 ```bash
