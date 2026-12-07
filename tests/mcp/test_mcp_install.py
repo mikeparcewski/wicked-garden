@@ -494,6 +494,45 @@ def test_from_run_uses_the_run_s_branch_point_when_origin_main_is_behind_local_m
     assert json.loads(done.stdout.strip().splitlines()[-1])["key"] == "notes-srv"
 
 
+def test_from_run_refuses_when_a_merge_base_fails(rig, repo):
+    # #1680 R-B: a ref that exists but whose merge-base fails must not leave only a stale ref's older base, whose
+    # diff holds a server added before the run. Here the run changed only README.
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    _server(rig, repo / "docs", "docs-srv")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "local main adds docs")
+    _git(repo, "checkout", "-q", "-b", "wicked/run2")
+    (repo / "README.md").write_text("x", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "run changes README only")
+    stub = rig.tmp / "merge-base-fails"
+    stub.mkdir()
+    _stub(stub / "git", "#!/bin/sh\ncase \" $* \" in *\" merge-base HEAD main \"*) exit 1;; esac\n"
+                        f"exec {shutil.which('git')} \"$@\"\n")
+    done = subprocess.run([sys.executable, str(INSTALL), "--from-run", "--dry-run", "--json",
+                           "--crew-url", "http://127.0.0.1:1"], capture_output=True, text=True, timeout=120,
+                          env={**rig.env, "WICKED_TREE": "0" * 40,
+                               "PATH": f"{stub}{os.pathsep}{rig.env['PATH']}"}, cwd=repo)
+    assert done.returncode == 2, done.stdout + done.stderr
+    error = done.stdout + done.stderr
+    assert "merge-base HEAD main" in error and "--dir" in error
+    assert str(repo / "docs" / "mcp-server.config.json") in error
+
+
+def test_from_run_refuses_when_the_run_added_only_a_link_to_a_config(rig, repo):
+    # #1680 R-B: a changed symlink is not the config it points at; adding only such a link touched no config.
+    (repo / "alias.json").symlink_to(Path("giphy") / "mcp-server.config.json")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "add a link to giphy's config")
+
+    done = _plan_from_run(rig, repo)
+
+    assert done.returncode == 2, done.stdout + done.stderr
+    error = done.stdout + done.stderr
+    assert "touched 0" in error and "--dir" in error
+
+
 def test_key_mismatch_and_bad_cli_are_argument_errors(rig):
     assert rig.run("--dir", str(rig.srv), "--key", "nope")[0] == 2
     assert rig.run("--dir", str(rig.srv), "--cli", "emacs")[0] == 2
