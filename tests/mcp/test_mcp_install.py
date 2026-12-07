@@ -533,6 +533,36 @@ def test_from_run_refuses_when_the_run_added_only_a_link_to_a_config(rig, repo):
     assert "touched 0" in error and "--dir" in error
 
 
+def _rev(repo: Path, ref: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), "rev-parse", ref], capture_output=True, text=True, check=True,
+                          timeout=60).stdout.strip()
+
+
+def test_from_run_diffs_against_the_base_the_engine_recorded_with_main_absent_and_origin_main_stale(rig, repo):
+    # #1680 R-B round 2: refs only guess the branch point. With local main gone and origin/main behind the commit
+    # the run was cut from, a README-only run must not count docs/ (added before the run) as its change.
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    _server(rig, repo / "docs", "docs-srv")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "main adds docs before the run")
+    recorded = _rev(repo, "HEAD")
+    _git(repo, "checkout", "-q", "-b", "wicked/run3")
+    _git(repo, "branch", "-D", "main", "wicked/run")
+    (repo / "README.md").write_text("x", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "run changes README only")
+
+    done = subprocess.run([sys.executable, str(INSTALL), "--from-run", "--dry-run", "--json",
+                           "--crew-url", "http://127.0.0.1:1"], capture_output=True, text=True, timeout=120,
+                          env={**rig.env, "WICKED_TREE": "0" * 40, "WICKED_RUN_BASE": recorded}, cwd=repo)
+
+    assert done.returncode == 2, done.stdout + done.stderr
+    error = done.stdout + done.stderr
+    assert "touched 0" in error and "--dir" in error
+    assert str(repo / "docs" / "mcp-server.config.json") in error
+
+
 def test_key_mismatch_and_bad_cli_are_argument_errors(rig):
     assert rig.run("--dir", str(rig.srv), "--key", "nope")[0] == 2
     assert rig.run("--dir", str(rig.srv), "--cli", "emacs")[0] == 2
