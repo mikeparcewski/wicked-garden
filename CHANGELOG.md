@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- The MCP-server install plan (`install.py --from-run`) no longer stops in a repo that already holds several servers: it installs the one `mcp-server.config.json` the run's diff added or changed against its base (of the merge-bases with `origin/HEAD`, `origin/main`, `origin/master`, `main` and `master`, the one nearest the run's head). A config counts by its own path, never by what a changed symlink points at. A diff that touched none or several configs, a tree with no derivable base, or a git call that fails (a merge-base for any of those refs included) still exits 2 naming the candidates, the reason, and `--dir`; `--dir` and the single-config case are unchanged (#1678).
+- The MCP-server install plan (`install.py --from-run`) no longer stops in a repo that already holds several servers: it installs the one `mcp-server.config.json` the run's diff added or changed against the base the engine recorded for the run (`WICKED_RUN_BASE`, the commit its worktree was minted from; never a base guessed from refs). A config counts by its own path, never by what a changed symlink points at. A diff that touched none or several configs, no recorded base (or one that is not a commit here or not an ancestor of the run's head), or a git call that fails still exits 2 naming the candidates, the reason, and `--dir`; `--dir` and the single-config case are unchanged (#1678).
 
 ## [12.74.0] — 2026-12-06
 

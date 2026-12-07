@@ -26,9 +26,9 @@ daemon's registry. Neither set exits 2 naming the remedy.
 
 1. **Locate** the server: ``--from-run`` finds the one ``mcp-server.config.json`` under
    the run's worktree (the cwd; ``$WICKED_TREE`` when it names a directory), outside node_modules/dist; ``--dir`` names it. A tree holding
-   several configs installs the one the run's diff added or changed against its base (of the merge-bases with
-   origin/HEAD, origin/main, origin/master, main and master, the one nearest HEAD; garden#1678); a diff touching none or several, or no derivable base, exits 2
-   naming the candidates. The key and version come from that config.
+   several configs installs the one the run's diff added or changed against the base the engine recorded for the
+   run (``$WICKED_RUN_BASE``, the commit its worktree was minted from; garden#1678); a diff touching none or several,
+   or no usable recorded base, exits 2 naming the candidates and the reason. The key and version come from that config.
 2. **Stage** into ``<root>/<key>/next/`` (root: ``--install-root``, ``$WICKED_MCP_INSTALL_ROOT``,
    else ``$WICKED_HOME/mcp-servers``, else ``~/.wicked/mcp-servers``; an empty variable counts as unset): ``npm ci --ignore-scripts && npm run build`` in the server
    dir, copy dist/ + package.json + package-lock.json + tools.json + mcp-server.config.json,
@@ -323,8 +323,9 @@ def missing_config(server_dir: Path) -> str:
             f"(scaffold.py --lang typescript) or --from-npm")
 
 
-# The refs a run's worktree branch may be cut from (garden#1678).
-BASE_REFS = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
+# The commit the run's worktree was minted from, as the engine recorded it for every Tool unit of the run
+# (wicked-core ToolRunEnv, beside WICKED_TREE; garden#1678). Unset when the run recorded none.
+RUN_BASE_ENV = "WICKED_RUN_BASE"
 GIT_TIMEOUT_S = 30
 # A caller's git environment would point ``git -C <tree>`` at another repository.
 GIT_REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
@@ -354,41 +355,26 @@ def _paths(out: bytes) -> list[str]:
 
 
 def run_base(tree: Path) -> tuple[str | None, str]:
-    """The run's branch point and, when there is none, why: of the merge-bases of HEAD with each of BASE_REFS
-    that exists, the one nearest HEAD (a stale ``origin/main`` behind a local ``main`` the run was cut from
-    would add that main's own commits). HEAD itself is valid: the run's changes may not be committed yet.
-    A ref that exists but whose merge-base git cannot give fails closed: skipping it could leave only a stale
-    ref's older base, whose diff holds changes made before the run."""
-    if _git_raw(tree, "rev-parse", "--verify", "-q", "HEAD^{commit}") is None:
-        return None, "no git repository with a commit here"
-    points: list[str] = []
-    for ref in BASE_REFS:
-        known = _git_run(tree, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
-        if known is not None and known[0] == 1 and not known[1].strip():
-            continue  # no such ref
-        if known is None or known[0] != 0:
-            return None, f"git could not read {ref}"
-        out = _git_raw(tree, "merge-base", "HEAD", ref)
-        point = out.decode("ascii", "replace").strip() if out else ""
-        if not point:
-            return None, f"git merge-base HEAD {ref} failed"
-        if point not in points:
-            points.append(point)
-    if not points:
-        return None, "none of " + ", ".join(BASE_REFS) + " exists"
-    best, nearest = None, None
-    for point in points:
-        out = _git_raw(tree, "rev-list", "--count", f"{point}..HEAD")
-        if out is None:
-            return None, f"git rev-list {point}..HEAD failed"
-        n = int(out.strip() or b"0")
-        if nearest is None or n < nearest:
-            best, nearest = point, n
-    return best, ""
+    """The run's base and, when it cannot be used, why: the commit the engine recorded (``$WICKED_RUN_BASE``),
+    never one guessed from refs a run or a stale remote can move. It must be a commit in this repository and an
+    ancestor of HEAD, or the run's diff against it would hold changes made outside the run."""
+    base = os.environ.get(RUN_BASE_ENV, "").strip()
+    if not base:
+        return None, f"the engine recorded no base for this run (${RUN_BASE_ENV} is unset)"
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base):
+        return None, f"${RUN_BASE_ENV} is not a commit id"
+    if _git_raw(tree, "rev-parse", "--verify", "-q", f"{base}^{{commit}}") is None:
+        return None, f"the recorded base {base} is not a commit in this repository"
+    done = _git_run(tree, "merge-base", "--is-ancestor", base, "HEAD")
+    if done is None or done[0] not in (0, 1):
+        return None, f"git merge-base --is-ancestor {base} HEAD failed"
+    if done[0] == 1:
+        return None, f"the recorded base {base} is not an ancestor of the run's HEAD"
+    return base, ""
 
 
 def changed_configs(tree: Path, found: list[Path]) -> list[Path] | str:
-    """garden#1678: the configs in ``found`` the run added or changed against its base (``run_base``):
+    """garden#1678: the configs in ``found`` the run added or changed against its recorded base (``run_base``):
     committed, staged, unstaged and untracked changes alike. A config counts by its OWN path only, never by
     what a changed symlink points at. A str is why the run's changes cannot be read (no git, no base, a failed
     or timed-out git call), so the caller refuses and names every candidate."""

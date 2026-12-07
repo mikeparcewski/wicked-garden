@@ -346,10 +346,17 @@ def repo(rig):
     return root
 
 
-def _plan_from_run(rig, root: Path):
+def _plan_from_run(rig, root: Path, base: str | None = None, path: str | None = None):
+    """``install.py --from-run`` as the engine's install Tool phase runs it: in the worktree, with the worktree's
+    tree id and the run's recorded base (``WICKED_RUN_BASE``) when ``base`` is given."""
+    env = {**rig.env, "WICKED_TREE": "0" * 40}
+    if base is not None:
+        env["WICKED_RUN_BASE"] = base
+    if path is not None:
+        env["PATH"] = path
     return subprocess.run([sys.executable, str(INSTALL), "--from-run", "--dry-run", "--json",
                            "--crew-url", "http://127.0.0.1:1"], capture_output=True, text=True, timeout=120,
-                          env={**rig.env, "WICKED_TREE": "0" * 40}, cwd=root)
+                          env=env, cwd=root)
 
 
 def test_from_run_picks_the_config_the_runs_diff_added_in_a_repo_with_servers(rig, repo):
@@ -357,7 +364,7 @@ def test_from_run_picks_the_config_the_runs_diff_added_in_a_repo_with_servers(ri
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "add notes")
 
-    done = _plan_from_run(rig, repo)
+    done = _plan_from_run(rig, repo, _rev(repo, "main"))
 
     assert done.returncode == 0, done.stdout + done.stderr
     assert json.loads(done.stdout.strip().splitlines()[-1])["key"] == "notes-srv"
@@ -376,7 +383,7 @@ def test_from_run_refuses_when_the_diff_touched_two_configs_naming_them(rig, rep
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "add two")
 
-    done = _plan_from_run(rig, repo)
+    done = _plan_from_run(rig, repo, _rev(repo, "main"))
 
     assert done.returncode == 2, done.stdout + done.stderr
     error = done.stdout + done.stderr
@@ -390,7 +397,7 @@ def test_from_run_refuses_when_the_diff_touched_no_config(rig, repo):
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "docs only")
 
-    done = _plan_from_run(rig, repo)
+    done = _plan_from_run(rig, repo, _rev(repo, "main"))
 
     assert done.returncode == 2, done.stdout + done.stderr
     error = done.stdout + done.stderr
@@ -413,7 +420,7 @@ def test_from_run_picks_a_config_the_run_has_not_committed_yet(rig, repo, stage)
         if stage == "staged":
             _git(repo, "add", "-A")
 
-    done = _plan_from_run(rig, repo)
+    done = _plan_from_run(rig, repo, _rev(repo, "main"))
 
     assert done.returncode == 0, done.stdout + done.stderr
     assert json.loads(done.stdout.strip().splitlines()[-1])["key"] == expected
@@ -445,10 +452,7 @@ def test_from_run_refuses_when_git_cannot_list_the_diff(rig, repo):
     stub.mkdir()
     _stub(stub / "git", "#!/bin/sh\ncase \" $* \" in *\" diff \"*) exit 1;; esac\n"
                         f"exec {shutil.which('git')} \"$@\"\n")
-    done = subprocess.run([sys.executable, str(INSTALL), "--from-run", "--dry-run", "--json",
-                           "--crew-url", "http://127.0.0.1:1"], capture_output=True, text=True, timeout=120,
-                          env={**rig.env, "WICKED_TREE": "0" * 40,
-                               "PATH": f"{stub}{os.pathsep}{rig.env['PATH']}"}, cwd=repo)
+    done = _plan_from_run(rig, repo, _rev(repo, "main"), f"{stub}{os.pathsep}{rig.env['PATH']}")
     assert done.returncode == 2, done.stdout + done.stderr
     error = done.stdout + done.stderr
     assert str(repo / "notes" / "mcp-server.config.json") in error
@@ -470,7 +474,7 @@ def test_from_run_picks_the_added_config_when_diff_relative_is_set_in_a_subdirec
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "add c")
 
-    done = _plan_from_run(rig, root / "servers")
+    done = _plan_from_run(rig, root / "servers", _rev(root, "main"))
 
     assert done.returncode == 0, done.stdout + done.stderr
     assert json.loads(done.stdout.strip().splitlines()[-1])["key"] == "c-srv"
@@ -488,15 +492,15 @@ def test_from_run_uses_the_run_s_branch_point_when_origin_main_is_behind_local_m
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "run adds notes")
 
-    done = _plan_from_run(rig, repo)
+    done = _plan_from_run(rig, repo, _rev(repo, "main"))
 
     assert done.returncode == 0, done.stdout + done.stderr
     assert json.loads(done.stdout.strip().splitlines()[-1])["key"] == "notes-srv"
 
 
 def test_from_run_refuses_when_a_merge_base_fails(rig, repo):
-    # #1680 R-B: a ref that exists but whose merge-base fails must not leave only a stale ref's older base, whose
-    # diff holds a server added before the run. Here the run changed only README.
+    # #1680 R-B: a failed merge-base must refuse, never fall back to a base whose diff holds a server added before
+    # the run. Here the run changed only README, and git fails the recorded base's ancestry check.
     _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     _git(repo, "checkout", "-q", "main")
     _server(rig, repo / "docs", "docs-srv")
@@ -508,15 +512,12 @@ def test_from_run_refuses_when_a_merge_base_fails(rig, repo):
     _git(repo, "commit", "-q", "-m", "run changes README only")
     stub = rig.tmp / "merge-base-fails"
     stub.mkdir()
-    _stub(stub / "git", "#!/bin/sh\ncase \" $* \" in *\" merge-base HEAD main \"*) exit 1;; esac\n"
+    _stub(stub / "git", "#!/bin/sh\ncase \" $* \" in *\" merge-base \"*) exit 128;; esac\n"
                         f"exec {shutil.which('git')} \"$@\"\n")
-    done = subprocess.run([sys.executable, str(INSTALL), "--from-run", "--dry-run", "--json",
-                           "--crew-url", "http://127.0.0.1:1"], capture_output=True, text=True, timeout=120,
-                          env={**rig.env, "WICKED_TREE": "0" * 40,
-                               "PATH": f"{stub}{os.pathsep}{rig.env['PATH']}"}, cwd=repo)
+    done = _plan_from_run(rig, repo, _rev(repo, "main"), f"{stub}{os.pathsep}{rig.env['PATH']}")
     assert done.returncode == 2, done.stdout + done.stderr
     error = done.stdout + done.stderr
-    assert "merge-base HEAD main" in error and "--dir" in error
+    assert "merge-base --is-ancestor" in error and "--dir" in error
     assert str(repo / "docs" / "mcp-server.config.json") in error
 
 
@@ -526,7 +527,7 @@ def test_from_run_refuses_when_the_run_added_only_a_link_to_a_config(rig, repo):
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "add a link to giphy's config")
 
-    done = _plan_from_run(rig, repo)
+    done = _plan_from_run(rig, repo, _rev(repo, "main"))
 
     assert done.returncode == 2, done.stdout + done.stderr
     error = done.stdout + done.stderr
@@ -561,6 +562,26 @@ def test_from_run_diffs_against_the_base_the_engine_recorded_with_main_absent_an
     error = done.stdout + done.stderr
     assert "touched 0" in error and "--dir" in error
     assert str(repo / "docs" / "mcp-server.config.json") in error
+
+
+def test_from_run_refuses_with_the_reason_when_the_run_has_no_usable_recorded_base(rig, repo):
+    # #1680 R-B round 2: no base is guessed from refs. No recorded base, or one off the run's history, refuses.
+    _server(rig, repo / "notes", "notes-srv")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "add notes")
+    _git(repo, "checkout", "-q", "main")
+    (repo / "elsewhere.md").write_text("x", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "main moves on")
+    off_history = _rev(repo, "HEAD")
+    _git(repo, "checkout", "-q", "wicked/run")
+
+    for base, why in ((None, "recorded no base"), (off_history, "not an ancestor"), ("f" * 40, "not a commit")):
+        done = _plan_from_run(rig, repo, base)
+        assert done.returncode == 2, done.stdout + done.stderr
+        error = done.stdout + done.stderr
+        assert why in error and "--dir" in error, error
+        assert str(repo / "notes" / "mcp-server.config.json") in error
 
 
 def test_key_mismatch_and_bad_cli_are_argument_errors(rig):
