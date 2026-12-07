@@ -25,8 +25,10 @@ bound URL for every governed unit). There is no port default: a guessed ``:7701`
 daemon's registry. Neither set exits 2 naming the remedy.
 
 1. **Locate** the server: ``--from-run`` finds the one ``mcp-server.config.json`` under
-   the run's worktree (the cwd; ``$WICKED_TREE`` when it names a directory), outside node_modules/dist; ``--dir`` names it. The key and
-   version come from that config.
+   the run's worktree (the cwd; ``$WICKED_TREE`` when it names a directory), outside node_modules/dist; ``--dir`` names it. A tree holding
+   several configs installs the one the run's diff added or changed against the base the engine recorded for the
+   run (``$WICKED_RUN_BASE``, the commit its worktree was minted from; garden#1678); a diff touching none or several,
+   or no usable recorded base, exits 2 naming the candidates and the reason. The key and version come from that config.
 2. **Stage** into ``<root>/<key>/next/`` (root: ``--install-root``, ``$WICKED_MCP_INSTALL_ROOT``,
    else ``$WICKED_HOME/mcp-servers``, else ``~/.wicked/mcp-servers``; an empty variable counts as unset): ``npm ci --ignore-scripts && npm run build`` in the server
    dir, copy dist/ + package.json + package-lock.json + tools.json + mcp-server.config.json,
@@ -321,6 +323,78 @@ def missing_config(server_dir: Path) -> str:
             f"(scaffold.py --lang typescript) or --from-npm")
 
 
+# The commit the run's worktree was minted from, as the engine recorded it for every Tool unit of the run
+# (wicked-core ToolRunEnv, beside WICKED_TREE; garden#1678). Unset when the run recorded none.
+RUN_BASE_ENV = "WICKED_RUN_BASE"
+GIT_TIMEOUT_S = 30
+# A caller's git environment would point ``git -C <tree>`` at another repository.
+GIT_REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES")
+
+
+def _git_run(tree: Path, *argv: str) -> tuple[int, bytes] | None:
+    """``git`` in ``tree``: its exit code and stdout bytes, or None when git is missing or times out. Raw, for
+    NUL-separated path lists (``_git`` above is the one-line value form)."""
+    env = {k: v for k, v in os.environ.items() if k not in GIT_REPO_ENV}
+    try:
+        done = subprocess.run(["git", "-C", str(tree), *argv], capture_output=True, timeout=GIT_TIMEOUT_S,
+                              env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.returncode, done.stdout
+
+
+def _git_raw(tree: Path, *argv: str) -> bytes | None:
+    """``_git_run``'s stdout when git ran and succeeded, else None."""
+    done = _git_run(tree, *argv)
+    return done[1] if done is not None and done[0] == 0 else None
+
+
+def _paths(out: bytes) -> list[str]:
+    return [os.fsdecode(p) for p in out.split(b"\0") if p]
+
+
+def run_base(tree: Path) -> tuple[str | None, str]:
+    """The run's base and, when it cannot be used, why: the commit the engine recorded (``$WICKED_RUN_BASE``),
+    never one guessed from refs a run or a stale remote can move. It must be a commit in this repository and an
+    ancestor of HEAD, or the run's diff against it would hold changes made outside the run."""
+    base = os.environ.get(RUN_BASE_ENV, "").strip()
+    if not base:
+        return None, f"the engine recorded no base for this run (${RUN_BASE_ENV} is unset)"
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base):
+        return None, f"${RUN_BASE_ENV} is not a commit id"
+    if _git_raw(tree, "rev-parse", "--verify", "-q", f"{base}^{{commit}}") is None:
+        return None, f"the recorded base {base} is not a commit in this repository"
+    done = _git_run(tree, "merge-base", "--is-ancestor", base, "HEAD")
+    if done is None or done[0] not in (0, 1):
+        return None, f"git merge-base --is-ancestor {base} HEAD failed"
+    if done[0] == 1:
+        return None, f"the recorded base {base} is not an ancestor of the run's HEAD"
+    return base, ""
+
+
+def changed_configs(tree: Path, found: list[Path]) -> list[Path] | str:
+    """garden#1678: the configs in ``found`` the run added or changed against its recorded base (``run_base``):
+    committed, staged, unstaged and untracked changes alike. A config counts by its OWN path only, never by
+    what a changed symlink points at. A str is why the run's changes cannot be read (no git, no base, a failed
+    or timed-out git call), so the caller refuses and names every candidate."""
+    base, why = run_base(tree)
+    if base is None:
+        return why
+    top = _git_raw(tree, "rev-parse", "--show-toplevel")
+    # Repo-relative whatever ``diff.relative`` says; no external diff or textconv runs for a name list.
+    diff = _git_raw(tree, "diff", "--no-relative", "--no-ext-diff", "--no-textconv", "--name-only",
+                    "--no-renames", "-z", base, "--")
+    untracked = _git_raw(tree, "ls-files", "--others", "--exclude-standard", "--full-name", "-z")
+    if not top or diff is None or untracked is None:
+        return "git could not list the run's changes"
+    # git's names never pass through a symlinked directory: compare each config by its directory's real path
+    # and its own name, never by resolving the file itself (a changed link to a config is not that config).
+    root = Path(os.fsdecode(top.rstrip(b"\r\n"))).resolve()
+    paths = {root / name for name in _paths(diff) + _paths(untracked)}
+    return [p for p in found if p.parent.resolve() / p.name in paths]
+
+
 def locate(args) -> tuple[Path | None, dict]:
     if args.dir is not None:
         config_path = args.dir / CONFIG_NAME
@@ -331,6 +405,20 @@ def locate(args) -> tuple[Path | None, dict]:
     elif args.from_run:
         tree = run_tree()
         found = find_configs(tree)
+        if len(found) > 1:
+            changed = changed_configs(tree, found)
+            if isinstance(changed, str):
+                names = ", ".join(str(p) for p in found)
+                raise Failure(2, f"--from-run needs exactly one {CONFIG_NAME} under {tree}; found {len(found)} "
+                                 f"({names}), and the run's changes cannot be read ({changed}) — "
+                                 f"pass --dir <server dir>")
+            if len(changed) == 1:
+                found = changed
+            else:
+                names = ", ".join(str(p) for p in (changed or found))
+                raise Failure(2, f"--from-run needs exactly one {CONFIG_NAME} added or changed by the run under "
+                                 f"{tree}; its diff touched {len(changed)}, the candidates are {names} — "
+                                 f"pass --dir <server dir>")
         if len(found) != 1:
             names = ", ".join(str(p) for p in found) or "none"
             raise Failure(2, f"--from-run needs exactly one {CONFIG_NAME} under {tree}; found "

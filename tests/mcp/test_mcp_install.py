@@ -315,6 +315,275 @@ def test_two_configs_in_the_tree_exit_2_naming_both(rig):
     assert "node_modules" not in out["error"] and "--dir" in out["error"]
 
 
+def _git(repo: Path, *argv: str) -> None:
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                    "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *argv],
+                   check=True, capture_output=True, timeout=60)
+
+
+def _server(rig, where: Path, key: str) -> Path:
+    where.mkdir(parents=True, exist_ok=True)
+    for name in ("package.json", "package-lock.json", "tools.json"):
+        shutil.copyfile(rig.srv / name, where / name)
+    (where / "mcp-server.config.json").write_text(json.dumps(
+        {"key": key, "version": "0.1.0", "transport": "stdio", "baseUrl": "https://api.example.com"}),
+        encoding="utf-8")
+    return where
+
+
+@pytest.fixture
+def repo(rig):
+    """garden#1678: a repo whose base commit (main) already holds two servers, the root and giphy/, with the
+    run's worktree branch cut from it."""
+    root = rig.tmp / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    _server(rig, root, "root-srv")
+    _server(rig, root / "giphy", "giphy")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    _git(root, "checkout", "-q", "-b", "wicked/run")
+    return root
+
+
+def _plan_from_run(rig, root: Path, base: str | None = None, path: str | None = None):
+    """``install.py --from-run`` as the engine's install Tool phase runs it: in the worktree, with the worktree's
+    tree id and the run's recorded base (``WICKED_RUN_BASE``) when ``base`` is given."""
+    env = {**rig.env, "WICKED_TREE": "0" * 40}
+    if base is not None:
+        env["WICKED_RUN_BASE"] = base
+    if path is not None:
+        env["PATH"] = path
+    return subprocess.run([sys.executable, str(INSTALL), "--from-run", "--dry-run", "--json",
+                           "--crew-url", "http://127.0.0.1:1"], capture_output=True, text=True, timeout=120,
+                          env=env, cwd=root)
+
+
+def test_from_run_picks_the_config_the_runs_diff_added_in_a_repo_with_servers(rig, repo):
+    _server(rig, repo / "notes", "notes-srv")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "add notes")
+
+    done = _plan_from_run(rig, repo, _rev(repo, "main"))
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads(done.stdout.strip().splitlines()[-1])["key"] == "notes-srv"
+
+
+def test_from_run_with_one_config_in_the_tree_is_unchanged(rig):
+    done = _plan_from_run(rig, rig.tree)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads(done.stdout.strip().splitlines()[-1])["key"] == "acme-notes"
+
+
+def test_from_run_refuses_when_the_diff_touched_two_configs_naming_them(rig, repo):
+    _server(rig, repo / "notes", "notes-srv")
+    _server(rig, repo / "docs", "docs-srv")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "add two")
+
+    done = _plan_from_run(rig, repo, _rev(repo, "main"))
+
+    assert done.returncode == 2, done.stdout + done.stderr
+    error = done.stdout + done.stderr
+    assert str(repo / "notes" / "mcp-server.config.json") in error
+    assert str(repo / "docs" / "mcp-server.config.json") in error
+    assert str(repo / "giphy") not in error and "--dir" in error
+
+
+def test_from_run_refuses_when_the_diff_touched_no_config(rig, repo):
+    (repo / "README.md").write_text("x", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "docs only")
+
+    done = _plan_from_run(rig, repo, _rev(repo, "main"))
+
+    assert done.returncode == 2, done.stdout + done.stderr
+    error = done.stdout + done.stderr
+    assert "touched 0" in error and "--dir" in error
+    assert str(repo / "mcp-server.config.json") in error
+    assert str(repo / "giphy" / "mcp-server.config.json") in error
+
+
+@pytest.mark.parametrize("stage", ["untracked", "staged", "unstaged"])
+def test_from_run_picks_a_config_the_run_has_not_committed_yet(rig, repo, stage):
+    # The run's changes may be uncommitted: HEAD is itself a valid base (garden#1678).
+    if stage == "unstaged":
+        cfg = repo / "giphy" / "mcp-server.config.json"
+        cfg.write_text(json.dumps({"key": "giphy-v2", "version": "0.2.0", "transport": "stdio",
+                                   "baseUrl": "https://api.example.com"}), encoding="utf-8")
+        expected = "giphy-v2"
+    else:
+        _server(rig, repo / "notes", "notes-srv")
+        expected = "notes-srv"
+        if stage == "staged":
+            _git(repo, "add", "-A")
+
+    done = _plan_from_run(rig, repo, _rev(repo, "main"))
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads(done.stdout.strip().splitlines()[-1])["key"] == expected
+
+
+def test_source_provenance_is_git_s_own_value_without_its_newline(rig, repo, monkeypatch):
+    # #1680 R-A: the new selection helper must not replace the one _source() records provenance with.
+    import importlib.util
+    monkeypatch.delenv("WICKED_REPO", raising=False)
+    spec = importlib.util.spec_from_file_location("mcp_install_under_test", INSTALL)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True,
+                          check=True, timeout=60).stdout.strip()
+    src = mod._source(repo, None)
+    assert src["commit"] == head
+    assert src["branch"] == "wicked/run"
+    assert src["repo"] is None
+
+
+def test_from_run_refuses_when_git_cannot_list_the_diff(rig, repo):
+    # #1680 R-A: a failed `git diff` must not leave only the untracked config visible and pick it.
+    cfg = repo / "giphy" / "mcp-server.config.json"
+    cfg.write_text(json.dumps({"key": "giphy-v2", "version": "0.2.0", "transport": "stdio",
+                               "baseUrl": "https://api.example.com"}), encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "edit giphy")
+    _server(rig, repo / "notes", "notes-srv")
+    stub = rig.tmp / "failing-git"
+    stub.mkdir()
+    _stub(stub / "git", "#!/bin/sh\ncase \" $* \" in *\" diff \"*) exit 1;; esac\n"
+                        f"exec {shutil.which('git')} \"$@\"\n")
+    done = _plan_from_run(rig, repo, _rev(repo, "main"), f"{stub}{os.pathsep}{rig.env['PATH']}")
+    assert done.returncode == 2, done.stdout + done.stderr
+    error = done.stdout + done.stderr
+    assert str(repo / "notes" / "mcp-server.config.json") in error
+    assert str(repo / "giphy" / "mcp-server.config.json") in error
+
+
+def test_from_run_picks_the_added_config_when_diff_relative_is_set_in_a_subdirectory_tree(rig, tmp_path):
+    # #1680 R-A: `diff.relative=true` must not turn repo paths into tree paths.
+    root = tmp_path / "rel"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    _server(rig, root / "servers" / "a", "a-srv")
+    _server(rig, root / "servers" / "b", "b-srv")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    _git(root, "config", "diff.relative", "true")
+    _git(root, "checkout", "-q", "-b", "wicked/run")
+    _server(rig, root / "servers" / "c", "c-srv")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "add c")
+
+    done = _plan_from_run(rig, root / "servers", _rev(root, "main"))
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads(done.stdout.strip().splitlines()[-1])["key"] == "c-srv"
+
+
+def test_from_run_uses_the_run_s_branch_point_when_origin_main_is_behind_local_main(rig, repo):
+    # #1680 R-A: a stale origin/main must not pull local main's own unpushed server into the run's diff.
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    _server(rig, repo / "docs", "docs-srv")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "local main adds docs")
+    _git(repo, "checkout", "-q", "-b", "wicked/run2")
+    _server(rig, repo / "notes", "notes-srv")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "run adds notes")
+
+    done = _plan_from_run(rig, repo, _rev(repo, "main"))
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads(done.stdout.strip().splitlines()[-1])["key"] == "notes-srv"
+
+
+def test_from_run_refuses_when_a_merge_base_fails(rig, repo):
+    # #1680 R-B: a failed merge-base must refuse, never fall back to a base whose diff holds a server added before
+    # the run. Here the run changed only README, and git fails the recorded base's ancestry check.
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    _server(rig, repo / "docs", "docs-srv")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "local main adds docs")
+    _git(repo, "checkout", "-q", "-b", "wicked/run2")
+    (repo / "README.md").write_text("x", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "run changes README only")
+    stub = rig.tmp / "merge-base-fails"
+    stub.mkdir()
+    _stub(stub / "git", "#!/bin/sh\ncase \" $* \" in *\" merge-base \"*) exit 128;; esac\n"
+                        f"exec {shutil.which('git')} \"$@\"\n")
+    done = _plan_from_run(rig, repo, _rev(repo, "main"), f"{stub}{os.pathsep}{rig.env['PATH']}")
+    assert done.returncode == 2, done.stdout + done.stderr
+    error = done.stdout + done.stderr
+    assert "merge-base --is-ancestor" in error and "--dir" in error
+    assert str(repo / "docs" / "mcp-server.config.json") in error
+
+
+def test_from_run_refuses_when_the_run_added_only_a_link_to_a_config(rig, repo):
+    # #1680 R-B: a changed symlink is not the config it points at; adding only such a link touched no config.
+    (repo / "alias.json").symlink_to(Path("giphy") / "mcp-server.config.json")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "add a link to giphy's config")
+
+    done = _plan_from_run(rig, repo, _rev(repo, "main"))
+
+    assert done.returncode == 2, done.stdout + done.stderr
+    error = done.stdout + done.stderr
+    assert "touched 0" in error and "--dir" in error
+
+
+def _rev(repo: Path, ref: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), "rev-parse", ref], capture_output=True, text=True, check=True,
+                          timeout=60).stdout.strip()
+
+
+def test_from_run_diffs_against_the_base_the_engine_recorded_with_main_absent_and_origin_main_stale(rig, repo):
+    # #1680 R-B round 2: refs only guess the branch point. With local main gone and origin/main behind the commit
+    # the run was cut from, a README-only run must not count docs/ (added before the run) as its change.
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    _server(rig, repo / "docs", "docs-srv")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "main adds docs before the run")
+    recorded = _rev(repo, "HEAD")
+    _git(repo, "checkout", "-q", "-b", "wicked/run3")
+    _git(repo, "branch", "-D", "main", "wicked/run")
+    (repo / "README.md").write_text("x", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "run changes README only")
+
+    done = subprocess.run([sys.executable, str(INSTALL), "--from-run", "--dry-run", "--json",
+                           "--crew-url", "http://127.0.0.1:1"], capture_output=True, text=True, timeout=120,
+                          env={**rig.env, "WICKED_TREE": "0" * 40, "WICKED_RUN_BASE": recorded}, cwd=repo)
+
+    assert done.returncode == 2, done.stdout + done.stderr
+    error = done.stdout + done.stderr
+    assert "touched 0" in error and "--dir" in error
+    assert str(repo / "docs" / "mcp-server.config.json") in error
+
+
+def test_from_run_refuses_with_the_reason_when_the_run_has_no_usable_recorded_base(rig, repo):
+    # #1680 R-B round 2: no base is guessed from refs. No recorded base, or one off the run's history, refuses.
+    _server(rig, repo / "notes", "notes-srv")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "add notes")
+    _git(repo, "checkout", "-q", "main")
+    (repo / "elsewhere.md").write_text("x", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "main moves on")
+    off_history = _rev(repo, "HEAD")
+    _git(repo, "checkout", "-q", "wicked/run")
+
+    for base, why in ((None, "recorded no base"), (off_history, "not an ancestor"), ("f" * 40, "not a commit")):
+        done = _plan_from_run(rig, repo, base)
+        assert done.returncode == 2, done.stdout + done.stderr
+        error = done.stdout + done.stderr
+        assert why in error and "--dir" in error, error
+        assert str(repo / "notes" / "mcp-server.config.json") in error
+
+
 def test_key_mismatch_and_bad_cli_are_argument_errors(rig):
     assert rig.run("--dir", str(rig.srv), "--key", "nope")[0] == 2
     assert rig.run("--dir", str(rig.srv), "--cli", "emacs")[0] == 2

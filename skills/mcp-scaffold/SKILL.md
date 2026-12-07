@@ -214,8 +214,12 @@ Installs the built TypeScript server — or updates the installed copy — idemp
 config's `key`:
 
 1. **Locate**: `--from-run` finds the one `mcp-server.config.json` in the run's worktree (the
-   cwd; `$WICKED_TREE` is the worktree's tree id, used only when it names a directory), outside `node_modules`/`dist`; more or fewer than one exits 2 naming the
-   candidates. `--dir` names it. The version is the config's `version`.
+   cwd; `$WICKED_TREE` is the worktree's tree id, used only when it names a directory), outside `node_modules`/`dist`. A tree
+   holding several picks the one the run's diff added or changed (committed, staged, unstaged or untracked) against
+   the base the engine recorded for the run (`$WICKED_RUN_BASE`, the commit its worktree was minted from);
+   a config counts by its own path, never a symlink's target; none, several, no usable recorded base or a failed git
+   call exits 2 naming the candidates and the reason. `--dir` names it. The version is
+   the config's `version`.
 2. **Stage**: `npm ci --ignore-scripts && npm run build` in the server dir, then `dist/`,
    `package.json`, `package-lock.json`, `tools.json` and `mcp-server.config.json` are copied
    to `<root>/<key>/next/` and `npm ci --omit=dev --ignore-scripts` runs there. The root is
