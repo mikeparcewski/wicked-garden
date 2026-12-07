@@ -340,14 +340,13 @@ def _git(tree: Path, *argv: str) -> str | None:
 
 def changed_configs(tree: Path, found: list[Path]) -> list[Path] | None:
     """garden#1678: the configs in ``found`` the run added or changed against its base, the branch point of the
-    worktree (the merge-base of HEAD with the first of BASE_REFS that is not HEAD itself): committed, staged,
-    unstaged and untracked changes alike. None when no base can be derived (no git, no such ref), so the caller
-    refuses and names every candidate."""
-    head = (_git(tree, "rev-parse", "HEAD") or "").strip()
+    worktree (the merge-base of HEAD with the first of BASE_REFS that exists; HEAD itself is a valid base, the
+    run's changes may not be committed yet): committed, staged, unstaged and untracked changes alike. None when
+    no base can be derived (no git, no such ref), so the caller refuses and names every candidate."""
     base = None
     for ref in BASE_REFS:
         point = (_git(tree, "merge-base", "HEAD", ref) or "").strip()
-        if point and point != head:
+        if point:
             base = point
             break
     if base is None:
@@ -374,9 +373,10 @@ def locate(args) -> tuple[Path | None, dict]:
             if changed is not None and len(changed) == 1:
                 found = changed
             elif changed is not None:
-                names = ", ".join(str(p) for p in changed) or "none"
+                names = ", ".join(str(p) for p in (changed or found))
                 raise Failure(2, f"--from-run needs exactly one {CONFIG_NAME} added or changed by the run under "
-                                 f"{tree}; its diff touched {len(changed)} ({names}) — pass --dir <server dir>")
+                                 f"{tree}; its diff touched {len(changed)}, the candidates are {names} — "
+                                 f"pass --dir <server dir>")
         if len(found) != 1:
             names = ", ".join(str(p) for p in found) or "none"
             raise Failure(2, f"--from-run needs exactly one {CONFIG_NAME} under {tree}; found "

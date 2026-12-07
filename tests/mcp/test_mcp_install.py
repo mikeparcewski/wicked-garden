@@ -392,7 +392,30 @@ def test_from_run_refuses_when_the_diff_touched_no_config(rig, repo):
     done = _plan_from_run(rig, repo)
 
     assert done.returncode == 2, done.stdout + done.stderr
-    assert "touched 0" in done.stdout + done.stderr
+    error = done.stdout + done.stderr
+    assert "touched 0" in error and "--dir" in error
+    assert str(repo / "mcp-server.config.json") in error
+    assert str(repo / "giphy" / "mcp-server.config.json") in error
+
+
+@pytest.mark.parametrize("stage", ["untracked", "staged", "unstaged"])
+def test_from_run_picks_a_config_the_run_has_not_committed_yet(rig, repo, stage):
+    # The run's changes may be uncommitted: HEAD is itself a valid base (garden#1678).
+    if stage == "unstaged":
+        cfg = repo / "giphy" / "mcp-server.config.json"
+        cfg.write_text(json.dumps({"key": "giphy-v2", "version": "0.2.0", "transport": "stdio",
+                                   "baseUrl": "https://api.example.com"}), encoding="utf-8")
+        expected = "giphy-v2"
+    else:
+        _server(rig, repo / "notes", "notes-srv")
+        expected = "notes-srv"
+        if stage == "staged":
+            _git(repo, "add", "-A")
+
+    done = _plan_from_run(rig, repo)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads(done.stdout.strip().splitlines()[-1])["key"] == expected
 
 
 def test_key_mismatch_and_bad_cli_are_argument_errors(rig):
