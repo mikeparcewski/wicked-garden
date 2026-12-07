@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The MCP-server install plan (`install.py --from-run`) no longer stops in a repo that already holds several servers: it installs the one `mcp-server.config.json` the run's diff added or changed against its base (the merge-base with `origin/HEAD`, `main` or `master`). A diff that touched none or several configs, or a tree with no derivable base, still exits 2 naming the candidates and asking for `--dir`; `--dir` and the single-config case are unchanged (#1678).
+
 ## [12.74.0] — 2026-12-06
 
 ### Fixed

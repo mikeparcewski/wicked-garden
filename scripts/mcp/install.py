@@ -25,8 +25,10 @@ bound URL for every governed unit). There is no port default: a guessed ``:7701`
 daemon's registry. Neither set exits 2 naming the remedy.
 
 1. **Locate** the server: ``--from-run`` finds the one ``mcp-server.config.json`` under
-   the run's worktree (the cwd; ``$WICKED_TREE`` when it names a directory), outside node_modules/dist; ``--dir`` names it. The key and
-   version come from that config.
+   the run's worktree (the cwd; ``$WICKED_TREE`` when it names a directory), outside node_modules/dist; ``--dir`` names it. A tree holding
+   several configs installs the one the run's diff added or changed against its base (the merge-base with
+   origin/HEAD, main or master; garden#1678); a diff touching none or several, or no derivable base, exits 2
+   naming the candidates. The key and version come from that config.
 2. **Stage** into ``<root>/<key>/next/`` (root: ``--install-root``, ``$WICKED_MCP_INSTALL_ROOT``,
    else ``$WICKED_HOME/mcp-servers``, else ``~/.wicked/mcp-servers``; an empty variable counts as unset): ``npm ci --ignore-scripts && npm run build`` in the server
    dir, copy dist/ + package.json + package-lock.json + tools.json + mcp-server.config.json,
@@ -321,6 +323,42 @@ def missing_config(server_dir: Path) -> str:
             f"(scaffold.py --lang typescript) or --from-npm")
 
 
+# The refs a run's worktree branch is cut from, tried in order (garden#1678).
+BASE_REFS = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
+GIT_TIMEOUT_S = 30
+
+
+def _git(tree: Path, *argv: str) -> str | None:
+    """``git`` in ``tree``; its stdout, or None when git is missing, the call fails or ``tree`` is no repository."""
+    try:
+        done = subprocess.run(["git", "-C", str(tree), *argv], capture_output=True, text=True,
+                              timeout=GIT_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def changed_configs(tree: Path, found: list[Path]) -> list[Path] | None:
+    """garden#1678: the configs in ``found`` the run added or changed against its base, the branch point of the
+    worktree (the merge-base of HEAD with the first of BASE_REFS that is not HEAD itself): committed, staged,
+    unstaged and untracked changes alike. None when no base can be derived (no git, no such ref), so the caller
+    refuses and names every candidate."""
+    head = (_git(tree, "rev-parse", "HEAD") or "").strip()
+    base = None
+    for ref in BASE_REFS:
+        point = (_git(tree, "merge-base", "HEAD", ref) or "").strip()
+        if point and point != head:
+            base = point
+            break
+    if base is None:
+        return None
+    top = (_git(tree, "rev-parse", "--show-toplevel") or "").strip()
+    touched = (_git(tree, "diff", "--name-only", "--no-renames", "-z", base) or "").split("\0")
+    touched += (_git(tree, "ls-files", "--others", "--exclude-standard", "--full-name", "-z") or "").split("\0")
+    paths = {(Path(top) / name).resolve() for name in touched if name}
+    return [p for p in found if p.resolve() in paths]
+
+
 def locate(args) -> tuple[Path | None, dict]:
     if args.dir is not None:
         config_path = args.dir / CONFIG_NAME
@@ -331,6 +369,14 @@ def locate(args) -> tuple[Path | None, dict]:
     elif args.from_run:
         tree = run_tree()
         found = find_configs(tree)
+        if len(found) > 1:
+            changed = changed_configs(tree, found)
+            if changed is not None and len(changed) == 1:
+                found = changed
+            elif changed is not None:
+                names = ", ".join(str(p) for p in changed) or "none"
+                raise Failure(2, f"--from-run needs exactly one {CONFIG_NAME} added or changed by the run under "
+                                 f"{tree}; its diff touched {len(changed)} ({names}) — pass --dir <server dir>")
         if len(found) != 1:
             names = ", ".join(str(p) for p in found) or "none"
             raise Failure(2, f"--from-run needs exactly one {CONFIG_NAME} under {tree}; found "

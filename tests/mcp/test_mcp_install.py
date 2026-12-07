@@ -315,6 +315,86 @@ def test_two_configs_in_the_tree_exit_2_naming_both(rig):
     assert "node_modules" not in out["error"] and "--dir" in out["error"]
 
 
+def _git(repo: Path, *argv: str) -> None:
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *argv],
+                   check=True, capture_output=True, timeout=60)
+
+
+def _server(rig, where: Path, key: str) -> Path:
+    where.mkdir(parents=True, exist_ok=True)
+    for name in ("package.json", "package-lock.json", "tools.json"):
+        shutil.copyfile(rig.srv / name, where / name)
+    (where / "mcp-server.config.json").write_text(json.dumps(
+        {"key": key, "version": "0.1.0", "transport": "stdio", "baseUrl": "https://api.example.com"}),
+        encoding="utf-8")
+    return where
+
+
+@pytest.fixture
+def repo(rig):
+    """garden#1678: a repo whose base commit (main) already holds two servers, the root and giphy/, with the
+    run's worktree branch cut from it."""
+    root = rig.tmp / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    _server(rig, root, "root-srv")
+    _server(rig, root / "giphy", "giphy")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    _git(root, "checkout", "-q", "-b", "wicked/run")
+    return root
+
+
+def _plan_from_run(rig, root: Path):
+    return subprocess.run([sys.executable, str(INSTALL), "--from-run", "--dry-run", "--json",
+                           "--crew-url", "http://127.0.0.1:1"], capture_output=True, text=True, timeout=120,
+                          env={**rig.env, "WICKED_TREE": "0" * 40}, cwd=root)
+
+
+def test_from_run_picks_the_config_the_runs_diff_added_in_a_repo_with_servers(rig, repo):
+    _server(rig, repo / "notes", "notes-srv")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "add notes")
+
+    done = _plan_from_run(rig, repo)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads(done.stdout.strip().splitlines()[-1])["key"] == "notes-srv"
+
+
+def test_from_run_with_one_config_in_the_tree_is_unchanged(rig):
+    done = _plan_from_run(rig, rig.tree)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads(done.stdout.strip().splitlines()[-1])["key"] == "acme-notes"
+
+
+def test_from_run_refuses_when_the_diff_touched_two_configs_naming_them(rig, repo):
+    _server(rig, repo / "notes", "notes-srv")
+    _server(rig, repo / "docs", "docs-srv")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "add two")
+
+    done = _plan_from_run(rig, repo)
+
+    assert done.returncode == 2, done.stdout + done.stderr
+    error = done.stdout + done.stderr
+    assert str(repo / "notes" / "mcp-server.config.json") in error
+    assert str(repo / "docs" / "mcp-server.config.json") in error
+    assert str(repo / "giphy") not in error and "--dir" in error
+
+
+def test_from_run_refuses_when_the_diff_touched_no_config(rig, repo):
+    (repo / "README.md").write_text("x", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "docs only")
+
+    done = _plan_from_run(rig, repo)
+
+    assert done.returncode == 2, done.stdout + done.stderr
+    assert "touched 0" in done.stdout + done.stderr
+
+
 def test_key_mismatch_and_bad_cli_are_argument_errors(rig):
     assert rig.run("--dir", str(rig.srv), "--key", "nope")[0] == 2
     assert rig.run("--dir", str(rig.srv), "--cli", "emacs")[0] == 2
