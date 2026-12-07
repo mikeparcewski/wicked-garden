@@ -2,9 +2,29 @@
 
 ## [Unreleased]
 
+## [12.74.1] — 2026-12-08
+
 ### Fixed
 
-- The MCP-server install plan (`install.py --from-run`) no longer stops in a repo that already holds several servers: it installs the one `mcp-server.config.json` the run's diff added or changed against the base the engine recorded for the run (`WICKED_RUN_BASE`, the commit its worktree was minted from; never a base guessed from refs). A config counts by its own path, never by what a changed symlink points at. A diff that touched none or several configs, no recorded base (or one that is not a commit here or not an ancestor of the run's head), or a git call that fails still exits 2 naming the candidates, the reason, and `--dir`; `--dir` and the single-config case are unchanged (#1678).
+- The MCP-server install plan can select the one `mcp-server.config.json` added or changed by the run when the repository contains several servers. Selection uses the engine's recorded `WICKED_RUN_BASE`, including committed, staged, unstaged and untracked changes, and counts each config by its own path. Ambiguous selection and unreadable changes refuse with the reason, candidate paths and the `--dir` remedy. Explicit `--dir` selection and the single-config case retain their behavior ([#1678](https://github.com/mikeparcewski/wicked-garden/issues/1678), W8; [#1680](https://github.com/mikeparcewski/wicked-garden/pull/1680)).
+
+### Companion engine update
+
+- Use the engine from wicked-core-ts 0.18.8 with wicked-crew 0.27.1 for the merged delivery-base correction ([wicked-core#2124](https://github.com/mikeparcewski/wicked-core/issues/2124), [wicked-core#2126](https://github.com/mikeparcewski/wicked-core/pull/2126)). Garden alone cannot correct an engine-supplied base. With an older engine, a delivery rebase can leave main's intervening changes in the run diff: a changed config from main can be selected instead of the run's intended server (W10), or two changed configs can cause a refusal (W3). Inspect the consent card's server identity and use `--dir <server dir>` when selection is uncertain.
+
+### Known limits
+
+- In a tree with several configs, `--from-run` requires the engine's recorded base. Outside an engine Tool unit, or with no usable recorded commit, it refuses. A non-ancestor base after rewritten history, a failed or timed-out Git call, or a tree without Git also refuses. These boundaries have no individual sourced weight (W UNVERIFIED). Use `--dir <server dir>` after checking the intended server; the single-config path still needs no base.
+- A revision uses the PR head it was based on. If that revision does not change a config, or its diff changes several configs, selection refuses rather than guessing (W UNVERIFIED). Use `--dir` to name the server.
+- Only configs that still exist are candidates: deleting one and adding another considers the remaining/new config. A changed symlink pointing to a config does not count as a change to that config; a config that is itself a symlink counts when the link changes, not when only its target changes (W UNVERIFIED). Inspect the selected path or use `--dir` explicitly.
+- The companion engine's follow-up-delivery limit remains separate: delivering again in the same run after its PR merged can exclude the earlier config change from the run diff and make a multi-server install plan refuse ([wicked-core#2131](https://github.com/mikeparcewski/wicked-core/issues/2131), W8). This Garden release does not fix it. Use an explicit server directory and inspect the proposed installation. The separate Core correction is not assumed included in this release.
+- The source change's independent QE run was inconclusive because the test daemon could not bind a socket on that seat. Approval of that gate was an automation-lane decision, not successful independent execution or human acceptance. Final release-package and live MCP workflow replay remain unverified (W UNVERIFIED for this coverage gap).
+
+### Retained integration limits (baseline from 12.74.0)
+
+- Setup's repository-learning presence check (#1670) does not validate skill contents or execute learning. Native Windows/PowerShell execution remains unverified; the existing Windows churn-sampling fallback still uses Unix shell syntax (W6). Use a supported shell or follow the documented repository inspection steps manually.
+- Requirements scoping (#1674) matches code names and file-basename words, not semantic intent or exact paths. JavaScript cross-file import/reach coverage is unchanged, and the registration scanner remains TS/TSX-specific (W UNVERIFIED). Inspect the preview's selected definitions and use more specific names. An unmatched name next to a matched COBOL program can still be omitted without a question (W6); check the requested names against the preview.
+- Same-stem JavaScript-family identity correction is delivered by Estate 0.39.2, not by this Garden package ([wicked-estate#707](https://github.com/mikeparcewski/wicked-estate/issues/707), W10 on the older Estate). Install the companion Estate release and re-index before relying on distinct same-stem definitions. The Estate release notes retain its annotation/import limitations; Garden's version change does not remove them.
 
 ## [12.74.0] — 2026-12-06
 
