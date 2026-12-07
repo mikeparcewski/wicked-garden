@@ -26,8 +26,8 @@ daemon's registry. Neither set exits 2 naming the remedy.
 
 1. **Locate** the server: ``--from-run`` finds the one ``mcp-server.config.json`` under
    the run's worktree (the cwd; ``$WICKED_TREE`` when it names a directory), outside node_modules/dist; ``--dir`` names it. A tree holding
-   several configs installs the one the run's diff added or changed against its base (the merge-base with
-   origin/HEAD, main or master; garden#1678); a diff touching none or several, or no derivable base, exits 2
+   several configs installs the one the run's diff added or changed against its base (of the merge-bases with
+   origin/HEAD, origin/main, origin/master, main and master, the one nearest HEAD; garden#1678); a diff touching none or several, or no derivable base, exits 2
    naming the candidates. The key and version come from that config.
 2. **Stage** into ``<root>/<key>/next/`` (root: ``--install-root``, ``$WICKED_MCP_INSTALL_ROOT``,
    else ``$WICKED_HOME/mcp-servers``, else ``~/.wicked/mcp-servers``; an empty variable counts as unset): ``npm ci --ignore-scripts && npm run build`` in the server
@@ -323,38 +323,67 @@ def missing_config(server_dir: Path) -> str:
             f"(scaffold.py --lang typescript) or --from-npm")
 
 
-# The refs a run's worktree branch is cut from, tried in order (garden#1678).
+# The refs a run's worktree branch may be cut from (garden#1678).
 BASE_REFS = ("origin/HEAD", "origin/main", "origin/master", "main", "master")
 GIT_TIMEOUT_S = 30
+# A caller's git environment would point ``git -C <tree>`` at another repository.
+GIT_REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES")
 
 
-def _git(tree: Path, *argv: str) -> str | None:
-    """``git`` in ``tree``; its stdout, or None when git is missing, the call fails or ``tree`` is no repository."""
+def _git_raw(tree: Path, *argv: str) -> bytes | None:
+    """``git`` in ``tree``: its stdout bytes, or None when git is missing, times out, fails or ``tree`` is no
+    repository. Raw, for NUL-separated path lists (``_git`` above is the one-line value form)."""
+    env = {k: v for k, v in os.environ.items() if k not in GIT_REPO_ENV}
     try:
-        done = subprocess.run(["git", "-C", str(tree), *argv], capture_output=True, text=True,
-                              timeout=GIT_TIMEOUT_S)
+        done = subprocess.run(["git", "-C", str(tree), *argv], capture_output=True, timeout=GIT_TIMEOUT_S,
+                              env=env)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout if done.returncode == 0 else None
 
 
-def changed_configs(tree: Path, found: list[Path]) -> list[Path] | None:
-    """garden#1678: the configs in ``found`` the run added or changed against its base, the branch point of the
-    worktree (the merge-base of HEAD with the first of BASE_REFS that exists; HEAD itself is a valid base, the
-    run's changes may not be committed yet): committed, staged, unstaged and untracked changes alike. None when
-    no base can be derived (no git, no such ref), so the caller refuses and names every candidate."""
-    base = None
+def _paths(out: bytes) -> list[str]:
+    return [os.fsdecode(p) for p in out.split(b"\0") if p]
+
+
+def run_base(tree: Path) -> str | None:
+    """The run's branch point: of the merge-bases of HEAD with each of BASE_REFS that exists, the one nearest
+    HEAD (a stale ``origin/main`` behind a local ``main`` the run was cut from would add that main's own
+    commits). HEAD itself is valid: the run's changes may not be committed yet. None: none can be derived."""
+    points: list[str] = []
     for ref in BASE_REFS:
-        point = (_git(tree, "merge-base", "HEAD", ref) or "").strip()
-        if point:
-            base = point
-            break
+        out = _git_raw(tree, "merge-base", "HEAD", ref)
+        point = out.decode("ascii", "replace").strip() if out else ""
+        if point and point not in points:
+            points.append(point)
+    best, nearest = None, None
+    for point in points:
+        out = _git_raw(tree, "rev-list", "--count", f"{point}..HEAD")
+        if out is None:
+            return None
+        n = int(out.strip() or b"0")
+        if nearest is None or n < nearest:
+            best, nearest = point, n
+    return best
+
+
+def changed_configs(tree: Path, found: list[Path]) -> list[Path] | None:
+    """garden#1678: the configs in ``found`` the run added or changed against its base (``run_base``):
+    committed, staged, unstaged and untracked changes alike. None when no base can be derived or any git call
+    fails (no git, no such ref, a timeout), so the caller refuses and names every candidate."""
+    base = run_base(tree)
     if base is None:
         return None
-    top = (_git(tree, "rev-parse", "--show-toplevel") or "").strip()
-    touched = (_git(tree, "diff", "--name-only", "--no-renames", "-z", base) or "").split("\0")
-    touched += (_git(tree, "ls-files", "--others", "--exclude-standard", "--full-name", "-z") or "").split("\0")
-    paths = {(Path(top) / name).resolve() for name in touched if name}
+    top = _git_raw(tree, "rev-parse", "--show-toplevel")
+    # Repo-relative whatever ``diff.relative`` says; no external diff or textconv runs for a name list.
+    diff = _git_raw(tree, "diff", "--no-relative", "--no-ext-diff", "--no-textconv", "--name-only",
+                    "--no-renames", "-z", base, "--")
+    untracked = _git_raw(tree, "ls-files", "--others", "--exclude-standard", "--full-name", "-z")
+    if not top or diff is None or untracked is None:
+        return None
+    root = Path(os.fsdecode(top.rstrip(b"\r\n")))
+    paths = {(root / name).resolve() for name in _paths(diff) + _paths(untracked)}
     return [p for p in found if p.resolve() in paths]
 
 
