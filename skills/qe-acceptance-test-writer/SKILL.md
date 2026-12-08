@@ -134,6 +134,36 @@ Each assertion must be:
 | `step-1-output` | command_output | stdout/stderr from step 1 |
 ```
 
+## Listener checks are acceptance cases
+
+A QE seat in a governed run cannot listen on a port. There, a check that needs the server under
+test answering over HTTP (the MCP endpoint over httpStream, `/api/tools/<name>`,
+`/api/openapi.json`) is never a seat step. Plan it as an `ACCEPTANCE-CASE` step: wicked-core runs
+the server from the builder's tree, runs the case in a separate container, and hands the reviewer
+the engine acceptance record. Stdio-only checks stay seat steps, as before. Outside a governed run
+nothing runs acceptance cases, so a listener check stays a seat step on a seat that can listen.
+
+```markdown
+### STEP-N: ACCEPTANCE-CASE {case id}
+- **Case file**: {file}.test.mjs, from assets/rest-case.test.mjs
+- **Tool**: {tool name}; **arguments**: {JSON}
+- **Upstream request**: {method} {path as the server sends it}; **stub answers**: {status} {JSON body}
+- **Asserts**: {what each test() checks, tied to the scenario's criteria}
+- **Evidence**: the engine acceptance record for {case id}; `step-N-check`, the seat's `node --check` of the file
+```
+
+The executor writes the case from this skill's `assets/rest-case.test.mjs` and fills only its
+FILL block. Plan within what the template can do:
+- A case is an HTTP client of `ACCEPT_URL`. It runs its own stub upstream and nothing else, and
+  imports only `node:` builtins.
+- Every case has at least one `test()` and no `skip` or `todo`. A passing exit with no test run,
+  or with one skipped, is not a pass.
+- Each assertion must depend on what the server does: a request to `ACCEPT_URL`, checked against
+  the response, that the stub alone cannot make true.
+- The text never holds `inspector`, `_debugProcess`, `--inspect` or `SIGUSR1`; the engine refuses
+  such a file. All cases together stay under 16 KiB.
+- The executor runs `node --check` on each case in the seat; that is the only seat step a case has.
+
 ## Assertion Operators
 
 | Type | Format | Example |

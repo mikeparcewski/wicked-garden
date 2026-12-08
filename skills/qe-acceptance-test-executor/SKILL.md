@@ -165,6 +165,71 @@ Return a text evidence report with all captured data:
 - **Files written**: {list}
 ```
 
+## Acceptance cases (governed run)
+
+A seat cannot listen, so a step that needs the server answering over HTTP (the MCP endpoint over
+httpStream, `/api/tools/<name>`, `/api/openapi.json`) is an `ACCEPTANCE-CASE` step in the plan.
+In `accept --phase evidence` inside a governed run you declare those cases; wicked-core runs them
+after your turn. Never run a case or the server in the seat. Stdio-only steps stay seat steps.
+
+1. Write each case to `{EVIDENCE_DIR}/acceptance/<file>` from the
+   `wicked-garden-qe-acceptance-test-writer` skill's `assets/rest-case.test.mjs`
+   (`wicked-garden path skills/qe-acceptance-test-writer/assets/rest-case.test.mjs` prints where it
+   is; without the launcher, open it from that skill's directory). Fill only its FILL block from
+   the plan's step. A case is an HTTP client of `ACCEPT_URL`: it imports only `node:` builtins,
+   runs no process and reads no file from the tree (the engine runs it where there is none). It
+   has at least one `test()` and no `skip` or `todo`, and its text never contains `inspector`,
+   `_debugProcess`, `--inspect` or `SIGUSR1` (the engine refuses such a file). All case files
+   together stay under 16 KiB; at most 8 cases.
+2. Write `{EVIDENCE_DIR}/acceptance/acceptance.json`, flat beside the cases (below).
+3. Run `node --check` on every case file in the seat and record each result in a step file. That
+   needs no listener.
+4. On a redo, your input may carry the previous attempt's engine acceptance record: read why each
+   case failed or did not run, then fix the case if the case was wrong. Never weaken an assertion
+   to make a case pass.
+
+#### The manifest
+
+`dir` is the server's package directory, relative to the tree (`.` at the root); the engine runs
+its `npm ci`, then each `prepare` argv, then `serve`, all in `dir`. The template's `prepare` is the
+build, then a fixed one-liner that copies the built server to `.wicked-accept-srv/` beside
+`node_modules` with `baseUrl` (and an oauth2 `tokenUrl`) on the case's stub at
+`http://127.0.0.1:18081`. Copy the one-liner byte for byte.
+
+```json
+{
+  "dir": ".",
+  "prepare": [
+    ["npm", "run", "build"],
+    ["node", "-e", "const f=require('node:fs'),j=require('node:path').join,d='.wicked-accept-srv',L='http://127.0.0.1:18081',r=u=>{const q=new URL(u).pathname;return L+(q==='/'?'':q)};f.rmSync(d,{recursive:true,force:true});f.cpSync('dist',j(d,'dist'),{recursive:true});f.copyFileSync('tools.json',j(d,'tools.json'));const c=JSON.parse(f.readFileSync('mcp-server.config.json','utf8'));c.baseUrl=r(c.baseUrl);if(c.auth&&c.auth.tokenUrl)c.auth.tokenUrl=r(c.auth.tokenUrl);f.writeFileSync(j(d,'mcp-server.config.json'),JSON.stringify(c,null,2))"]
+  ],
+  "serve": {
+    "argv": ["node", ".wicked-accept-srv/dist/server.js"],
+    "env": {
+      "MCP_TRANSPORT": "httpStream",
+      "MCP_HOST": "127.0.0.1",
+      "MCP_PORT": "18080",
+      "MCP_SERVER_BEARER": "wicked-accept-bearer",
+      "__SERVER_ENV___TOKEN": "wicked-accept-dummy"
+    },
+    "port": 18080
+  },
+  "cases": [
+    { "id": "rest-get-note", "file": "rest-get-note.test.mjs", "timeout_s": 120 }
+  ]
+}
+```
+
+- `__SERVER_ENV___TOKEN` is the server's one secret variable (`acme-notes` gives
+  `ACME_NOTES_TOKEN`), with a dummy value: the stub is the only upstream.
+- `serve.port` is 1024-65535 and never 18081 (the stub's port); `MCP_PORT` names the same port.
+- `serve.env` holds literal strings only, at most 32 keys matching `^[A-Z][A-Z0-9_]{0,63}$`, and
+  never `WICKED_*`, `PATH`, `HOME`, `TMPDIR` or `LD_*`.
+- `MCP_SERVER_BEARER` is the bearer the template sends; change both or neither.
+- `prepare` holds at most 4 argv; every argv has 1 to 32 elements of at most 1 KiB.
+- Case ids match `^[A-Za-z0-9_-]{1,32}$`; file names match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`;
+  `timeout_s` is at most 600.
+
 ## Optional: Bus Emissions During Execution
 
 If wicked-bus is installed on PATH, emit progress events so downstream tools
@@ -210,3 +275,8 @@ brain is hint.
 5. **Record timestamps**: Every step gets a timestamp.
 6. **Continue on failure**: If a step's action fails, record it and continue to the next step.
 7. **Bus/brain are optional**: Emissions and lookups MUST degrade silently. Never fail a run because the bus or brain isn't there.
+
+## Runtime
+Script-backed steps use the `wicked-garden` launcher: `wicked-garden run <plugin-root-relative path, e.g. scripts/…> [args]`. It is on PATH after `npm i -g wicked-garden`; otherwise use `npx wicked-garden run …`; inside a wicked-crew run it is `"$WICKED_GARDEN_ROOT/scripts/wicked-garden"`.
+If none of these is available, or Python 3 is missing, skip the script-backed step, say so, and follow the manual alternative where one is given next to it — never invent the script's output.
+Relative paths in this skill are relative to the directory that contains this SKILL.md.

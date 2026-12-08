@@ -236,7 +236,9 @@ def _flat(p: Path) -> str:
 
 
 def _section(p: Path, heading: str) -> str:
-    m = re.search(rf"^#+ {re.escape(heading)}[^\n]*\n(.*?)(?=^#{{1,3}} |\Z)", _read(p), re.S | re.M)
+    # Fenced examples (a test-plan step is a `### STEP-N` heading) are not section ends.
+    text = re.sub(r"^```.*?^```", "", _read(p), flags=re.S | re.M)
+    m = re.search(rf"^#+ {re.escape(heading)}[^\n]*\n(.*?)(?=^#{{1,3}} |\Z)", text, re.S | re.M)
     assert m, f"{p.name} needs a '{heading}' section"
     return " ".join(m.group(1).split())
 
