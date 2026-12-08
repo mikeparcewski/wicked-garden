@@ -144,16 +144,19 @@ applies, and write at most one `QE-INCONCLUSIVE:` line:
    scenario that fails on its evidence. End with a plain `VERDICT: FAIL` whose reason is that
    failure. Write no `QE-INCONCLUSIVE:` line and no `inconclusive` reason; name any defective case
    in your review so the next attempt fixes it.
-2. A case is defective. Write one line `QE-INCONCLUSIVE: case <id> defective`, naming a defective
-   case that did not pass if there is one, else any defective case. Name the other defective cases
-   in your review, and end with `VERDICT: FAIL` and `reason: inconclusive — case <id> defective`.
+2. A case is defective. Write one line `QE-INCONCLUSIVE: case <id>[, <id>...] defective` that names
+   every defective case that did not pass, comma-separated (if every defective case passed, name
+   those). The engine reads the ids from that line only, never from your prose: a failed case
+   missing from it makes the outcome a FAIL of the work. End with `VERDICT: FAIL` and
+   `reason: inconclusive — case <id>[, <id>...] defective`, with the same ids.
 3. A case is `not_run`. End with `VERDICT: FAIL` and `reason: inconclusive — case <id> not run`.
 4. Otherwise, grade as usual. A PASS needs every listener scenario backed by a case marked `pass`
    that is not defective.
 
 In a campaign bundle ("Campaign Bundles" above), put the tag first and keep
 the rest: `reason: [product-finding] <the failure>` under rule 1, and
-`reason: [scenario-defect] inconclusive — case <id> defective` (or `not run`) under rules 2 and 3.
+`reason: [scenario-defect] inconclusive — case <id>[, <id>...] defective` (or `case <id> not run`)
+under rules 2 and 3.
 
 ## Why Independent Review Matters
 
