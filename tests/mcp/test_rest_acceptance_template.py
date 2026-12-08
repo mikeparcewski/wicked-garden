@@ -218,108 +218,170 @@ def test_the_prepare_one_liner_moves_an_oauth2_token_url_to_the_stub(tmp_path):
     committed = json.loads(config_path.read_text(encoding="utf-8"))
     committed["baseUrl"] = "https://api.example.com"
     committed["auth"] = {**committed["auth"], "scheme": "oauth2-client-credentials",
-                         "tokenUrl": "https://login.example.com/oauth/token", "clientId": "acme"}
+                         "tokenUrl": "https://login.example.com/oauth/token?audience=notes", "clientId": "acme"}
     config_path.write_text(json.dumps(committed), encoding="utf-8")
 
     copied = _run_one_liner(project)
 
     assert copied["baseUrl"] == f"http://127.0.0.1:{STUB_PORT}"
-    assert copied["auth"]["tokenUrl"] == f"http://127.0.0.1:{STUB_PORT}/oauth/token"
+    # path and query kept: the server sends the token request exactly as configured
+    assert copied["auth"]["tokenUrl"] == f"http://127.0.0.1:{STUB_PORT}/oauth/token?audience=notes"
     assert copied["auth"]["clientId"] == "acme"
+
+
+SCAFFOLD_CONFIG_TS = REPO / "skills" / "mcp-scaffold" / "assets" / "typescript" / "src" / "config.ts"
+
+
+def test_the_one_liners_follow_the_scaffolds_config_rules():
+    # The serve one-liner names the secret as config.ts does, and both one-liners rely on the
+    # server root being the directory that holds dist/ (the copy's config and tools.json sit there).
+    text = SCAFFOLD_CONFIG_TS.read_text(encoding="utf-8")
+    assert 'return key.toUpperCase().replace(/-/g, "_");' in text
+    assert "return `${envPrefix(key)}_TOKEN`;" in text
+    assert 'export const SERVER_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");' in text
+    assert 'const file = join(root, "mcp-server.config.json");' in text
+    serve = _one_liner(_manifest()["serve"]["argv"])
+    assert "c.key.toUpperCase().split('-').join('_')+'_TOKEN'" in serve
 
 
 @pytest.mark.parametrize("key", ["acme-notes", "wicked-notes", "a" + "-b" * 29])
 def test_the_serve_one_liner_sets_the_secret_in_process_and_loads_the_copy(tmp_path, key):
+    # As in a scaffolded project: an ESM package whose built server is ESM.
+    (tmp_path / "package.json").write_text(json.dumps({"type": "module"}), encoding="utf-8")
     srv = tmp_path / ".wicked-accept-srv"
     (srv / "dist").mkdir(parents=True)
     (srv / "mcp-server.config.json").write_text(json.dumps({"key": key}), encoding="utf-8")
-    var = key.upper().replace("-", "_") + "_TOKEN"  # config.ts secretVar()
+    var = key.upper().replace("-", "_") + "_TOKEN"  # config.ts secretVar(), pinned above
     (srv / "dist" / "server.js").write_text(
-        f"console.log('loaded', process.env[{json.dumps(var)}]);\n", encoding="utf-8")
+        f"import {{ argv }} from 'node:process';\nconsole.log('loaded', process.env[{json.dumps(var)}], argv.length);\n",
+        encoding="utf-8")
     serve = _manifest()["serve"]
     done = subprocess.run(serve["argv"], cwd=tmp_path, capture_output=True, text=True, timeout=60,
                           env={"PATH": os.environ.get("PATH", ""), **serve["env"]})
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "loaded wicked-accept-dummy"
+    assert done.stdout.split()[:2] == ["loaded", "wicked-accept-dummy"]
 
 
 # --- the filled template against a stand-in server, offline (runs in CI) --------------------------
 
-def _stand_in(mode: str, body):
+class _BadCall(Exception):
+    pass
+
+
+def _stand_in(mode: str, shape: str, body):
     """A stand-in for the scaffold's HTTP surfaces (/mcp, /api/openapi.json, /api/tools/<name>),
-    each tool call going to the case's stub. `mode` picks the reply shape or one defect."""
+    strict where fastmcp and the REST surface are: the route, the bearer, the Accept header, the
+    session, the JSON-RPC method, the tool name and its arguments. A tool call goes to the case's
+    stub as the scaffold's generated tool would: GET /v1/notes/{id}, or for `shape` "post" POST
+    /v1/notes with {"id"}, or for "oauth" GET after a client-credentials exchange at /oauth/token.
+    `mode` "ok" or "sse" answers correctly; any other mode is one server defect."""
     import threading
     import urllib.request
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     bearer = "wicked-accept-bearer"  # ggignore: made-up local test bearer
+    stub = "http://127.0.0.1:18081"
+    token: dict = {}
 
-    def upstream() -> dict:
+    def upstream(args) -> dict:
+        if not isinstance(args, dict) or args.get("id") != "n1":
+            raise _BadCall("invalid arguments")
         if mode == "no_upstream":
             value = body
         else:
-            headers = {} if mode == "drops_credential" else {"Authorization": "Bearer wicked-accept-dummy"}
-            with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18081/v1/notes/n1",
-                                                               headers=headers), timeout=10) as r:
-                value = json.loads(r.read().decode())
+            headers = {"Authorization": "Bearer wicked-accept-dummy"}
+            if shape == "oauth" and mode != "skips_token":
+                if "t" not in token:
+                    req = urllib.request.Request(f"{stub}/oauth/token", data=b"grant_type=client_credentials",
+                                                 method="POST")
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        token["t"] = json.loads(r.read())["access_token"]
+                headers = {"Authorization": f"Bearer {token['t']}"}
+            if mode == "drops_credential":
+                headers = {}
+            if shape == "post":
+                sent = {} if mode == "wrong_request_body" else {"id": args["id"]}
+                req = urllib.request.Request(f"{stub}/v1/notes", data=json.dumps(sent).encode(), method="POST",
+                                             headers={**headers, "content-type": "application/json"})
+            else:
+                req = urllib.request.Request(f"{stub}/v1/notes/{args['id']}", headers=headers)
+            with urllib.request.urlopen(req, timeout=10) as r:
+                value = json.loads(r.read())
         # As the scaffold's generated tool: a JSON string as is, any other value as its JSON
         # (rest.ts readBody, tools/generated.ts).
         text = value if isinstance(value, str) else json.dumps(value)
-        if mode == "mcp_mismatch_rest":
-            text = json.dumps({"id": "n2"})
         return {"content": [{"type": "text", "text": text}]}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
 
-        def _send(self, status: int, body: bytes = b"", ctype: str = "application/json", extra=None):
+        def _send(self, status: int, payload=None, extra=None, raw: bytes | None = None, ctype="application/json"):
+            data = raw if raw is not None else (b"" if payload is None else json.dumps(payload).encode())
             self.send_response(status)
             self.send_header("content-type", ctype)
-            self.send_header("content-length", str(len(body)))
+            self.send_header("content-length", str(len(data)))
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
             self.end_headers()
-            self.wfile.write(body)
+            self.wfile.write(data)
 
         def _authed(self) -> bool:
             got = self.headers.get("authorization")
-            ok = got is not None if mode == "presence_only_bearer" else got == f"Bearer {bearer}"
-            if mode == "no_bearer_check":
-                ok = True
+            ok = {"no_bearer_check": True, "presence_only_bearer": got is not None}.get(mode, got == f"Bearer {bearer}")
             if not ok:
-                self._send(401, b'{"error":"unauthorized"}')
+                self._send(401, {"error": "unauthorized"})
             return ok
 
         def do_GET(self):
-            if self.path == "/api/openapi.json" and self._authed():
-                self._send(200, json.dumps({"openapi": "3.1.0", "paths": {"/tools/get_note": {}}}).encode())
+            if self.path != "/api/openapi.json":
+                return self._send(404, {"error": "not found"})
+            if self._authed():
+                self._send(200, {"openapi": "3.1.0", "paths": {"/tools/get_note": {}}})
 
         def do_POST(self):
-            raw = self.rfile.read(int(self.headers.get("content-length", "0") or 0))
+            raw = self.rfile.read(int(self.headers.get("content-length") or 0))
+            if self.path not in ("/mcp", "/api/tools/get_note"):
+                return self._send(404, {"error": "not found"})
             if not self._authed():
                 return
             if self.path == "/api/tools/get_note":
-                result = upstream()
-                if mode == "mcp_mismatch_rest":
-                    result = {"content": [{"type": "text", "text": json.dumps(body)}]}
-                return self._send(200, json.dumps(result).encode())
+                try:
+                    result = upstream(json.loads(raw or b"{}"))
+                except _BadCall as err:
+                    return self._send(400, {"error": str(err)})
+                return self._send(200, result)
+            accept = self.headers.get("accept", "")
+            if "application/json" not in accept or "text/event-stream" not in accept:
+                return self._send(406, {"error": "not acceptable"})
             msg = json.loads(raw)
+            method = msg.get("method")
+            if method != "initialize" and self.headers.get("mcp-session-id") != "s1":
+                return self._send(400, {"error": "no valid session"})
             if "id" not in msg:
-                return self._send(202)
-            if msg["method"] == "initialize":
+                return self._send(202 if method == "notifications/initialized" else 400)
+            error = None
+            if method == "initialize":
                 result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
                           "serverInfo": {"name": "acme-notes", "version": "0"}}
-            elif msg["method"] == "tools/list":
+            elif method == "tools/list":
                 result = {"tools": [{"name": "get_note", "inputSchema": {"type": "object"}}]}
+            elif method == "tools/call" and msg.get("params", {}).get("name") == "get_note":
+                try:
+                    result = upstream(msg["params"].get("arguments"))
+                    if mode == "mcp_mismatch_rest":
+                        result = {"content": [{"type": "text", "text": json.dumps({"id": "n2"})}]}
+                except _BadCall as err:
+                    result, error = None, {"code": -32602, "message": str(err)}
             else:
-                result = upstream()
-            reply = json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result})
+                result, error = None, {"code": -32601, "message": "method not found"}
+            reply = {"jsonrpc": "2.0", "id": msg["id"], **({"error": error} if error else {"result": result})}
+            session = {"mcp-session-id": "s1"}
             if mode == "sse":  # an empty priming data frame first, as Streamable HTTP may send
-                self._send(200, f"id: 0\ndata:\n\nevent: message\ndata: {reply}\n\n".encode(),
-                           "text/event-stream", {"mcp-session-id": "s1"})
+                self._send(200, raw=f"id: 0\ndata:\n\nevent: message\ndata: {json.dumps(reply)}\n\n".encode(),
+                           ctype="text/event-stream", extra=session)
             else:
-                self._send(200, reply.encode(), extra={"mcp-session-id": "s1"})
+                self._send(200, reply, extra=session)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -327,20 +389,47 @@ def _stand_in(mode: str, body):
 
 
 NOTE = {"id": "n1", "title": "from the stub"}
+SHAPES = {
+    "get": {},
+    "post": {'method: "GET",': 'method: "POST",', 'path: "/v1/notes/n1"': 'path: "/v1/notes"',
+             "requestBody: undefined,": 'requestBody: { id: "n1" },'},
+    "oauth": {"const TOKEN_PATH = null;": 'const TOKEN_PATH = "/oauth/token";',
+              'headers: { authorization: "Bearer wicked-accept-dummy" }': 'headers: { authorization: "Bearer stub-access" }'},
+}
+# A client defect: the same template with one change a real server would refuse.
+MUTATIONS = {
+    "wrong_route": ("`${BASE}/mcp`", "`${BASE}/mcp-x`"),
+    "no_arguments": ("arguments: ARGS", "arguments: {}"),
+    "no_session": ('...(session ? { "mcp-session-id": session } : {}),', ""),
+    "json_only_accept": ('accept: "application/json, text/event-stream",', 'accept: "application/json",'),
+}
 
 
-@pytest.mark.parametrize("mode,body,passes", [
-    ("json", NOTE, True), ("sse", NOTE, True), ("json", "ready", True), ("json", None, True), ("json", 42, True),
-    ("no_bearer_check", NOTE, False), ("presence_only_bearer", NOTE, False), ("no_upstream", NOTE, False),
-    ("drops_credential", NOTE, False), ("mcp_mismatch_rest", NOTE, False),
+@pytest.mark.parametrize("mode,shape,body,mutation,passes", [
+    ("ok", "get", NOTE, None, True), ("sse", "get", NOTE, None, True), ("ok", "post", NOTE, None, True),
+    ("ok", "oauth", NOTE, None, True), ("ok", "get", "ready", None, True), ("ok", "get", None, None, True),
+    ("ok", "get", 42, None, True),
+    ("no_bearer_check", "get", NOTE, None, False), ("presence_only_bearer", "get", NOTE, None, False),
+    ("no_upstream", "get", NOTE, None, False), ("drops_credential", "get", NOTE, None, False),
+    ("mcp_mismatch_rest", "get", NOTE, None, False), ("wrong_request_body", "post", NOTE, None, False),
+    ("skips_token", "oauth", NOTE, None, False),
+    ("ok", "get", NOTE, "wrong_route", False), ("ok", "get", NOTE, "no_arguments", False),
+    ("ok", "get", NOTE, "no_session", False), ("ok", "get", NOTE, "json_only_accept", False),
 ])
-def test_the_filled_template_passes_only_a_server_that_does_the_work(tmp_path, mode, body, passes):
-    case = tmp_path / "rest-get-note.test.mjs"
+def test_the_filled_template_passes_only_a_server_that_does_the_work(tmp_path, mode, shape, body, mutation, passes):
     text = _fill(_template())
+    for old, new in SHAPES[shape].items():
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
     if body != NOTE:
         text = text.replace('body: { id: "n1", title: "from the stub" }', f"body: {json.dumps(body)}")
+    if mutation:
+        old, new = MUTATIONS[mutation]
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    case = tmp_path / "rest-get-note.test.mjs"
     case.write_text(text, encoding="utf-8")
-    server = _stand_in(mode, body)
+    server = _stand_in(mode, shape, body)
     try:
         done = subprocess.run([_node(), "--test", "--test-reporter=tap", str(case)], cwd=tmp_path,
                               capture_output=True, text=True, timeout=120,
@@ -352,7 +441,8 @@ def test_the_filled_template_passes_only_a_server_that_does_the_work(tmp_path, m
     summary = _tap_summary(done.stdout)
     if passes:
         assert done.returncode == 0, done.stdout[-3000:]
-        assert summary["tests"] >= 1 and summary["pass"] == summary["tests"], summary
+        assert summary["tests"] == summary["pass"] == len(re.findall(r"^test\(", text, re.M)) == 4, summary
+        assert summary["skipped"] == summary["todo"] == summary["cancelled"] == 0, summary
     else:
         assert done.returncode != 0 and summary.get("fail", 0) >= 1, (summary, done.stdout[-3000:])
 

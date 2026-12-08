@@ -198,7 +198,7 @@ its `npm ci`, then each `prepare` argv, then `serve`, all in `dir`. For a `--res
 the manifest below is fixed except `dir` and `cases`; copy the two one-liners byte for byte.
 `prepare` is the build, then a copy of the built server to `.wicked-accept-srv/` beside
 `node_modules` with `baseUrl` (and an oauth2 `tokenUrl`) on the case's stub at
-`http://127.0.0.1:18081`. `serve` sets the server's one secret variable to the dummy
+`http://127.0.0.1:18081`, path and query kept. `serve` sets the server's one secret variable to the dummy
 `wicked-accept-dummy` inside the server's own process (its name comes from the config's `key`, so
 no secret name goes in `serve.env`), then loads that copy.
 
@@ -207,7 +207,7 @@ no secret name goes in `serve.env`), then loads that copy.
   "dir": ".",
   "prepare": [
     ["npm", "run", "build"],
-    ["node", "-e", "const f=require('node:fs'),j=require('node:path').join,d='.wicked-accept-srv',L='http://127.0.0.1:18081',r=u=>{const q=new URL(u).pathname;return L+(q==='/'?'':q)};f.rmSync(d,{recursive:true,force:true});f.cpSync('dist',j(d,'dist'),{recursive:true});f.copyFileSync('tools.json',j(d,'tools.json'));const c=JSON.parse(f.readFileSync('mcp-server.config.json','utf8'));c.baseUrl=r(c.baseUrl);if(c.auth&&c.auth.tokenUrl)c.auth.tokenUrl=r(c.auth.tokenUrl);f.writeFileSync(j(d,'mcp-server.config.json'),JSON.stringify(c,null,2))"]
+    ["node", "-e", "const f=require('node:fs'),j=require('node:path').join,d='.wicked-accept-srv',L='http://127.0.0.1:18081',r=u=>{const p=new URL(u);return L+(p.pathname==='/'?'':p.pathname)+p.search};f.rmSync(d,{recursive:true,force:true});f.cpSync('dist',j(d,'dist'),{recursive:true});f.copyFileSync('tools.json',j(d,'tools.json'));const c=JSON.parse(f.readFileSync('mcp-server.config.json','utf8'));c.baseUrl=r(c.baseUrl);if(c.auth&&c.auth.tokenUrl)c.auth.tokenUrl=r(c.auth.tokenUrl);f.writeFileSync(j(d,'mcp-server.config.json'),JSON.stringify(c,null,2))"]
   ],
   "serve": {
     "argv": ["node", "-e", "const c=JSON.parse(require('node:fs').readFileSync('.wicked-accept-srv/mcp-server.config.json','utf8'));process.env[c.key.toUpperCase().split('-').join('_')+'_TOKEN']='wicked-accept-dummy';import('./.wicked-accept-srv/dist/server.js')"],
@@ -227,8 +227,8 @@ no secret name goes in `serve.env`), then loads that copy.
 
 The rules the engine applies (a manifest that breaks one is refused, and its cases do not run):
 - `serve.port` is 1024-65535 and never 18081 (the stub's port); `MCP_PORT` names the same port.
-- `serve.env` holds literal strings only, at most 32 keys matching `^[A-Z][A-Z0-9_]{0,63}$`, and
-  never `WICKED_*`, `PATH`, `HOME`, `TMPDIR` or `LD_*`.
+- `serve.env` holds literal strings of at most 1 KiB, at most 32 keys matching
+  `^[A-Z][A-Z0-9_]{0,63}$`, and never `WICKED_*`, `PATH`, `HOME`, `TMPDIR` or `LD_*`.
 - `MCP_SERVER_BEARER` is the bearer the template sends; keep both as they are.
 - `prepare` holds at most 4 argv; every argv, and `serve.argv`, has 1 to 32 elements of at most 1 KiB.
 - 1 to 8 cases. Ids are unique and match `^[A-Za-z0-9_-]{1,32}$`; file names match
