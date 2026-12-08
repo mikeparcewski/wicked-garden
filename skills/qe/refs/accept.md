@@ -83,10 +83,11 @@ path. That works on every seat, including ones with no sub-agent. Two halves:
    verdict exists. If your own evidence steps left one in the dir (no
    `scenario_evidence` block, `status` missing or `running`, or no verdict),
    delete that `{EVIDENCE_DIR}/manifest.json` before your reply; leave any
-   other manifest in place for the reviewer to validate. A listener check (a
-   step that needs the server answering over HTTP) is never run in the seat:
-   the executor declares it as an acceptance case in `{EVIDENCE_DIR}/acceptance/`
-   (see "Engine acceptance record" below).
+   other manifest in place for the reviewer to validate. When
+   `WICKED_QE_ACCEPTANCE_CASES` is `1`, a listener check (a step that needs the
+   server answering over HTTP) is never run in the seat: the executor declares
+   it as an acceptance case in `{EVIDENCE_DIR}/acceptance/` (see "Engine
+   acceptance record" below). Without the variable, listener checks run in the seat as before.
 2. **`--phase review --evidence <dir>`**: when `WICKED_QE_REVIEW_SESSION` is set,
    wicked-core started this session for this review alone. It holds no plan
    writing or test execution, so it IS the separate worker. Resume the run
@@ -104,7 +105,13 @@ on; anything else denies the unit.
 
 ## Engine acceptance record (inside a governed run)
 
-A QE seat cannot listen, so listener checks are acceptance cases. The writer plans each as an
+Only when `WICKED_QE_ACCEPTANCE_CASES` is `1` in the evidence-phase seat's environment (wicked-core
+sets it to `1` in the environment of an `accept --phase evidence` seat when it will run that
+attempt's listener checks itself), and, for the reviewer, only when its input carries the record.
+Without a record, nothing in this section applies: listener checks run in the seat and are graded
+from its evidence, as before.
+
+With the variable, listener checks are acceptance cases. The writer plans each as an
 `ACCEPTANCE-CASE` step, and the executor writes the case files and
 `{EVIDENCE_DIR}/acceptance/acceptance.json` (the
 `wicked-garden-qe-acceptance-test-executor` skill's "Acceptance cases" section). After the
@@ -118,7 +125,8 @@ FAIL. The reviewer judges the record this way:
   except over loopback. A case is an HTTP client of `ACCEPT_URL` only; the engine runs the server,
   and a case never does.
 - Cite this record for every listener scenario. A listener or HTTP claim in a seat's
-  `step-N.json` is not evidence, because the seat cannot listen.
+  `step-N.json` is not evidence, because the engine, not the seat, ran this attempt's listener
+  checks.
 - For each case, read its full text in the record and judge whether it tests what its scenario
   asserts. A case is **defective** when it sends no request to `ACCEPT_URL`, asserts nothing about
   a response, asserts something the scenario does not claim, or depends on the stub in a way that
@@ -436,9 +444,9 @@ flag as CONTEXT_CONTAMINATION and return `VERDICT: FAIL` with
 6. For any EQUIVALENT_TO_BASELINE assertion, also return the equivalence facet
    { baseline_ref, baseline_sha, method, diff_count, tolerance, matched } so the
    orchestrator can persist it on the verdict (see `verdict.equivalence`).
-7. If your input carries an engine acceptance record (a governed run), judge
-   every listener scenario from it, as your skill's "Engine acceptance
-   record" section says.
+7. If your input carries an engine acceptance record, judge every listener
+   scenario from it, as your skill's "Engine acceptance record" section says;
+   otherwise grade listener scenarios from the evidence files as before.
 
 DO NOT reference any execution context beyond the files above.
 

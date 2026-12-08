@@ -27,9 +27,9 @@ You receive these inputs and NOTHING ELSE:
 1. **The original scenario path** — you read it yourself
 2. **The evidence directory path** — you read evidence files yourself
 3. **The test plan** — writer's structured assertions
-4. **The engine acceptance record** — in a governed run only, when the unit declared acceptance
-   cases: written by wicked-core, not by the executor (see "Engine acceptance record" below). It is
-   engine evidence, not execution context.
+4. **The engine acceptance record**, only when your input carries one: written by wicked-core,
+   not by the executor (see "Engine acceptance record" below). It is engine evidence, not
+   execution context.
 
 You do NOT receive:
 - Executor stdout or stderr
@@ -109,8 +109,11 @@ The duties:
 
 ## Engine acceptance record (listener scenarios)
 
-Inside a governed run, when the unit declared acceptance cases, your input carries a prior output
-whose label starts `[engine acceptance record`. wicked-core wrote it, not the executor: a table
+Only when your input carries a prior output whose label starts `[engine acceptance record`.
+Without a record, nothing in this section applies: grade every scenario, listener ones included,
+from the evidence files, as before.
+
+wicked-core writes the record, not the executor, when it ran the attempt's listener checks itself: a table
 (id, outcome, exit, duration, tests/pass/skipped, sha256, bytes), the server's `serve` line and
 output tails, and every case file's full text, each in its own fence. Judge it this way:
 
@@ -119,7 +122,8 @@ output tails, and every case file's full text, each in its own fence. Judge it t
   except over loopback. A case is an HTTP client of `ACCEPT_URL` only; the engine runs the server,
   and a case never does.
 - Cite this record for every listener scenario. A listener or HTTP claim in a seat's
-  `step-N.json` is not evidence, because the seat cannot listen.
+  `step-N.json` is not evidence, because the engine, not the seat, ran this attempt's listener
+  checks.
 - For each case, read its full text in the record and judge whether it tests what its scenario
   asserts. A case is **defective** when it sends no request to `ACCEPT_URL`, asserts nothing about
   a response, asserts something the scenario does not claim, or depends on the stub in a way that

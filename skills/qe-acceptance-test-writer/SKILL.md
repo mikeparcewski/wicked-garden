@@ -134,14 +134,18 @@ Each assertion must be:
 | `step-1-output` | command_output | stdout/stderr from step 1 |
 ```
 
-## Listener checks are acceptance cases
+## Listener checks as acceptance cases (when the engine runs them)
 
-A QE seat in a governed run cannot listen on a port. There, a check that needs the server under
-test answering over HTTP (the MCP endpoint over httpStream, `/api/tools/<name>`,
-`/api/openapi.json`) is never a seat step. Plan it as an `ACCEPTANCE-CASE` step: wicked-core runs
-the server from the builder's tree, runs the case in a separate container, and hands the reviewer
-the engine acceptance record. Stdio-only checks stay seat steps, as before. Outside a governed run
-nothing runs acceptance cases, so a listener check stays a seat step on a seat that can listen.
+Only when `WICKED_QE_ACCEPTANCE_CASES` is `1` in the environment: wicked-core sets it to `1` in the environment of an `accept --phase evidence` seat when it will
+run that attempt's listener checks itself.
+Without that variable, nothing in this section applies: plan a listener check as a seat step, as
+before.
+
+With it, a check that needs the server under test answering over HTTP (the MCP endpoint over
+httpStream, `/api/tools/<name>`, `/api/openapi.json`) is never a seat step. Plan it as an
+`ACCEPTANCE-CASE` step: wicked-core runs the server from the builder's tree, runs the case in a
+separate container, and hands the reviewer the engine acceptance record. Stdio-only checks stay
+seat steps.
 
 ```markdown
 ### STEP-N: ACCEPTANCE-CASE {case id}

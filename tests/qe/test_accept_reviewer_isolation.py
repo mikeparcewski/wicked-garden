@@ -244,7 +244,8 @@ REVIEWER_BRIEF = (
     "declared `serve` command",
     "A case is an HTTP client of `ACCEPT_URL` only",
     "Cite this record for every listener scenario",
-    "A listener or HTTP claim in a seat's `step-N.json` is not evidence, because the seat cannot listen",
+    "A listener or HTTP claim in a seat's `step-N.json` is not evidence, because the engine, not the seat, "
+    "ran this attempt's listener checks",
     "read its full text in the record and judge whether it tests what its scenario asserts",
     # the four defective conditions
     "sends no request to `ACCEPT_URL`",
@@ -299,7 +300,7 @@ def test_reviewer_isolation_contract_admits_the_engine_record_2109():
 
 
 def test_writer_plans_listener_checks_as_acceptance_cases_2109():
-    body = _section(WRITER, "Listener checks are acceptance cases")
+    body = _section(WRITER, "Listener checks as acceptance cases")
     for phrase in ("never a seat step", "`ACCEPTANCE-CASE`", "`ACCEPT_URL`",
                    "the engine acceptance record", "Stdio-only checks stay seat steps",
                    "at least one `test()`", "no `skip` or `todo`", "`node --check`",
@@ -311,7 +312,7 @@ def test_writer_plans_listener_checks_as_acceptance_cases_2109():
 
 
 def test_executor_declares_the_manifest_and_checks_each_case_2109():
-    body = _section(EXECUTOR, "Acceptance cases (governed run)")
+    body = _section(EXECUTOR, "Acceptance cases (when the engine runs them)")
     for phrase in ("`{EVIDENCE_DIR}/acceptance/acceptance.json`", "`serve`", "`prepare`", "`ACCEPT_URL`",
                    "at least one `test()`", "no `skip` or `todo`", "`node --check`",
                    "assets/rest-case.test.mjs", "1024-65535", "never 18081",

@@ -165,12 +165,17 @@ Return a text evidence report with all captured data:
 - **Files written**: {list}
 ```
 
-## Acceptance cases (governed run)
+## Acceptance cases (when the engine runs them)
 
-A seat cannot listen, so a step that needs the server answering over HTTP (the MCP endpoint over
-httpStream, `/api/tools/<name>`, `/api/openapi.json`) is an `ACCEPTANCE-CASE` step in the plan.
-In `accept --phase evidence` inside a governed run you declare those cases; wicked-core runs them
-after your turn. Never run a case or the server in the seat. Stdio-only steps stay seat steps.
+Only when `WICKED_QE_ACCEPTANCE_CASES` is `1` in your environment: wicked-core sets it to `1` in the environment of an `accept --phase evidence` seat when it will
+run that attempt's listener checks itself.
+Without that variable, nothing in this section applies: run every step in the seat as the process
+above says, listener steps included, as before.
+
+With it, a step that needs the server answering over HTTP (the MCP endpoint over httpStream,
+`/api/tools/<name>`, `/api/openapi.json`) is an `ACCEPTANCE-CASE` step in the plan: you declare
+the case and wicked-core runs it after your turn. Never run a case or the server in the seat.
+Stdio-only steps stay seat steps.
 
 1. Write each case to `{EVIDENCE_DIR}/acceptance/<file>`. For a server made by
    `wicked-garden-mcp-scaffold` with `--rest`, start from the
