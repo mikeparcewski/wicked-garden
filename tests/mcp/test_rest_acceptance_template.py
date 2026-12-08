@@ -66,15 +66,9 @@ def _manifest() -> dict:
     return json.loads(m.group(1))
 
 
-def _stamp(manifest: dict, prefix: str = "ACME_NOTES") -> dict:
-    """The manifest as the executor fills it for a server whose env prefix is `prefix`."""
-    return json.loads(json.dumps(manifest).replace("__SERVER_ENV__", prefix))
-
-
-def _one_liner(manifest: dict) -> str:
-    step = manifest["prepare"][-1]
-    assert step[:2] == ["node", "-e"] and len(step) == 3, step
-    return step[2]
+def _one_liner(argv: list) -> str:
+    assert argv[:2] == ["node", "-e"] and len(argv) == 3, argv
+    return argv[2]
 
 
 # --- the case template ---------------------------------------------------------------------------
@@ -141,7 +135,7 @@ def _argv_ok(argv: list) -> None:
 
 
 def test_the_manifest_keeps_the_engines_field_rules():
-    manifest = _stamp(_manifest())
+    manifest = _manifest()
     assert set(manifest) == {"dir", "prepare", "serve", "cases"}
     assert not manifest["dir"].startswith("/") and ".." not in Path(manifest["dir"]).parts
     assert 1 <= len(manifest["prepare"]) <= 4
@@ -161,7 +155,10 @@ def test_the_manifest_keeps_the_engines_field_rules():
     assert env["MCP_TRANSPORT"] == "httpStream"
     assert env["MCP_HOST"] == "127.0.0.1"
     assert env["MCP_PORT"] == str(port)
-    assert "ACME_NOTES_TOKEN" in env, "the server's one secret variable, a dummy value"
+    # No secret name in serve.env: a scaffold key like `wicked-notes` gives a reserved WICKED_* name,
+    # and a long key gives one past 64 chars. The serve one-liner sets it inside the server process.
+    assert set(env) == {"MCP_TRANSPORT", "MCP_HOST", "MCP_PORT", "MCP_SERVER_BEARER"}
+    _one_liner(serve["argv"])
     cases = manifest["cases"]
     assert 1 <= len(cases) <= 8
     assert len({c["id"] for c in cases}) == len(cases)
@@ -184,7 +181,7 @@ def _scaffolded_rest_project(tmp_path: Path) -> Path:
 
 
 def _run_one_liner(project: Path) -> dict:
-    done = subprocess.run([_node(), "-e", _one_liner(_manifest())], cwd=project, capture_output=True, text=True,
+    done = subprocess.run([_node(), "-e", _one_liner(_manifest()["prepare"][-1])], cwd=project, capture_output=True, text=True,
                           timeout=60)
     assert done.returncode == 0, done.stderr
     srv = project / ".wicked-accept-srv"
@@ -231,6 +228,135 @@ def test_the_prepare_one_liner_moves_an_oauth2_token_url_to_the_stub(tmp_path):
     assert copied["auth"]["clientId"] == "acme"
 
 
+@pytest.mark.parametrize("key", ["acme-notes", "wicked-notes", "a" + "-b" * 29])
+def test_the_serve_one_liner_sets_the_secret_in_process_and_loads_the_copy(tmp_path, key):
+    srv = tmp_path / ".wicked-accept-srv"
+    (srv / "dist").mkdir(parents=True)
+    (srv / "mcp-server.config.json").write_text(json.dumps({"key": key}), encoding="utf-8")
+    var = key.upper().replace("-", "_") + "_TOKEN"  # config.ts secretVar()
+    (srv / "dist" / "server.js").write_text(
+        f"console.log('loaded', process.env[{json.dumps(var)}]);\n", encoding="utf-8")
+    serve = _manifest()["serve"]
+    done = subprocess.run(serve["argv"], cwd=tmp_path, capture_output=True, text=True, timeout=60,
+                          env={"PATH": os.environ.get("PATH", ""), **serve["env"]})
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "loaded wicked-accept-dummy"
+
+
+# --- the filled template against a stand-in server, offline (runs in CI) --------------------------
+
+def _stand_in(mode: str, body):
+    """A stand-in for the scaffold's HTTP surfaces (/mcp, /api/openapi.json, /api/tools/<name>),
+    each tool call going to the case's stub. `mode` picks the reply shape or one defect."""
+    import threading
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    bearer = "wicked-accept-bearer"  # ggignore: made-up local test bearer
+
+    def upstream() -> dict:
+        if mode == "no_upstream":
+            value = body
+        else:
+            headers = {} if mode == "drops_credential" else {"Authorization": "Bearer wicked-accept-dummy"}
+            with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18081/v1/notes/n1",
+                                                               headers=headers), timeout=10) as r:
+                value = json.loads(r.read().decode())
+        # As the scaffold's generated tool: a JSON string as is, any other value as its JSON
+        # (rest.ts readBody, tools/generated.ts).
+        text = value if isinstance(value, str) else json.dumps(value)
+        if mode == "mcp_mismatch_rest":
+            text = json.dumps({"id": "n2"})
+        return {"content": [{"type": "text", "text": text}]}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, status: int, body: bytes = b"", ctype: str = "application/json", extra=None):
+            self.send_response(status)
+            self.send_header("content-type", ctype)
+            self.send_header("content-length", str(len(body)))
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _authed(self) -> bool:
+            got = self.headers.get("authorization")
+            ok = got is not None if mode == "presence_only_bearer" else got == f"Bearer {bearer}"
+            if mode == "no_bearer_check":
+                ok = True
+            if not ok:
+                self._send(401, b'{"error":"unauthorized"}')
+            return ok
+
+        def do_GET(self):
+            if self.path == "/api/openapi.json" and self._authed():
+                self._send(200, json.dumps({"openapi": "3.1.0", "paths": {"/tools/get_note": {}}}).encode())
+
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers.get("content-length", "0") or 0))
+            if not self._authed():
+                return
+            if self.path == "/api/tools/get_note":
+                result = upstream()
+                if mode == "mcp_mismatch_rest":
+                    result = {"content": [{"type": "text", "text": json.dumps(body)}]}
+                return self._send(200, json.dumps(result).encode())
+            msg = json.loads(raw)
+            if "id" not in msg:
+                return self._send(202)
+            if msg["method"] == "initialize":
+                result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                          "serverInfo": {"name": "acme-notes", "version": "0"}}
+            elif msg["method"] == "tools/list":
+                result = {"tools": [{"name": "get_note", "inputSchema": {"type": "object"}}]}
+            else:
+                result = upstream()
+            reply = json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result})
+            if mode == "sse":  # an empty priming data frame first, as Streamable HTTP may send
+                self._send(200, f"id: 0\ndata:\n\nevent: message\ndata: {reply}\n\n".encode(),
+                           "text/event-stream", {"mcp-session-id": "s1"})
+            else:
+                self._send(200, reply.encode(), extra={"mcp-session-id": "s1"})
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+NOTE = {"id": "n1", "title": "from the stub"}
+
+
+@pytest.mark.parametrize("mode,body,passes", [
+    ("json", NOTE, True), ("sse", NOTE, True), ("json", "ready", True), ("json", None, True), ("json", 42, True),
+    ("no_bearer_check", NOTE, False), ("presence_only_bearer", NOTE, False), ("no_upstream", NOTE, False),
+    ("drops_credential", NOTE, False), ("mcp_mismatch_rest", NOTE, False),
+])
+def test_the_filled_template_passes_only_a_server_that_does_the_work(tmp_path, mode, body, passes):
+    case = tmp_path / "rest-get-note.test.mjs"
+    text = _fill(_template())
+    if body != NOTE:
+        text = text.replace('body: { id: "n1", title: "from the stub" }', f"body: {json.dumps(body)}")
+    case.write_text(text, encoding="utf-8")
+    server = _stand_in(mode, body)
+    try:
+        done = subprocess.run([_node(), "--test", "--test-reporter=tap", str(case)], cwd=tmp_path,
+                              capture_output=True, text=True, timeout=120,
+                              env={"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path),
+                                   "ACCEPT_URL": f"http://127.0.0.1:{server.server_address[1]}/"})
+    finally:
+        server.shutdown()
+        server.server_close()
+    summary = _tap_summary(done.stdout)
+    if passes:
+        assert done.returncode == 0, done.stdout[-3000:]
+        assert summary["tests"] >= 1 and summary["pass"] == summary["tests"], summary
+    else:
+        assert done.returncode != 0 and summary.get("fail", 0) >= 1, (summary, done.stdout[-3000:])
+
+
 # --- opt-in: the filled template against the real built --rest server ----------------------------
 
 GET_NOTE = {
@@ -268,15 +394,20 @@ def _wait_listening(port: int, child: subprocess.Popen) -> None:
 def _serve_and_run_case(project: Path, case: Path) -> subprocess.CompletedProcess:
     """The engine's order, on the host: prepare (build was done), serve from `dir`, then the case
     from a directory outside the tree with exactly the engine's argv."""
-    manifest = _stamp(_manifest())
+    manifest = _manifest()
     for argv in manifest["prepare"][1:]:  # [0] is the build, already run
         done = subprocess.run(argv, cwd=project, capture_output=True, text=True, timeout=120)
         assert done.returncode == 0, (argv[:2], done.stderr[-2000:])
     serve = manifest["serve"]
-    child = subprocess.Popen(serve["argv"], cwd=project, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    log = (project.parent / "serve.log").open("w", encoding="utf-8")
+    child = subprocess.Popen(serve["argv"], cwd=project, stdout=log, stderr=subprocess.STDOUT,
                              env={"PATH": os.environ.get("PATH", ""), "HOME": str(project), **serve["env"]})
     try:
-        _wait_listening(serve["port"], child)
+        try:
+            _wait_listening(serve["port"], child)
+        except AssertionError as err:
+            log.flush()
+            raise AssertionError(f"{err}; server output: {(project.parent / 'serve.log').read_text()[-2000:]}") from None
         return subprocess.run([_node(), "--disable-sigusr1", "--test", "--test-reporter=tap", str(case)],
                               cwd=case.parent, capture_output=True, text=True, timeout=300,
                               env={"PATH": os.environ.get("PATH", ""), "HOME": str(case.parent),
@@ -284,6 +415,7 @@ def _serve_and_run_case(project: Path, case: Path) -> subprocess.CompletedProces
     finally:
         child.kill()
         child.wait(timeout=10)
+        log.close()
 
 
 def _tap_summary(stdout: str) -> dict:
@@ -303,7 +435,7 @@ def test_the_filled_template_passes_against_the_real_rest_server_and_fails_witho
     config = json.loads(config_path.read_text(encoding="utf-8"))
     config_path.write_text(json.dumps({**config, "baseUrl": "https://api.example.com/v1"}), encoding="utf-8")
     (project / "tools.json").write_text(json.dumps({"tools": [GET_NOTE]}), encoding="utf-8")
-    for step in (["install", "--no-audit", "--no-fund"], _stamp(_manifest())["prepare"][0][1:]):
+    for step in (["install", "--no-audit", "--no-fund"], _manifest()["prepare"][0][1:]):
         done = subprocess.run([npm, *step], cwd=project, capture_output=True, text=True, timeout=600)
         assert done.returncode == 0, (step, done.stdout[-3000:], done.stderr[-3000:])
     cases = tmp_path / "cases"

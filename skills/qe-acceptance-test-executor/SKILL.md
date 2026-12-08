@@ -172,29 +172,35 @@ httpStream, `/api/tools/<name>`, `/api/openapi.json`) is an `ACCEPTANCE-CASE` st
 In `accept --phase evidence` inside a governed run you declare those cases; wicked-core runs them
 after your turn. Never run a case or the server in the seat. Stdio-only steps stay seat steps.
 
-1. Write each case to `{EVIDENCE_DIR}/acceptance/<file>` from the
+1. Write each case to `{EVIDENCE_DIR}/acceptance/<file>`. For a server made by
+   `wicked-garden-mcp-scaffold` with `--rest`, start from the
    `wicked-garden-qe-acceptance-test-writer` skill's `assets/rest-case.test.mjs`
    (`wicked-garden path skills/qe-acceptance-test-writer/assets/rest-case.test.mjs` prints where it
-   is; without the launcher, open it from that skill's directory). Fill only its FILL block from
-   the plan's step. A case is an HTTP client of `ACCEPT_URL`: it imports only `node:` builtins,
-   runs no process and reads no file from the tree (the engine runs it where there is none). It
-   has at least one `test()` and no `skip` or `todo`, and its text never contains `inspector`,
-   `_debugProcess`, `--inspect` or `SIGUSR1` (the engine refuses such a file). All case files
-   together stay under 16 KiB; at most 8 cases.
-2. Write `{EVIDENCE_DIR}/acceptance/acceptance.json`, flat beside the cases (below).
-3. Run `node --check` on every case file in the seat and record each result in a step file. That
+   is; without the launcher, open it from that skill's directory): fill its FILL block from the
+   plan's step, keep the `test()` blocks the step claims, drop the others, and add one for any
+   claim the template lacks. For any other HTTP server, write the case yourself to the same rules.
+2. Every case is an HTTP client of `ACCEPT_URL`: it imports only `node:` builtins, runs no process
+   and reads no file from the tree (the engine runs it where there is none). It has at least one
+   `test()` and no `skip` or `todo`, and its text never contains `inspector`, `_debugProcess`,
+   `--inspect` or `SIGUSR1` (the engine refuses such a file). All case files together stay under
+   16 KiB; at most 8 cases.
+3. Write `{EVIDENCE_DIR}/acceptance/acceptance.json`, flat beside the cases (below).
+4. Run `node --check` on every case file in the seat and record each result in a step file. That
    needs no listener.
-4. On a redo, your input may carry the previous attempt's engine acceptance record: read why each
+5. On a redo, your input may carry the previous attempt's engine acceptance record: read why each
    case failed or did not run, then fix the case if the case was wrong. Never weaken an assertion
    to make a case pass.
 
 #### The manifest
 
 `dir` is the server's package directory, relative to the tree (`.` at the root); the engine runs
-its `npm ci`, then each `prepare` argv, then `serve`, all in `dir`. The template's `prepare` is the
-build, then a fixed one-liner that copies the built server to `.wicked-accept-srv/` beside
+its `npm ci`, then each `prepare` argv, then `serve`, all in `dir`. For a `--rest` scaffold server
+the manifest below is fixed except `dir` and `cases`; copy the two one-liners byte for byte.
+`prepare` is the build, then a copy of the built server to `.wicked-accept-srv/` beside
 `node_modules` with `baseUrl` (and an oauth2 `tokenUrl`) on the case's stub at
-`http://127.0.0.1:18081`. Copy the one-liner byte for byte.
+`http://127.0.0.1:18081`. `serve` sets the server's one secret variable to the dummy
+`wicked-accept-dummy` inside the server's own process (its name comes from the config's `key`, so
+no secret name goes in `serve.env`), then loads that copy.
 
 ```json
 {
@@ -204,13 +210,12 @@ build, then a fixed one-liner that copies the built server to `.wicked-accept-sr
     ["node", "-e", "const f=require('node:fs'),j=require('node:path').join,d='.wicked-accept-srv',L='http://127.0.0.1:18081',r=u=>{const q=new URL(u).pathname;return L+(q==='/'?'':q)};f.rmSync(d,{recursive:true,force:true});f.cpSync('dist',j(d,'dist'),{recursive:true});f.copyFileSync('tools.json',j(d,'tools.json'));const c=JSON.parse(f.readFileSync('mcp-server.config.json','utf8'));c.baseUrl=r(c.baseUrl);if(c.auth&&c.auth.tokenUrl)c.auth.tokenUrl=r(c.auth.tokenUrl);f.writeFileSync(j(d,'mcp-server.config.json'),JSON.stringify(c,null,2))"]
   ],
   "serve": {
-    "argv": ["node", ".wicked-accept-srv/dist/server.js"],
+    "argv": ["node", "-e", "const c=JSON.parse(require('node:fs').readFileSync('.wicked-accept-srv/mcp-server.config.json','utf8'));process.env[c.key.toUpperCase().split('-').join('_')+'_TOKEN']='wicked-accept-dummy';import('./.wicked-accept-srv/dist/server.js')"],
     "env": {
       "MCP_TRANSPORT": "httpStream",
       "MCP_HOST": "127.0.0.1",
       "MCP_PORT": "18080",
-      "MCP_SERVER_BEARER": "wicked-accept-bearer",
-      "__SERVER_ENV___TOKEN": "wicked-accept-dummy"
+      "MCP_SERVER_BEARER": "wicked-accept-bearer"
     },
     "port": 18080
   },
@@ -220,15 +225,15 @@ build, then a fixed one-liner that copies the built server to `.wicked-accept-sr
 }
 ```
 
-- `__SERVER_ENV___TOKEN` is the server's one secret variable (`acme-notes` gives
-  `ACME_NOTES_TOKEN`), with a dummy value: the stub is the only upstream.
+The rules the engine applies (a manifest that breaks one is refused, and its cases do not run):
 - `serve.port` is 1024-65535 and never 18081 (the stub's port); `MCP_PORT` names the same port.
 - `serve.env` holds literal strings only, at most 32 keys matching `^[A-Z][A-Z0-9_]{0,63}$`, and
   never `WICKED_*`, `PATH`, `HOME`, `TMPDIR` or `LD_*`.
-- `MCP_SERVER_BEARER` is the bearer the template sends; change both or neither.
-- `prepare` holds at most 4 argv; every argv has 1 to 32 elements of at most 1 KiB.
-- Case ids match `^[A-Za-z0-9_-]{1,32}$`; file names match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`;
-  `timeout_s` is at most 600.
+- `MCP_SERVER_BEARER` is the bearer the template sends; keep both as they are.
+- `prepare` holds at most 4 argv; every argv, and `serve.argv`, has 1 to 32 elements of at most 1 KiB.
+- 1 to 8 cases. Ids are unique and match `^[A-Za-z0-9_-]{1,32}$`; file names match
+  `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` and end in `.mjs`; `timeout_s` is a whole number from 1
+  to 600.
 
 ## Optional: Bus Emissions During Execution
 

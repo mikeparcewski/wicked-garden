@@ -145,15 +145,16 @@ nothing runs acceptance cases, so a listener check stays a seat step on a seat t
 
 ```markdown
 ### STEP-N: ACCEPTANCE-CASE {case id}
-- **Case file**: {file}.test.mjs, from assets/rest-case.test.mjs
+- **Case file**: {file}.test.mjs (from assets/rest-case.test.mjs for a `--rest` scaffold server)
 - **Tool**: {tool name}; **arguments**: {JSON}
-- **Upstream request**: {method} {path as the server sends it}; **stub answers**: {status} {JSON body}
+- **Upstream request**: {method} {path as the server sends it}, carrying {credential header}, body {JSON or none}; **stub answers**: {2xx status} {JSON value}
 - **Asserts**: {what each test() checks, tied to the scenario's criteria}
 - **Evidence**: the engine acceptance record for {case id}; `step-N-check`, the seat's `node --check` of the file
 ```
 
-The executor writes the case from this skill's `assets/rest-case.test.mjs` and fills only its
-FILL block. Plan within what the template can do:
+For a server made by `wicked-garden-mcp-scaffold` with `--rest`, the executor starts from this
+skill's `assets/rest-case.test.mjs`: it fills the FILL block and keeps only the `test()` blocks
+your step claims. For any other HTTP server it writes the case itself. Either way:
 - A case is an HTTP client of `ACCEPT_URL`. It runs its own stub upstream and nothing else, and
   imports only `node:` builtins.
 - Every case has at least one `test()` and no `skip` or `todo`. A passing exit with no test run,
