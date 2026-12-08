@@ -333,3 +333,60 @@ def test_accept_routes_the_evidence_phase_to_acceptance_cases_2109():
     # The step-5 brief names the record without adding a placeholder (paths-only rule above).
     brief = _briefs(_phase(_read(ACCEPT), 5))[0]
     assert "engine acceptance record" in brief
+
+
+# --- release order (R-B on garden#1684): nothing changes until the engine offers the pass ---
+#
+# Today's engine runs no acceptance pass and hands no record, and a host-floor seat can still listen.
+# So every new instruction is gated: the writer and the executor on `WICKED_QE_ACCEPTANCE_CASES`
+# (wicked-core sets it to 1 in the evidence-phase seat's environment when it will run that attempt's
+# listener checks itself), the reviewer on the engine-written record being in its input. Without the
+# signal each text says the old path holds.
+
+GATE_VAR = "WICKED_QE_ACCEPTANCE_CASES"
+GATES = (GATE_VAR, "your input carries")
+NEW_RULES = ("ACCEPTANCE-CASE", "acceptance.json", "Never run a case or the server in the seat",
+             "engine acceptance record", "QE-INCONCLUSIVE: case")
+
+
+def _unfenced(text: str) -> str:
+    return re.sub(r"^```.*?^```", "", text, flags=re.S | re.M)
+
+
+def _h2_sections(text: str) -> list[str]:
+    return re.split(r"^(?=## )", _unfenced(text), flags=re.M)
+
+
+def _first_paragraph(section: str) -> str:
+    body = section.split("\n", 1)[1] if "\n" in section else ""
+    return " ".join(body.strip().split("\n\n", 1)[0].split())
+
+
+def test_every_new_rule_is_behind_the_engine_signal_2109():
+    for p in QE_TEXTS:
+        for section in _h2_sections(_read(p)):
+            gated = any(g in _first_paragraph(section) for g in GATES)
+            for para in re.split(r"\n\s*\n", section):
+                flat = " ".join(para.split())
+                hits = [r for r in NEW_RULES if r in flat]
+                if hits and not gated:
+                    assert any(g in flat for g in GATES), (p.name, hits, flat[:160])
+
+
+def test_without_the_signal_the_old_path_holds_2109():
+    for p, heading in ((WRITER, "Listener checks as acceptance cases"),
+                       (EXECUTOR, "Acceptance cases (when the engine runs them)")):
+        first = _first_paragraph("## " + heading + "\n" + _section(p, heading))
+        assert f"`{GATE_VAR}`" in first, p.name
+        assert "Without that variable, nothing in this section applies" in first, p.name
+        assert "as before" in first, p.name
+    for p in (REVIEWER, ACCEPT):
+        body = _section(p, "Engine acceptance record")
+        assert "Without a record, nothing in this section applies" in body, p.name
+        assert "as before" in body, p.name
+    assert f"`{GATE_VAR}`" in _section(ACCEPT, "Engine acceptance record")
+    engine = " ".join(_engine_section().split())
+    assert f"`{GATE_VAR}` is `1`" in engine and "Without the variable, listener checks run in the seat as before" in engine
+    # The old claim that a seat cannot listen is false on today's host floor: gone.
+    for p in QE_TEXTS:
+        assert "cannot listen" not in _read(p), p.name
