@@ -37,6 +37,15 @@ relative under the cwd). A governed wicked-crew run hands its QE unit the run's 
 outside the worktree. Every `.wicked-qe/` path in this skill and its refs then means that root.
 Never write `.wicked-qe` into the worktree: the run's guard discards it, and the verdict with it.
 
+## Invocation
+
+`wicked-garden-qe` is a skill, not a shell executable. An action such as `accept`
+and its flags are arguments to the skill. Command-like shorthand in the action
+refs means this same skill invocation; never run it in a terminal or turn it
+into a slash command.
+
+**Hand-off** — invoke the `wicked-garden-qe` skill with the action and its arguments using your host's skill tool. If unavailable, open the named skill's `SKILL.md` from your catalog and follow the action's ref inline.
+
 ## Runtime
 Script-backed steps use the `wicked-garden` launcher: `wicked-garden run <plugin-root-relative path, e.g. scripts/…> [args]`. It is on PATH after `npm i -g wicked-garden`; otherwise use `npx wicked-garden run …`; inside a wicked-crew run it is `"$WICKED_GARDEN_ROOT/scripts/wicked-garden"`.
 If none of these is available, or Python 3 is missing, skip the script-backed step, say so, and follow the manual alternative where one is given next to it — never invent the script's output.

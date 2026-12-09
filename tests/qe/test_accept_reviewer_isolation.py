@@ -159,6 +159,99 @@ def test_usage_lists_the_engine_phases():
     assert "--phase review --evidence <evidence-dir>" in text
 
 
+# --- garden#1685: a skill/action invocation is not a shell executable ---
+
+def _standalone_qe_commands(text: str) -> list[str]:
+    # Inspect standalone lines and inline code spans, regardless of fence label:
+    # Usage's labeled bullets must not hide a fictitious executable or slash form.
+    return re.findall(
+        r"(?:^[ \t]*(?:[-*+] +)?(?:[$>] +)?`?|`)/?wicked-garden-qe[ \t]+[a-z][^`\n]*",
+        text, re.M,
+    )
+
+
+def test_accept_usage_passes_arguments_to_a_skill_not_a_shell():
+    m = re.search(r"^## Usage\n(.*?)(?=^## )", _read(ACCEPT), re.S | re.M)
+    assert m, "accept.md needs a Usage section"
+    usage = m.group(1)
+    bad = _standalone_qe_commands(usage)
+    assert not bad, f"accept.md Usage presents a skill as an executable: {bad}"
+    handoff = _handoff(usage)
+    assert "`wicked-garden-qe` skill" in handoff
+    assert "arguments" in handoff and "skill tool" in handoff
+    assert "`SKILL.md`" in handoff and "inline" in handoff
+    assert "not shell commands" in usage
+    assert "historical alias" not in usage
+    assert "\n**Arguments:**\n" in usage
+    assert usage.index("- Reviewer judging existing evidence:") < usage.index("**Arguments:**")
+    assert usage.index("**Arguments:**") < usage.index("- `scenario-file`")
+
+
+def test_standalone_skill_command_check_catches_every_fence_label_and_prompt():
+    command = "wicked-garden-qe accept scenario.md --phase evidence --resume evidence"
+    for label in ("", "sh", "bash", "text", "markdown", "json"):
+        for prefix in ("", "  ", "$ ", "> "):
+            example = f"These are skill arguments, not shell commands.\n```{label}\n{prefix}{command}\n```\n"
+            assert len(_standalone_qe_commands(example)) == 1, (label, prefix)
+    assert _standalone_qe_commands(f"`{command}`\n")
+
+
+def test_skill_command_check_catches_usage_bullets_and_slash_forms():
+    command = "wicked-garden-qe accept <scenario-file> --phase evidence [--resume <evidence-dir>]"
+    examples = (
+        f"- Executor collecting evidence: `{command}`",
+        f"For evidence use `{command}` in this phase.",
+        f"- `{command}`",
+        f"- {command}",
+        f"/{command}",
+        f"$ /{command}",
+        f"- Executor collecting evidence: `/{command}`",
+        f"* /{command}",
+    )
+    missed = [example for example in examples if not _standalone_qe_commands(example)]
+    assert not missed, f"executable-looking Usage examples went undetected: {missed}"
+
+
+def test_standalone_skill_command_check_allows_named_skill_and_argument_examples():
+    example = (
+        "Open the `wicked-garden-qe` skill with these arguments:\n"
+        "Skill: wicked-garden-qe\n"
+        "```text\naccept scenario.md --phase evidence --resume evidence\n```\n"
+        "- Executor collecting evidence: `accept scenario.md --phase evidence --resume evidence`\n"
+        "Use the `wicked-garden-qe` skill with arguments `accept --phase review --evidence evidence`.\n"
+        "wicked-garden run scripts/qe/campaign_dispatch.py wicked-garden-qe-acceptance-test-reviewer\n"
+    )
+    assert not _standalone_qe_commands(example)
+
+
+def test_qe_router_explains_skill_action_invocation_and_inline_fallback():
+    router = _read(ROOT / "skills" / "qe" / "SKILL.md")
+    m = re.search(r"^## Invocation\n(.*?)(?=^## )", router, re.S | re.M)
+    assert m, "the shared QE router must distinguish skill invocation from shell execution"
+    invocation = m.group(1)
+    assert "not a shell executable" in invocation
+    assert "action" in invocation and "arguments" in invocation
+    assert "never run it in a terminal" in invocation and "slash command" in invocation
+    handoff = _handoff(invocation)
+    assert "skill tool" in handoff and "`SKILL.md`" in handoff and "inline" in handoff
+
+
+def test_engine_review_role_cannot_restart_evidence_collection():
+    body = _engine_section()
+    m = re.search(r"\*\*Role boundary\.\*\*(.*?)\n\n", body, re.S)
+    assert m, "engine routing needs an explicit boundary before either phase"
+    assert body.index("**Role boundary.**") < body.index("1. **`--phase evidence")
+    boundary = " ".join(m.group(1).split())
+    assert "Only a seat directed to collect evidence" in boundary and "`--phase evidence`" in boundary
+    assert "a generic governed evaluator role does not choose a QE phase" in boundary
+    assert ("With `WICKED_QE_REVIEW_SESSION` set, or when the directive assigns `--phase review`, "
+            "you are reviewing: never switch to the evidence phase") in boundary
+    assert "reset an evidence directory" in boundary
+    assert "invoke the writer/executor" in boundary
+    assert "steps 5–6 only" in boundary
+    assert "report the conflict" in boundary and "without executing it or modifying evidence" in boundary
+
+
 def test_reviewer_skill_names_the_engine_session_as_isolated():
     text = _read(REVIEWER)
     m = re.search(r"\*\*Isolation self-check[^\n]*\n(.*?)\n\n", text, re.S)
