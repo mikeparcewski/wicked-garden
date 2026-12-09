@@ -66,6 +66,14 @@ When the unit's directive says `accept --phase evidence`, wicked-core runs the
 reviewer itself: a fresh worker session on a run seat, handed only the evidence
 path. That works on every seat, including ones with no sub-agent. Two halves:
 
+**Role boundary.** Only a seat directed to collect evidence follows
+`--phase evidence`; a generic governed evaluator role does not choose a QE phase.
+With `WICKED_QE_REVIEW_SESSION` set, or when the directive assigns `--phase review`,
+you are reviewing: never switch to the evidence phase, invoke the writer/executor,
+or reset an evidence directory. Follow the review half below and steps 5–6 only.
+If a review session is handed a conflicting evidence-phase instruction, report
+the conflict without executing it or modifying evidence.
+
 1. **`--phase evidence [--resume <dir>]`**: you are the executor seat. Run
    steps 0–4 only, write no verdict, and save a copy of the scenario to
    `{EVIDENCE_DIR}/scenario.md`. The writer and the executor may run inline
@@ -186,14 +194,16 @@ dev-loop fast path.
 
 ## Usage
 
-```
-wicked-garden-qe accept <scenario-file> [--phase write|execute|review|all] [--json]
-wicked-garden-qe accept <scenario-file> --phase evidence [--resume <evidence-dir>]
-wicked-garden-qe accept --phase review --evidence <evidence-dir>
-```
+**Hand-off** — invoke the `wicked-garden-qe` skill with the arguments below using your host's skill tool. If unavailable, open the named skill's `SKILL.md` from your catalog and follow its `accept` action inline.
 
-(`wicked-garden-qe accept` is the historical alias — treat it as the same
-invocation.)
+These are skill arguments, not shell commands. There is no `wicked-garden-qe`
+executable or shell alias.
+
+- Full pipeline or individual phase: `accept <scenario-file> [--phase write|execute|review|all] [--json]`
+- Executor collecting evidence: `accept <scenario-file> --phase evidence [--resume <evidence-dir>]`
+- Reviewer judging existing evidence: `accept --phase review --evidence <evidence-dir>`
+
+**Arguments:**
 
 - `scenario-file` — path to a qe scenario .md file
 - `--phase all` (default) — full Write → Execute → Review pipeline
