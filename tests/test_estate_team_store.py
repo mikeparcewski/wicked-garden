@@ -496,7 +496,7 @@ def test_patch_graph_note_never_prints_a_pg_store():
     """`patch.py` reads a local SQLite graph; a Postgres WICKED_ESTATE_DB is named, not echoed."""
     sys.path.insert(0, str(REPO / "scripts" / "engineering" / "patch"))
     sys.path.insert(0, str(REPO / "scripts"))
-    import estate_db  # noqa: E402
+    import estate_db
 
     for spec in (URL, f" {URL} "):
         note = estate_db.no_graph_note(estate_db.resolve_estate_db(spec))
@@ -619,7 +619,7 @@ def _patch_estate_db(monkeypatch, env):
         monkeypatch.setenv(key, value)
     sys.path.insert(0, str(REPO / "scripts" / "engineering" / "patch"))
     sys.path.insert(0, str(REPO / "scripts"))
-    import estate_db  # noqa: E402
+    import estate_db
     return estate_db
 
 
