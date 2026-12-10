@@ -1601,10 +1601,10 @@ def test_an_unreadable_pin_is_refused_not_a_crash(unpinned, capsys, monkeypatch)
     assert code == 0 and "could not be checked" in out["graph_refusal"]
 
 
-def test_the_team_profile_is_left_to_estate(unpinned, capsys, monkeypatch):
-    """WICKED_RUNTIME=team names the shared store itself (WICKED_STORE_URL): not an absent graph."""
-    monkeypatch.setenv("WICKED_RUNTIME", "team")
-    monkeypatch.setenv("WICKED_STORE_URL", "postgres://db.invalid/estate")
+def test_the_team_store_is_the_graph(unpinned, capsys, monkeypatch):
+    """A postgres:// WICKED_STORE_URL names the shared store itself: not an absent graph. It is the
+    switch on its own; WICKED_RUNTIME (crew auth) selects nothing (tests/test_estate_team_store.py)."""
+    monkeypatch.setenv("WICKED_STORE_URL", "postgres://db.invalid/estate?schema=estate_graph")
     assert _estate_client.graph_refusal("BlastRadius") is None
     monkeypatch.setattr(_estate_client, "stats", lambda timeout=8.0: {"nodes": 3})
     code, out = _main(capsys, ["--readonly", "stats"])
@@ -1617,8 +1617,9 @@ def test_the_team_profile_is_left_to_estate(unpinned, capsys, monkeypatch):
 
 @pytest.mark.parametrize("url", [None, "", "   "])
 def test_the_team_profile_without_a_store_url_is_refused_like_local(unpinned, capsys, monkeypatch, tmp_path, url):
-    """#1482: WICKED_RUNTIME=team with no (or a blank) WICKED_STORE_URL has no graph either, so a graph
-    read is refused like local mode, naming both fixes; memory reads still go through."""
+    """#1482: WICKED_RUNTIME=team with no (or a blank) WICKED_STORE_URL has no graph either (it is crew's
+    auth setting, not a store), so a graph read is refused like local mode, naming both fixes; memory
+    reads still go through."""
     monkeypatch.setenv("WICKED_RUNTIME", "team")
     if url is None:
         monkeypatch.delenv("WICKED_STORE_URL", raising=False)
@@ -1849,7 +1850,7 @@ def test_cli_rejects_unknown_call_keys_and_names_arguments(unpinned, capsys, key
 
 @pytest.mark.parametrize("store", [None, ":memory:"])
 def test_unresolved_diagnostic_names_the_store_and_index_remedy(monkeypatch, store):
-    monkeypatch.setattr(_estate_client, "resolve_db", lambda: store)
+    monkeypatch.setattr(_estate_client, "_graph_selection", lambda: (store, None))
     blocks = _estate_client.flag_unresolved({"result": {"resolved": False}, "diagnostics": []})
     line, = blocks["diagnostics"]
     assert line.startswith("UNRESOLVED:")
