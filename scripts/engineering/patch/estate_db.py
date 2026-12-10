@@ -186,16 +186,28 @@ def resolve_estate_db(explicit: Optional[str] = None) -> Path:
     When no candidate exists on disk, returns the crew default (.codegraph/estate.db)
     so the caller's not-found error names the canonical location to build.
     """
-    if explicit:
-        return Path(explicit)
-    env = os.environ.get(ESTATE_DB_ENV)
-    if env:
-        return Path(env)
+    team = _estate_client.team_store()
+    chosen = explicit or os.environ.get(ESTATE_DB_ENV)
+    if chosen:
+        if team and not _is_pg(chosen):
+            sys.stderr.write("estate_db: warning: WICKED_STORE_URL names a team Postgres store, but the "
+                             "patch graph is the local store you named; it is used, not the team store\n")
+        return Path(chosen)
+    if team:
+        # Never a conventional local file under team: that would be silently local. The Postgres
+        # graph is not readable here, and `no_graph_note` says so.
+        return Path(team)
     for rel in ESTATE_DB_CANDIDATES:
         candidate = Path(rel)
         if candidate.exists():
             return candidate
     return Path(ESTATE_DB_CANDIDATES[0])
+
+
+def _is_pg(spec) -> bool:
+    """A Postgres store spec, also after a Path() round-trip (which collapses or flips its `//`).
+    Its text is never echoed: it can carry a password."""
+    return re.match(r"\s*postgres(?:ql)?:", str(spec), re.IGNORECASE) is not None
 
 
 def no_graph_note(estate_db: Path) -> Optional[str]:
@@ -210,6 +222,9 @@ def no_graph_note(estate_db: Path) -> Optional[str]:
             " WITHOUT --db: it reads its own scope through the broker (ExportScope), checked against"
             " this tree's HEAD, and refuses rather than patch from a stale or partial graph."
         )
+    elif _is_pg(estate_db):
+        # Checked first: a Postgres spec is never statted or echoed.
+        why = "the code graph is a Postgres store, not a local SQLite file"
     else:
         try:
             readable = estate_db.is_file() and os.access(estate_db, os.R_OK)
@@ -217,10 +232,6 @@ def no_graph_note(estate_db: Path) -> Optional[str]:
             readable = False
         if readable:
             return None
-        shown = _estate_client.redact(str(estate_db))
-        if shown != str(estate_db):
-            # A team Postgres graph (Path() collapses its `//`): name it, never echo the URL.
-            why = "the code graph is a Postgres store, not a local SQLite file"
         else:
             why = f"the code graph {estate_db} is not a readable file here"
             build = f" (outside a run, `wicked-estate index <repo> --db {estate_db}` builds it)"
@@ -484,11 +495,13 @@ def build_patch_db(estate_db: Path, out_db: Path) -> Dict[str, int]:
     """Translate a wicked-estate SQLite store into a patch-compatible symbol-graph DB.
     Returns counts. Rebuilds out_db from scratch (idempotent)."""
     estate_db = Path(estate_db)
+    if _is_pg(estate_db):
+        raise FileNotFoundError("the estate store is a Postgres store; the patch db is built from a local "
+                                "SQLite graph (`wicked-estate index <repo> --db <path>`)")
     if not estate_db.exists():
-        shown = _estate_client.redact(str(estate_db))
         raise FileNotFoundError(
-            f"estate store not found: {shown}; build one with"
-            f" `wicked-estate index <repo> --db {shown}`"
+            f"estate store not found: {estate_db}; build one with"
+            f" `wicked-estate index <repo> --db {estate_db}`"
         )
     # POSIX separators keep the sqlite URI valid on Windows paths too.
     src = sqlite3.connect(f"file:{estate_db.as_posix()}?mode=ro", uri=True)

@@ -50,7 +50,7 @@ if rec:
         f.write(json.dumps({"argv": sys.argv[1:],
                             "env": {k: v for k, v in os.environ.items() if k.startswith("WICKED_")}}) + "\\n")
 mode = os.environ.get("E4_FAKE_MODE", "ok")
-echo = os.environ.get("WICKED_STORE_URL") or os.environ.get("WICKED_MEMORY_DB") or ""
+echo = os.environ.get(os.environ.get("E4_ECHO", "WICKED_STORE_URL")) or os.environ.get("WICKED_MEMORY_DB") or ""
 if sys.argv[1:2] == ["stats"]:
     print("nodes=1 edges=0 files=1")
     sys.exit(0)
@@ -73,6 +73,9 @@ for line in sys.stdin:
         resp = {"jsonrpc": "2.0", "id": req["id"], "result": {"isError": True, "content": [
             {"type": "text", "text": "store open failed for " + echo},
             {"type": "text", "text": "STALENESS: " + echo.replace("://", ":/")}]}}
+    elif mode == "unresolved":
+        resp = {"jsonrpc": "2.0", "id": req["id"], "result": {"isError": False, "content": [
+            {"type": "text", "text": json.dumps({"resolved": False, "matches": []})}]}}
     else:
         resp = {"jsonrpc": "2.0", "id": req["id"], "result": {"isError": False, "content": [
             {"type": "text", "text": json.dumps({"matches": [], "total": 0})}]}}
@@ -191,6 +194,7 @@ def test_stats_cli_gets_the_pg_store_in_env_only(rig):
 
 @posix_only
 def test_governed_unit_counts_the_team_url_as_a_pinned_store(rig):
+    del rig.env["WICKED_HOME"]  # the team URL must be the ONLY pin
     code, out, text = _shim(rig, SEARCH, {"WICKED_STORE_URL": URL, "WICKED_RUN_ID": "r1",
                                           "WICKED_ESTATE_PERSISTENT": "0"})
     assert code == 0 and "result" in out, text
@@ -217,6 +221,19 @@ def test_launcher_forwards_a_pg_pin_in_env_never_argv(rig, how):
     (spawn,) = rig.spawns()
     _assert_pg_child(spawn)
     _assert_no_leak(res.stderr)
+
+
+@needs_node
+@posix_only
+def test_launcher_governed_unit_pinned_only_by_the_team_url(rig):
+    del rig.env["WICKED_HOME"]
+    res = _launch(rig, [], {"WICKED_STORE_URL": URL, "WICKED_RUN_ID": "r1"})
+    assert res.returncode == 0, res.stderr
+    (spawn,) = rig.spawns()
+    assert spawn["argv"] == ["--readonly"]
+    _assert_pg_child(spawn)
+    res = _launch(rig, [], {"WICKED_RUN_ID": "r1"})  # control: nothing pinned is still refused
+    assert res.returncode == 1 and "no estate store is pinned" in res.stderr
 
 
 @needs_node
@@ -300,6 +317,9 @@ def test_local_filename_whitespace_is_preserved(rig):
 
 BAD = [
     ("bare", BARE, "?schema="),
+    ("blank-schema", BARE + "?schema=", "?schema="),
+    ("keyless-schema", BARE + "?schema", "?schema="),
+    ("space-schema", BARE + "?sslmode=disable&schema=%20", "?schema="),
     ("uppercase", URL.replace("postgres://", "POSTGRES://"), "lowercase"),
     ("fragment", URL + "#x", "fragment"),
 ]
@@ -411,7 +431,9 @@ def test_launcher_local_pin_under_team_wins_and_warns(rig, how):
     assert "warning: WICKED_STORE_URL names a team Postgres store" in res.stderr and "local store" in res.stderr
     (spawn,) = rig.spawns()
     assert "WICKED_STORE_URL" not in spawn["env"] and "WICKED_RUNTIME" not in spawn["env"]
-    assert spawn["env"]["WICKED_ESTATE_DB"] == str(graph) or spawn["argv"][-2:] == ["--db", str(graph)]
+    assert spawn["env"]["WICKED_ESTATE_DB"] == str(graph)
+    if how == "db-flag":
+        assert spawn["argv"][-2:] == ["--db", str(graph)]
     _assert_no_leak(res.stderr)
 
 
@@ -480,3 +502,150 @@ def test_patch_graph_note_never_prints_a_pg_store():
         note = estate_db.no_graph_note(estate_db.resolve_estate_db(spec))
         assert note and "Postgres" in note, note
         _assert_no_leak(note)
+
+
+# ── R-A fold: the paths the cross-model review found ────────────────────────
+
+@posix_only
+def test_unresolved_diagnostic_names_the_team_store_without_its_url(rig):
+    code, out, text = _shim(rig, SEARCH, {"WICKED_STORE_URL": URL, "E4_FAKE_MODE": "unresolved",
+                                          "WICKED_ESTATE_PERSISTENT": "0"})
+    assert any(d.startswith("UNRESOLVED:") and "Postgres (WICKED_STORE_URL)" in d for d in out["diagnostics"]), out
+    _assert_no_leak(text)
+
+
+@posix_only
+@pytest.mark.parametrize("mode", ["rpc_error", "tool_error"])
+@pytest.mark.parametrize("argv,script", [
+    (["propose", json.dumps({"kind_type": "memory", "payload": {"content": "x"}, "facets": {"project": "p"}})], SHIM),
+    (["propose", json.dumps({"content": "Always pin the team store schema, because a bare URL is refused before connect.", "scope": "p"})], MEM),
+    (["ingest", json.dumps({"title": "t", "chunks": ["a"], "scope": "p"})], MEM),
+], ids=["shim-propose", "mem-propose", "mem-ingest"])
+def test_failure_envelopes_handed_on_as_reasons_are_redacted(rig, mode, argv, script):
+    code, out, text = _shim(rig, argv, {"WICKED_STORE_URL": URL, "WICKED_MEMORY_DB": MEM_URL,
+                                        "E4_FAKE_MODE": mode, "WICKED_ESTATE_PERSISTENT": "0"}, script=script)
+    assert out is not None and rig.spawns(), text
+    _assert_no_leak(text)
+
+
+OVERLAP_TEAM = "postgres://db.invalid/team?schema=g"  # ggignore: test value, no credential
+OVERLAP_MEM = f"{OVERLAP_TEAM}_memory&password={SECRET}"  # ggignore: test value
+
+
+@posix_only
+def test_overlapping_configured_urls_redact_longest_first(rig):
+    """A configured URL that prefixes another must not leave the longer one's password behind."""
+    code, out, text = _shim(rig, SEARCH, {"WICKED_STORE_URL": OVERLAP_TEAM, "WICKED_MEMORY_DB": OVERLAP_MEM,
+                                          "E4_ECHO": "WICKED_MEMORY_DB", "E4_FAKE_MODE": "tool_error",
+                                          "WICKED_ESTATE_PERSISTENT": "0"})
+    assert SECRET not in text and "_memory" not in text, text
+
+
+@needs_node
+def test_launcher_redaction_is_longest_first_and_covers_db_args():
+    js = (f"import({json.dumps(LAUNCHER.as_uri())}).then(m=>process.stdout.write(JSON.stringify(["
+          f"m.redactPostgres({json.dumps('x ' + OVERLAP_MEM + ' y')}, "
+          f"{json.dumps({'WICKED_STORE_URL': OVERLAP_TEAM, 'WICKED_MEMORY_DB': OVERLAP_MEM})}),"
+          f"m.redactPostgres({json.dumps('bad ' + URL.replace('s3cr3t', 's3 cr3t'))}, {{}}, "
+          f"[{json.dumps(URL.replace('s3cr3t', 's3 cr3t'))}])])))")
+    out = json.loads(subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=60, check=True).stdout)
+    assert out == ["x [configured Postgres store] y", "bad [configured Postgres store]"], out
+
+
+@needs_node
+@posix_only
+def test_launcher_not_found_line_redacts_tried(rig, tmp_path):
+    """The not-found diagnostic lists what it tried, the override included: redacted whole."""
+    res = _launch(rig, ["--db", URL], {"WICKED_ESTATE_MCP_BIN": URL, "PATH": str(Path(NODE).parent),
+                                       "HOME": str(tmp_path / "nohome")})
+    assert res.returncode == 1 and "not found" in res.stderr, res.stderr
+    _assert_no_leak(res.stdout + res.stderr)
+
+
+@needs_node
+def test_launcher_matches_store_variables_case_insensitively():
+    """Windows env names are case-insensitive: a lower-case spelling is still classified and dropped."""
+    env = {"wicked_memory_db": f"  {URL} ", "wicked_runtime": "team", "Wicked_Store_Url": URL}
+    js = (f"import({json.dumps(LAUNCHER.as_uri())}).then(m=>process.stdout.write("
+          f"JSON.stringify(m.estateArgv([], {json.dumps(env)}))))")
+    plan = json.loads(subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=60, check=True).stdout)
+    assert plan["env"]["wicked_memory_db"] == URL
+    assert not any(k.upper() in ("WICKED_RUNTIME",) for k in plan["env"])
+    assert plan["env"]["WICKED_STORE_URL"] == URL and plan["env"]["WICKED_ESTATE_DB"] == URL
+    assert "postgres" not in "\0".join(plan["argv"])
+    bad = {"wicked_knowledge_db": BARE}
+    js = js.replace(json.dumps(env), json.dumps(bad))
+    plan = json.loads(subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=60, check=True).stdout)
+    assert "WICKED_KNOWLEDGE_DB" in plan["refusal"] and "?schema=" in plan["refusal"]
+
+
+@posix_only
+def test_python_health_and_stats_warn_on_a_local_pin_under_team(rig):
+    graph = rig.work / "local.db"
+    graph.write_bytes(b"")
+    code = ("import json,sys; sys.path.insert(0, sys.argv[1]); import _estate_client as c\n"
+            "print(json.dumps({'h': c.health(), 's': c.stats()}))")
+    res = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts")], cwd=str(rig.work),
+                         env={**rig.env, "WICKED_STORE_URL": URL, "WICKED_ESTATE_DB": str(graph)},
+                         capture_output=True, text=True, timeout=60)
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["h"] is True and out["s"] == {"nodes": 1, "edges": 0, "files": 1}, res.stderr
+    assert res.stderr.count("warning: WICKED_STORE_URL names a team Postgres store") == 1, res.stderr
+    _assert_no_leak(res.stderr)
+
+
+@posix_only
+def test_a_bad_local_pin_does_not_block_a_broker_answered_tool(rig):
+    """CLI/API parity: rules.recall in a governed unit goes to crew's broker, which opens no local store,
+    so an unused bad local pin does not refuse it; a locally served action is refused (exit 1)."""
+    graph = rig.work / "g.db"
+    graph.write_bytes(b"")
+    extra = {"WICKED_RUN_ID": "r1", "WICKED_CREW_URL": "http://127.0.0.1:9", "WICKED_MCP_TOKEN": "t",
+             "WICKED_ESTATE_DB": str(graph), "WICKED_MEMORY_DB": BARE, "WICKED_ESTATE_PERSISTENT": "0"}
+    code, out, text = _shim(rig, ["call", json.dumps({"tool": "rules.recall", "arguments": {}})], extra)
+    assert code != 1 or "?schema=" not in json.dumps(out), text
+    assert rig.spawns() == []
+    _assert_no_leak(text)
+    for argv in (SEARCH, ["health"], ["stats"]):
+        code, out, text = _shim(rig, argv, extra)
+        assert code == 1 and "?schema=" in out["reason"], (argv, text)
+    assert rig.spawns() == []
+
+
+def _patch_estate_db(monkeypatch, env):
+    for key in ("WICKED_STORE_URL", "WICKED_ESTATE_DB"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    sys.path.insert(0, str(REPO / "scripts" / "engineering" / "patch"))
+    sys.path.insert(0, str(REPO / "scripts"))
+    import estate_db  # noqa: E402
+    return estate_db
+
+
+def test_patch_tool_never_uses_a_conventional_local_graph_under_team(monkeypatch, tmp_path, capsys):
+    estate_db = _patch_estate_db(monkeypatch, {"WICKED_STORE_URL": URL})
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".codegraph").mkdir()
+    (tmp_path / ".codegraph" / "estate.db").write_bytes(b"")
+    note = estate_db.no_graph_note(estate_db.resolve_estate_db(None))
+    assert note and "Postgres" in note, note
+    _assert_no_leak(note)
+    local = tmp_path / ".codegraph" / "estate.db"
+    assert estate_db.resolve_estate_db(str(local)) == local
+    assert "warning: WICKED_STORE_URL names a team Postgres store" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("password", ["p w", 'p"w', "p<w>", "p\\w"])
+def test_patch_tool_never_echoes_a_pg_spec(monkeypatch, tmp_path, password):
+    """Whatever the password holds, and whichever way Path() mangles the `//` (posix or Windows)."""
+    from pathlib import PureWindowsPath
+    estate_db = _patch_estate_db(monkeypatch, {})
+    spec = f"postgres://garden:{password}{SECRET}@db.invalid/team?schema=g"  # ggignore: test value
+    for shaped in (estate_db.resolve_estate_db(spec), PureWindowsPath(spec)):
+        note = estate_db.no_graph_note(shaped)
+        assert note and "Postgres" in note, note
+        _assert_no_leak(note)
+    with pytest.raises(FileNotFoundError) as err:
+        estate_db.build_patch_db(estate_db.resolve_estate_db(spec), tmp_path / "out.db")
+    _assert_no_leak(str(err.value))

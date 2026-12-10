@@ -121,22 +121,31 @@ export function pgSpecProblem(spec, source) {
   }
   if (spec.includes("#")) return `${source} names a Postgres store with a # fragment: percent-encode it as %23`;
   const at = spec.indexOf("?");
-  if (at < 0 || !new URLSearchParams(spec.slice(at + 1)).has("schema")) {
-    return `${source} names a Postgres store without ?schema=<name>: a team store URL must carry its schema (one schema per store); refusing before connecting`;
+  const schemas = at < 0 ? [] : new URLSearchParams(spec.slice(at + 1)).getAll("schema");
+  if (schemas.length === 0 || schemas.some((value) => !value.trim())) {
+    return `${source} names a Postgres store without ?schema=<name>: a team store URL must carry a non-blank schema (one schema per store); refusing before connecting`;
   }
   return null;
 }
 
-/** `_estate_client.redact`: configured Postgres specs (raw and trimmed), then any postgres:// URL. */
-export function redactPostgres(text, env = process.env) {
+/** `_estate_client.redact`: configured Postgres specs (raw and trimmed, longest first, so one
+ *  URL that prefixes another never leaves a remainder), then any postgres:// URL. `extra` holds
+ *  specs given on the launcher's own argv (`--db`). */
+export function redactPostgres(text, env = process.env, extra = []) {
   let out = String(text);
-  for (const key of [STORE_URL_ENV, "WICKED_ESTATE_DB", ...DOMAIN_STORE_ENV]) {
-    const raw = env[key];
+  const specs = new Set();
+  for (const raw of [...[STORE_URL_ENV, "WICKED_ESTATE_DB", ...DOMAIN_STORE_ENV].map((key) => envValue(env, key)), ...extra]) {
     if (!raw) continue;
     const { spec, postgres } = classifyStore(raw);
-    if (postgres) out = out.split(raw).join(PG_REDACTED).split(spec).join(PG_REDACTED);
+    if (postgres) [raw, spec].forEach((s) => specs.add(s));
   }
+  for (const spec of [...specs].sort((a, b) => b.length - a.length)) out = out.split(spec).join(PG_REDACTED);
   return out.replace(/\bpostgres(?:ql)?:\/+[^\s"<>\\]+/gi, PG_REDACTED);
+}
+
+/** A variable by name; Windows names are case-insensitive, so match them upper-cased. */
+function envValue(env, key) {
+  return env[key] ?? env[Object.keys(env).find((k) => k.toUpperCase() === key) ?? key];
 }
 
 /**
@@ -173,29 +182,37 @@ export function estateArgv(argv, env = process.env) {
     : truthy(env.WICKED_GOVERNED) ? "WICKED_GOVERNED"
     : GOVERNED_MARKERS.find((k) => String(env[k] ?? "").trim());
   // One classification per pin; every later use reads the normalised value.
-  const team = classifyStore(env[STORE_URL_ENV] ?? "");
+  const team = classifyStore(envValue(env, STORE_URL_ENV) ?? "");
+  const envDb = envValue(env, "WICKED_ESTATE_DB");
   let graph = null;
   let source = null;
   if (db) [graph, source] = [classifyStore(db), "--db"];
-  else if (env.WICKED_ESTATE_DB) [graph, source] = [classifyStore(env.WICKED_ESTATE_DB), "WICKED_ESTATE_DB"];
+  else if (envDb) [graph, source] = [classifyStore(envDb), "WICKED_ESTATE_DB"];
   else if (team.postgres) [graph, source] = [team, STORE_URL_ENV];
-  const childEnv = Object.fromEntries(Object.entries(env).filter(([k]) => k !== "WICKED_RUNTIME" && k !== STORE_URL_ENV));
-  for (const key of DOMAIN_STORE_ENV) {
-    if (!childEnv[key]) continue;
+  // Upper-cased compare: Windows env names are case-insensitive (crew's estateChildEnv does the same).
+  const childEnv = Object.fromEntries(Object.entries(env).filter(([k]) => !["WICKED_RUNTIME", STORE_URL_ENV].includes(k.toUpperCase())));
+  for (const key of Object.keys(childEnv)) {
+    const name = key.toUpperCase();
+    if (!DOMAIN_STORE_ENV.includes(name) || !childEnv[key]) continue;
     const selected = classifyStore(childEnv[key]);
-    const problem = selected.postgres ? pgSpecProblem(selected.spec, key) : null;
+    const problem = selected.postgres ? pgSpecProblem(selected.spec, name) : null;
     if (problem) return { refusal: problem };
     childEnv[key] = selected.spec;
   }
+  const setEstateDb = (value) => {
+    // One WICKED_ESTATE_DB in the child, whatever case the parent spelled it in.
+    for (const key of Object.keys(childEnv)) if (key.toUpperCase() === "WICKED_ESTATE_DB") delete childEnv[key];
+    childEnv.WICKED_ESTATE_DB = value;
+  };
   if (graph?.postgres) {
     const problem = pgSpecProblem(graph.spec, source);
     if (problem) return { refusal: problem };
     // Env only (a password on argv is readable via ps). The identical legacy WICKED_ESTATE_DB pin
     // makes current estate refuse a PG graph loudly rather than serve a local default (crew#2124).
     childEnv[STORE_URL_ENV] = graph.spec;
-    childEnv.WICKED_ESTATE_DB = graph.spec;
+    setEstateDb(graph.spec);
   } else if (graph && source === "--db") {
-    childEnv.WICKED_ESTATE_DB = graph.spec;
+    setEstateDb(graph.spec);
   }
   const warning = team.postgres && graph && !graph.postgres
     ? `warning: ${STORE_URL_ENV} names a team Postgres store, but ${source} names a local store; estate serves that local store, not the team store`
@@ -211,19 +228,23 @@ export function estateArgv(argv, env = process.env) {
 
 function main(argv) {
   const plan = estateArgv(argv);
+  // Every diagnostic line is redacted whole (reason and `tried`), including a spec given as --db.
+  const dbArgs = argv.flatMap((tok, i) => tok === "--db" ? [argv[i + 1] ?? ""] : tok.startsWith("--db=") ? [tok.slice(5)] : []);
+  const fail = (obj) => process.stderr.write(JSON.stringify(obj, (_key, value) =>
+    typeof value === "string" ? redactPostgres(value, process.env, dbArgs) : value) + "\n");
   if (plan.usage || plan.refusal) {
-    process.stderr.write(JSON.stringify({ ok: false, reason: redactPostgres(plan.usage ?? plan.refusal), tried: [] }) + "\n");
+    fail({ ok: false, reason: plan.usage ?? plan.refusal, tried: [] });
     return process.exit(plan.usage ? 2 : 1);
   }
   if (plan.warning) process.stderr.write(`wicked-estate launcher: ${plan.warning}\n`);
   argv = plan.argv;
   const { bin, tried } = resolveEstateMcpBin();
   if (!bin) {
-    process.stderr.write(JSON.stringify({
+    fail({
       ok: false,
       reason: `${MCP_BIN_NAME} not found — install wicked-estate (npx wicked-installer install wicked-estate) or set ${OVERRIDE_ENV}`,
       tried,
-    }) + "\n");
+    });
     return process.exit(1);
   }
   const child = spawn(bin, argv, { stdio: "inherit", shell: false, env: plan.env });
@@ -237,7 +258,7 @@ function main(argv) {
     });
   }
   child.on("error", (err) => {
-    process.stderr.write(JSON.stringify({ ok: false, reason: redactPostgres(`could not start ${bin}: ${err.message}`), tried }) + "\n");
+    fail({ ok: false, reason: `could not start ${bin}: ${err.message}`, tried });
     process.exit(1);
   });
   child.on("exit", (code, signal) => {

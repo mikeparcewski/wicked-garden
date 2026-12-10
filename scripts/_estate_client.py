@@ -207,7 +207,7 @@ def resolve_db() -> Optional[str]:
     When None, callers omit `--db` and let the binary apply its default, so we never fight the
     binary's resolution — we only *pin* it when we have a concrete answer. `:memory:` is honoured
     (passed through) for tests. A Postgres spec comes back trimmed; it is forwarded in the child
-    environment only (`_child_launch`), never on argv.
+    environment only (`child_env`), never on argv.
     """
     return _graph_selection()[0]
 
@@ -246,9 +246,10 @@ def pg_spec_problem(spec: str, source: str) -> Optional[str]:
     if "#" in spec:
         return f"{source} names a Postgres store with a # fragment: percent-encode it as %23"
     _, sep, query = spec.partition("?")
-    if not sep or "schema" not in urllib.parse.parse_qs(query, keep_blank_values=True):
+    schemas = urllib.parse.parse_qs(query, keep_blank_values=True).get("schema", []) if sep else []
+    if not schemas or any(not value.strip() for value in schemas):
         return (f"{source} names a Postgres store without ?schema=<name>: a team store URL must carry "
-                "its schema (one schema per store); refusing before connecting")
+                "a non-blank schema (one schema per store); refusing before connecting")
     return None
 
 
@@ -301,6 +302,18 @@ def _announce(text: Optional[str]) -> None:
         sys.stderr.write(f"wicked-estate shim: {text}\n")
 
 
+def _local_store_refusal() -> Optional[str]:
+    """For a call estate serves LOCALLY (not crew's broker): the store problem, announced on stderr
+    and recorded as a `refused` failure; else None, after announcing any team/local warning."""
+    problem = store_problem()
+    if problem:
+        _announce(problem)
+        _set_failure({"kind": "refused", "reason": problem})
+        return problem
+    _announce(store_warning())
+    return None
+
+
 def store_display(spec: Optional[str], source: Optional[str] = None) -> Optional[str]:
     """How a status surface names a store: a Postgres spec by its variable, never its value."""
     if spec is None or not classify_store(spec)[1]:
@@ -321,11 +334,18 @@ def redact(text: Any) -> Any:
     if not isinstance(text, str):
         return text
     configured = [os.environ.get(k) for k in (STORE_URL_ENV, "WICKED_ESTATE_DB") + DOMAIN_STORE_ENV]
+    specs: set = set()
     for raw in configured + [_db_override]:
         if raw:
             spec, postgres = classify_store(raw)
             if postgres:
-                text = text.replace(raw, PG_REDACTED).replace(spec, PG_REDACTED)
+                # Also the forms a Path() round-trip leaves (posix `:/`, Windows `:\`).
+                specs.update((raw, spec, spec.replace("://", ":/", 1),
+                              spec.replace("://", ":\\", 1).replace("/", "\\")))
+    # Longest first: one configured URL may be a prefix of another (a later replacement must
+    # never be left a credential-bearing remainder).
+    for spec in sorted(specs, key=len, reverse=True):
+        text = text.replace(spec, PG_REDACTED)
     return _PG_ANY.sub(PG_REDACTED, text)
 
 
@@ -579,9 +599,10 @@ def child_env(db: Optional[str]) -> dict:
     """
     env = {k: v for k, v in os.environ.items() if k not in (RUNTIME_ENV, STORE_URL_ENV)}
     if db is not None:
-        env["WICKED_ESTATE_DB"] = db
-        if classify_store(db)[1]:
-            env[STORE_URL_ENV] = db
+        spec, postgres = classify_store(db)
+        env["WICKED_ESTATE_DB"] = spec
+        if postgres:
+            env[STORE_URL_ENV] = spec
     for key in DOMAIN_STORE_ENV:
         if env.get(key):
             env[key] = classify_store(env[key])[0]
@@ -1214,13 +1235,8 @@ def _rpc(method: str, params: dict, *, timeout: float) -> Optional[dict]:
     """
     _set_failure(None)
     tool = params.get("name") if method == "tools/call" else None
-    if not use_broker_for(tool if isinstance(tool, str) else None):
-        problem = store_problem()
-        if problem:
-            _announce(problem)
-            _set_failure({"kind": "refused", "reason": problem})
-            return None
-        _announce(store_warning())
+    if not use_broker_for(tool if isinstance(tool, str) else None) and _local_store_refusal():
+        return None
     refusal = graph_refusal(tool) if isinstance(tool, str) else None
     if refusal:
         _set_failure({"kind": "refused", "reason": refusal})
@@ -1251,6 +1267,11 @@ def _rpc(method: str, params: dict, *, timeout: float) -> Optional[dict]:
     ):
         _set_failure({"kind": "unavailable", "reason": "estate answered the handshake but not the call"})
         return None
+    if isinstance(response, dict) and (isinstance(response.get("error"), dict) or (
+            isinstance(response.get("result"), dict) and response["result"].get("isError"))):
+        # A failure envelope (callers such as `propose` and memory `ingest` hand it on as the reason)
+        # loses any store URL; a successful answer is returned untouched.
+        response = redact(response)
     return response
 
 
@@ -1319,10 +1340,11 @@ def health(timeout: float = 5.0) -> bool:
     successful `initialize` proves the whole path (resolve → spawn → handshake).
     """
     try:
-        if store_problem() and not use_broker():
+        dispatch = _transport()
+        if dispatch is not _broker_dispatch and _local_store_refusal():
             return False
         requests = [_initialize_request()]
-        responses = _transport()(requests, db=resolve_db(), timeout=timeout)
+        responses = dispatch(requests, db=resolve_db(), timeout=timeout)
         resp = responses.get(1)
         return bool(
             isinstance(resp, dict)
@@ -1468,7 +1490,7 @@ def flag_unresolved(blocks: Optional[dict], tool: Optional[str] = None) -> Optio
         diagnostics = list(blocks.get("diagnostics") or [])
         relayed = _transport(tool) is _broker_dispatch
         store = ("the run's own graph (answered by crew's broker)" if relayed else
-                 resolve_db() or "estate's default store")
+                 store_display(*_graph_selection()) or "estate's default store")
         line = f"{_UNRESOLVED_LINE}. Store searched: {store}"
         if not relayed:
             line += ("; index the repository with `wicked-estate index <repo> --db <path>`, "
@@ -1757,7 +1779,7 @@ def stats(timeout: float = 8.0) -> Optional[dict]:
     exe = resolve_estate_bin()
     if not exe:
         return None
-    if store_problem():
+    if _local_store_refusal():  # the estate CLI always runs locally
         return None
     db = resolve_db()
     argv = [exe, "stats"] + ([DB_FLAG, db] if db and not classify_store(db)[1] else [])
@@ -1859,12 +1881,6 @@ def main(argv: list) -> int:
                       "team_store": team_store() is not None,
                       "store_warning": store_warning(), "store_problem": problem}))
         return 0
-    problem = store_problem()
-    if problem and not use_broker():
-        # A Postgres pin that cannot be used fails loud before anything connects (exit 1).
-        _emit({"ok": False, "reason": problem})
-        return 1
-    _announce(store_warning())
     refusal = governed_refusal()
     if refusal:
         # Fail-open shape (exit 0): a degrade the worker reports, not a crash.
@@ -1890,6 +1906,16 @@ def main(argv: list) -> int:
             _emit({"error": "unknown key " + ", ".join(repr(key) for key in unknown)
                             + '; the call takes "arguments"'})
             return 1
+    # A Postgres pin that cannot be used fails loud (exit 1) before anything connects, for every
+    # action estate would serve locally; one crew's broker answers never opens a local store.
+    action_tool = {"search": "SearchEntity", "context": "ContextBundle", "recall": "memory.recall",
+                   "knowledge-recall": "knowledge.recall", "propose": "proposal.submit"}.get(action)
+    if action == "call":
+        action_tool = args.get("tool") or args.get("name")
+    problem = store_problem()
+    if problem and (action == "stats" or not use_broker_for(action_tool if isinstance(action_tool, str) else None)):
+        _emit({"ok": False, "reason": problem})
+        return 1
     # A code-graph read with no graph behind it is refused, never answered empty (wicked-garden#1478).
     graph_tool = {"search": "SearchEntity", "context": "ContextBundle", "stats": "SearchEntity"}.get(action)
     if action == "call":

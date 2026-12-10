@@ -1850,7 +1850,7 @@ def test_cli_rejects_unknown_call_keys_and_names_arguments(unpinned, capsys, key
 
 @pytest.mark.parametrize("store", [None, ":memory:"])
 def test_unresolved_diagnostic_names_the_store_and_index_remedy(monkeypatch, store):
-    monkeypatch.setattr(_estate_client, "resolve_db", lambda: store)
+    monkeypatch.setattr(_estate_client, "_graph_selection", lambda: (store, None))
     blocks = _estate_client.flag_unresolved({"result": {"resolved": False}, "diagnostics": []})
     line, = blocks["diagnostics"]
     assert line.startswith("UNRESOLVED:")
