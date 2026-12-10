@@ -4,12 +4,14 @@
 
 ### Changed
 
-- The estate shim (`scripts/_estate_client.py`) and the Codex launcher (`scripts/estate_mcp.mjs`) work against a team Postgres estate store. `WICKED_STORE_URL=postgres://…?schema=<name>` alone selects it (`WICKED_RUNTIME` is crew's auth setting: garden no longer reads it and drops it from the estate child). A Postgres pin (`--db`, `WICKED_ESTATE_DB`, `WICKED_STORE_URL`, or a memory/knowledge/xedge pin) is trimmed once and reaches estate in its environment only, never on argv. A Postgres URL without `?schema=`, with an uppercase scheme or with a `#` fragment is refused before anything connects. Under a team store, an explicit local graph pin still wins and is warned about on stderr, in `mode` (`store_warning`) and in the memory `health` output. Store URLs are redacted from every failure, refusal and status line. The Codex manifest forwards `WICKED_STORE_URL`.
+- The estate shim (`scripts/_estate_client.py`) and the Codex launcher (`scripts/estate_mcp.mjs`) work against a team Postgres estate store. `WICKED_STORE_URL=postgres://…?schema=<name>` alone selects it (`WICKED_RUNTIME` is crew's auth setting: garden no longer reads it and drops it from the estate child). A Postgres pin (`--db`, `WICKED_ESTATE_DB`, `WICKED_STORE_URL`, or a memory/knowledge/xedge pin) is trimmed once and reaches estate in its environment only, never on argv. A Postgres URL without `?schema=`, with an uppercase scheme or with a `#` fragment is refused before anything connects. Under a team store, an explicit local graph pin still wins and is warned about on stderr, in `mode` (`store_warning`) and in the memory `health` output. Configured store URLs are redacted from the failure, refusal, warning and status lines garden writes, except the launcher's unknown-flag error (see Known limits). The Codex manifest forwards `WICKED_STORE_URL`.
 
 ### Known limits
 
 - Current wicked-estate MCP releases still refuse a Postgres graph. Until estate selects the store from `WICKED_STORE_URL` alone, garden also sets the legacy `WICKED_ESTATE_DB` to the identical URL, so that refusal is loud rather than a silently local store. The legacy pin goes when that estate change lands.
 - Garden does not derive a graph schema from the repository remote (wicked-crew does for a run graph): a team URL without `?schema=` is refused.
+- The launcher's unknown-flag error JSON-escapes the flag before redaction. If a store URL (configured, or passed as an unknown `--flag=` value) whose password holds a literal `"` or `\` appears in that flag, the part after that character can stay in the error; the same input leaks on earlier releases. Pass store URLs in the environment.
+- The shim's persistent transport (the default) waits 5 s for estate's startup handshake. The first writable open after an estate upgrade that changes the Postgres schema can take longer, so the shim reports estate unavailable ([#1692](https://github.com/mikeparcewski/wicked-garden/issues/1692)). Workaround: after upgrading estate, run one standalone writable open (for example `wicked-estate stats`) before starting garden.
 
 ## [12.74.1] — 2026-12-08
 
