@@ -634,7 +634,9 @@ def do_sources(args):
 
 def do_health(_args):
     reachable = _estate_client.health()
-    out = {"ok": reachable, "estate": reachable}
+    out = {"ok": reachable, "estate": reachable,
+           # Under a team store, an explicit local graph pin is served instead: say so.
+           "store_warning": _estate_client.store_warning(), "store_problem": _estate_client.store_problem()}
     if reachable:
         coverage = _estate_client.call("memory.coverage", {"scope_prefix": ""})
         out["memory_store"] = isinstance(coverage, dict)

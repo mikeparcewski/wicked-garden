@@ -54,7 +54,12 @@ never through the raw write CLI. In that mode every spawn is
   governed-worker skill) CONFIRMS what the markers say.
 * The store must be PINNED: ``--db <path>`` on the backend argv, or
   ``WICKED_ESTATE_DB`` / ``WICKED_HOME`` / ``WICKED_MEMORY_DB`` in the worker
-  environment. In a governed run an unpinned store is REFUSED (no spawn,
+  environment, or a team store (``WICKED_STORE_URL`` naming ``postgres://``).
+  A Postgres pin is trimmed once, must carry ``?schema=<name>`` (else it is
+  refused before anything connects), and reaches the spawned MCP in its
+  environment only, never on argv (`child_env`). Under a team store an
+  explicit local graph pin still wins and is warned about (`store_warning`).
+  In a governed run an unpinned store is REFUSED (no spawn,
   `governed_refusal()` names the fix) — an unpinned MCP would resolve the
   operator's defaults, which is exactly the leak the fence denies.
 * Backends forward the flags instead of dropping them: `parse_cli_flags(argv)`
@@ -116,8 +121,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import re
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -170,27 +177,156 @@ def resolve_estate_bin() -> Optional[str]:
     return _which_or_local(_CLI_BIN_NAME)
 
 
-def resolve_db() -> Optional[str]:
-    """Resolve the graph DB path, mirroring the binary's own resolution.
+def _graph_selection() -> "tuple[Optional[str], Optional[str]]":
+    """(graph spec, where it came from), each Postgres spec classified once and normalised.
 
-    Order: an explicit `--db` (`set_db` / `parse_cli_flags`) > WICKED_ESTATE_DB
-    env > <cwd>/.wicked-estate/graph.db (if present) > None. When None, callers
-    omit `--db` and let the binary apply its default, so we never fight the
-    binary's resolution — we only *pin* it when we have a concrete answer.
-    `:memory:` is honoured (passed through) for tests.
+    Order: an explicit `--db` (`set_db` / `parse_cli_flags`) > WICKED_ESTATE_DB > the team store
+    (WICKED_STORE_URL naming postgres://) > <cwd>/.wicked-estate/graph.db (if present) > None.
+    Under team the cwd default is never used: serving it would be silently local.
     """
     if _db_override:
-        return _db_override
+        return classify_store(_db_override)[0], DB_FLAG
     env_db = os.environ.get("WICKED_ESTATE_DB")
     if env_db:
-        return env_db
+        return classify_store(env_db)[0], "WICKED_ESTATE_DB"
+    team = team_store()
+    if team:
+        return team, STORE_URL_ENV
     try:
         candidate = Path.cwd() / _DEFAULT_DB_REL
         if candidate.is_file():
-            return str(candidate)
+            return str(candidate), None
     except OSError:
         pass
+    return None, None
+
+
+def resolve_db() -> Optional[str]:
+    """Resolve the graph store spec, mirroring the binary's own resolution (`_graph_selection`).
+
+    When None, callers omit `--db` and let the binary apply its default, so we never fight the
+    binary's resolution — we only *pin* it when we have a concrete answer. `:memory:` is honoured
+    (passed through) for tests. A Postgres spec comes back trimmed; it is forwarded in the child
+    environment only (`_child_launch`), never on argv.
+    """
+    return _graph_selection()[0]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Team store (Postgres) — the switch is WICKED_STORE_URL alone (wicked-estate D-6)
+# ─────────────────────────────────────────────────────────────────────────────
+
+STORE_URL_ENV = "WICKED_STORE_URL"
+DOMAIN_STORE_ENV = ("WICKED_MEMORY_DB", "WICKED_KNOWLEDGE_DB", "WICKED_XEDGE_DB")
+# WICKED_RUNTIME is wicked-crew's auth setting; estate no longer selects a store from it, and the
+# estate child never sees it (a crew seat's WICKED_RUNTIME=team must not change estate's store).
+RUNTIME_ENV = "WICKED_RUNTIME"
+PG_REDACTED = "[configured Postgres store]"
+_PG_SCHEME = re.compile(r"^postgres(?:ql)?://", re.IGNORECASE)
+# Also matches a spec a Path() round-trip collapsed to one slash.
+_PG_ANY = re.compile(r"\bpostgres(?:ql)?:/+[^\s\"<>\\]+", re.IGNORECASE)
+
+
+def classify_store(spec: str) -> "tuple[str, bool]":
+    """(spec, is_postgres): a Postgres pin is trimmed; a local filename keeps its exact bytes.
+
+    The same rule as wicked-crew `classifyEstateStore`: the scheme test is case-insensitive so an
+    uppercase scheme is still kept off argv, and then refused by `pg_spec_problem`.
+    """
+    trimmed = spec.strip()
+    if _PG_SCHEME.match(trimmed):
+        return trimmed, True
+    return spec, False
+
+
+def pg_spec_problem(spec: str, source: str) -> Optional[str]:
+    """Why a (normalised) Postgres spec named by `source` cannot be used, or None. Never echoes it."""
+    if not (spec.startswith("postgres://") or spec.startswith("postgresql://")):
+        return f"{source} names a Postgres store with an uppercase scheme: use lowercase postgres:// or postgresql://"
+    if "#" in spec:
+        return f"{source} names a Postgres store with a # fragment: percent-encode it as %23"
+    _, sep, query = spec.partition("?")
+    if not sep or "schema" not in urllib.parse.parse_qs(query, keep_blank_values=True):
+        return (f"{source} names a Postgres store without ?schema=<name>: a team store URL must carry "
+                "its schema (one schema per store); refusing before connecting")
     return None
+
+
+def team_store() -> Optional[str]:
+    """The team store (WICKED_STORE_URL, trimmed) when it names Postgres, else None."""
+    spec, postgres = classify_store(os.environ.get(STORE_URL_ENV, ""))
+    return spec if postgres else None
+
+
+def store_problem() -> Optional[str]:
+    """The reason no estate store may be opened with this configuration, or None.
+
+    Checks every Postgres pin this process would forward: the graph and the memory, knowledge and
+    xedge pins. Named by variable, never by value.
+    """
+    graph, source = _graph_selection()
+    if graph is not None:
+        spec, postgres = classify_store(graph)
+        if postgres:
+            problem = pg_spec_problem(spec, source or STORE_URL_ENV)
+            if problem:
+                return problem
+    for key in DOMAIN_STORE_ENV:
+        spec, postgres = classify_store(os.environ.get(key, ""))
+        if postgres:
+            problem = pg_spec_problem(spec, key)
+            if problem:
+                return problem
+    return None
+
+
+def store_warning() -> Optional[str]:
+    """Set when a team store is configured but an explicit LOCAL graph pin outranks it."""
+    if team_store() is None:
+        return None
+    graph, source = _graph_selection()
+    if source in (DB_FLAG, "WICKED_ESTATE_DB") and graph is not None and not classify_store(graph)[1]:
+        return (f"warning: {STORE_URL_ENV} names a team Postgres store, but {source} names a local "
+                "store; estate serves that local store, not the team store")
+    return None
+
+
+_announced: set = set()
+
+
+def _announce(text: Optional[str]) -> None:
+    """Say a store warning or problem on stderr, once per process."""
+    if text and text not in _announced:
+        _announced.add(text)
+        sys.stderr.write(f"wicked-estate shim: {text}\n")
+
+
+def store_display(spec: Optional[str], source: Optional[str] = None) -> Optional[str]:
+    """How a status surface names a store: a Postgres spec by its variable, never its value."""
+    if spec is None or not classify_store(spec)[1]:
+        return spec
+    return f"Postgres ({source or STORE_URL_ENV})"
+
+
+def redact(text: Any) -> Any:
+    """Remove configured Postgres specs (raw and normalised) and any postgres:// URL from text.
+
+    Strings inside dicts and lists are redacted too. The same rule as wicked-crew
+    `redactPostgresUrls`; applied to failure and status text only, never to a tool's answer.
+    """
+    if isinstance(text, dict):
+        return {k: redact(v) for k, v in text.items()}
+    if isinstance(text, list):
+        return [redact(v) for v in text]
+    if not isinstance(text, str):
+        return text
+    configured = [os.environ.get(k) for k in (STORE_URL_ENV, "WICKED_ESTATE_DB") + DOMAIN_STORE_ENV]
+    for raw in configured + [_db_override]:
+        if raw:
+            spec, postgres = classify_store(raw)
+            if postgres:
+                text = text.replace(raw, PG_REDACTED).replace(spec, PG_REDACTED)
+    return _PG_ANY.sub(PG_REDACTED, text)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -304,8 +440,10 @@ def read_only() -> bool:
 
 
 def store_pinned() -> bool:
-    """Is the store named — `--db` on argv or a pin variable in the environment?"""
-    return bool(_db_override) or any(os.environ.get(k, "").strip() for k in STORE_PIN_ENV)
+    """Is the store named — `--db` on argv, a pin variable in the environment, or a team store
+    (WICKED_STORE_URL naming postgres://, which is never the operator's local default)?"""
+    return (bool(_db_override) or any(os.environ.get(k, "").strip() for k in STORE_PIN_ENV)
+            or team_store() is not None)
 
 
 def broker_channel() -> Optional[tuple]:
@@ -359,7 +497,8 @@ def governed_refusal() -> Optional[str]:
         return None
     return (
         f"governed unit ({marker} is set) but no estate store is pinned and no broker "
-        f"channel is present: pass {DB_FLAG} <path> or set {' / '.join(STORE_PIN_ENV)} in "
+        f"channel is present: pass {DB_FLAG} <path> or set {' / '.join(STORE_PIN_ENV)} "
+        f"(or {STORE_URL_ENV} for a team store) in "
         f"the worker environment, or run where wicked-crew hands the unit {CREW_URL_ENV} "
         f"and {MCP_TOKEN_ENV} (its estate relay); refusing to spawn wicked-estate-mcp "
         "against an unpinned store (it would resolve the operator's defaults)"
@@ -395,40 +534,58 @@ def graph_refusal(tool: Optional[str], what: Optional[str] = None) -> Optional[s
     if tool not in GRAPH_TOOLS or use_broker_for(tool):
         return None
     spec = resolve_db()
-    team = os.environ.get("WICKED_RUNTIME", "").strip().lower() == "team"
-    if spec is None and team and os.environ.get("WICKED_STORE_URL", "").strip():
-        # The team profile names its shared store itself (WICKED_STORE_URL) when the shim forwards
-        # no --db: estate resolves it (the CLI serves Postgres; the MCP refuses it, #1480). Not an
-        # absent graph. Without the URL the team profile has no graph either, so it is refused like
-        # local mode (#1482). A plain pin the shim WOULD forward as --db overrides the profile, so it
-        # is checked.
-        return None
+    # A team store (WICKED_STORE_URL naming postgres://) is the graph when no explicit pin outranks
+    # it (`_graph_selection`), so it arrives here as a scheme spec. An explicit pin outranks it and
+    # is checked like any other.
     if spec and (spec == ":memory:" or _is_scheme_spec(spec)):
         return None
     try:
         if spec and Path(spec).is_file():
             return None
         where = (f"the pinned graph {spec} does not exist" if spec else
-                 f"no code graph is pinned (no {DB_FLAG}, no WICKED_ESTATE_DB, no ./{_DEFAULT_DB_REL}"
-                 + (", and WICKED_RUNTIME=team has no WICKED_STORE_URL)" if team else ")"))
+                 f"no code graph is pinned (no {DB_FLAG}, no WICKED_ESTATE_DB, no {STORE_URL_ENV}, "
+                 f"no ./{_DEFAULT_DB_REL})")
     except OSError as exc:  # an unreadable directory on the path: say so, never crash the caller
         where = f"the pinned graph {spec} could not be checked ({exc.__class__.__name__})"
     return (
         f"{where}, so estate would answer {what or tool} from an empty store (no matches is not an answer): "
         f"pin {DB_FLAG} <path> to the repository's code graph (wicked-crew lists it as code_graph_db "
         "in GET /api/v1/repos), or set WICKED_ESTATE_DB to it"
-        + (", or set WICKED_STORE_URL to the team store" if team and spec is None else "")
+        + (f", or set {STORE_URL_ENV} to the team store (postgres://…?schema=<name>)" if spec is None else "")
     )
 
 
 def mcp_argv(exe: str, db: Optional[str]) -> list:
-    """The exact argv every transport spawns: `<exe> [--readonly] [--db <db>]`."""
+    """The exact argv every transport spawns: `<exe> [--readonly] [--db <db>]`.
+
+    A Postgres `db` never goes on argv (a password there is readable via ps): it travels in the
+    child environment (`child_env`)."""
     argv = [exe]
     if read_only():
         argv.append(READONLY_FLAG)
-    if db:
+    if db and not classify_store(db)[1]:
         argv += [DB_FLAG, db]
     return argv
+
+
+def child_env(db: Optional[str]) -> dict:
+    """The estate child's environment for graph `db` (already resolved by `resolve_db`).
+
+    WICKED_RUNTIME (crew auth) and the raw WICKED_STORE_URL are dropped. A Postgres graph is
+    forwarded as WICKED_STORE_URL and, until estate selects the store from WICKED_STORE_URL alone,
+    the identical legacy WICKED_ESTATE_DB pin (current estate then refuses it loudly instead of
+    serving a local default; wicked-crew#2124 does the same). Postgres memory, knowledge and xedge
+    pins are forwarded trimmed; local paths keep their bytes.
+    """
+    env = {k: v for k, v in os.environ.items() if k not in (RUNTIME_ENV, STORE_URL_ENV)}
+    if db is not None:
+        env["WICKED_ESTATE_DB"] = db
+        if classify_store(db)[1]:
+            env[STORE_URL_ENV] = db
+    for key in DOMAIN_STORE_ENV:
+        if env.get(key):
+            env[key] = classify_store(env[key])[0]
+    return env
 
 
 def parse_cli_flags(argv: list) -> list:
@@ -486,7 +643,7 @@ def last_failure() -> Optional[dict]:
 
 
 def _set_failure(value: Optional[dict]) -> None:
-    _failure_state.value = value
+    _failure_state.value = redact(value)
 
 
 def _get_broker_refusal() -> Optional[str]:
@@ -495,11 +652,12 @@ def _get_broker_refusal() -> Optional[str]:
 
 
 def _set_broker_refusal(value: Optional[str]) -> None:
-    _failure_state.broker_refusal = value
+    _failure_state.broker_refusal = redact(value)
 
 
 def _unavailable(stderr: str = "") -> None:
-    detail = next((line.strip()[:300] for line in reversed(stderr.splitlines()) if line.strip()),
+    # Redacted before the 300-char cut, so a cut can never leave a partial credential behind.
+    detail = next((line.strip()[:300] for line in reversed(redact(stderr).splitlines()) if line.strip()),
                   "no handshake (binary missing, timed out, or exited)")
     _set_failure({"kind": "unavailable", "reason": f"estate did not start: {detail}"})
 
@@ -528,6 +686,7 @@ def _dispatch(requests: list, *, db: Optional[str], timeout: float) -> dict:
     try:
         proc = subprocess.Popen(
             argv,
+            env=child_env(db),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -655,6 +814,7 @@ class _PersistentBroker:
         try:
             proc = subprocess.Popen(
                 argv,
+                env=child_env(db),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=stderr,
@@ -1054,6 +1214,13 @@ def _rpc(method: str, params: dict, *, timeout: float) -> Optional[dict]:
     """
     _set_failure(None)
     tool = params.get("name") if method == "tools/call" else None
+    if not use_broker_for(tool if isinstance(tool, str) else None):
+        problem = store_problem()
+        if problem:
+            _announce(problem)
+            _set_failure({"kind": "refused", "reason": problem})
+            return None
+        _announce(store_warning())
     refusal = graph_refusal(tool) if isinstance(tool, str) else None
     if refusal:
         _set_failure({"kind": "refused", "reason": refusal})
@@ -1152,6 +1319,8 @@ def health(timeout: float = 5.0) -> bool:
     successful `initialize` proves the whole path (resolve → spawn → handshake).
     """
     try:
+        if store_problem() and not use_broker():
+            return False
         requests = [_initialize_request()]
         responses = _transport()(requests, db=resolve_db(), timeout=timeout)
         resp = responses.get(1)
@@ -1588,13 +1757,14 @@ def stats(timeout: float = 8.0) -> Optional[dict]:
     exe = resolve_estate_bin()
     if not exe:
         return None
-    argv = [exe, "stats"]
+    if store_problem():
+        return None
     db = resolve_db()
-    if db:
-        argv += ["--db", db]
+    argv = [exe, "stats"] + ([DB_FLAG, db] if db and not classify_store(db)[1] else [])
     try:
         proc = subprocess.run(
             argv,
+            env=child_env(db),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -1679,12 +1849,22 @@ def main(argv: list) -> int:
     action = argv[0]
     if action == "mode":
         # A pure local probe — reports the mode without spawning, refusal included.
-        _emit({"governed": is_governed(), "marker": governed_marker(),
-               "readonly": read_only(), "store_pinned": store_pinned(),
-               "db": resolve_db(), "transport": transport_name(),
-               "broker": broker_channel() is not None, "refusal": governed_refusal(),
-               "graph": resolve_db(), "graph_refusal": graph_refusal("SearchEntity")})
+        graph = store_display(*_graph_selection())
+        problem = store_problem()
+        _emit(redact({"governed": is_governed(), "marker": governed_marker(),
+                      "readonly": read_only(), "store_pinned": store_pinned(),
+                      "db": graph, "transport": transport_name(),
+                      "broker": broker_channel() is not None, "refusal": governed_refusal(),
+                      "graph": graph, "graph_refusal": None if problem else graph_refusal("SearchEntity"),
+                      "team_store": team_store() is not None,
+                      "store_warning": store_warning(), "store_problem": problem}))
         return 0
+    problem = store_problem()
+    if problem and not use_broker():
+        # A Postgres pin that cannot be used fails loud before anything connects (exit 1).
+        _emit({"ok": False, "reason": problem})
+        return 1
+    _announce(store_warning())
     refusal = governed_refusal()
     if refusal:
         # Fail-open shape (exit 0): a degrade the worker reports, not a crash.
@@ -1717,7 +1897,7 @@ def main(argv: list) -> int:
     no_graph = (graph_refusal(graph_tool, action if action != "call" else None)
                 if isinstance(graph_tool, str) else None)
     if no_graph:
-        _emit({"ok": False, "reason": no_graph, "graph": resolve_db()})
+        _emit(redact({"ok": False, "reason": no_graph, "graph": store_display(*_graph_selection())}))
         return 0
 
     if action == "health":

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The estate shim (`scripts/_estate_client.py`) and the Codex launcher (`scripts/estate_mcp.mjs`) work against a team Postgres estate store. `WICKED_STORE_URL=postgres://…?schema=<name>` alone selects it (`WICKED_RUNTIME` is crew's auth setting: garden no longer reads it and drops it from the estate child). A Postgres pin (`--db`, `WICKED_ESTATE_DB`, `WICKED_STORE_URL`, or a memory/knowledge/xedge pin) is trimmed once and reaches estate in its environment only, never on argv. A Postgres URL without `?schema=`, with an uppercase scheme or with a `#` fragment is refused before anything connects. Under a team store, an explicit local graph pin still wins and is warned about on stderr, in `mode` (`store_warning`) and in the memory `health` output. Store URLs are redacted from every failure, refusal and status line. The Codex manifest forwards `WICKED_STORE_URL`.
+
+### Known limits
+
+- Current wicked-estate MCP releases still refuse a Postgres graph. Until estate selects the store from `WICKED_STORE_URL` alone, garden also sets the legacy `WICKED_ESTATE_DB` to the identical URL, so that refusal is loud rather than a silently local store. The legacy pin goes when that estate change lands.
+- Garden does not derive a graph schema from the repository remote (wicked-crew does for a run graph): a team URL without `?schema=` is refused.
+
 ## [12.74.1] — 2026-12-08
 
 ### Fixed

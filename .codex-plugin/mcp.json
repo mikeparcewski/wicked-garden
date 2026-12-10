@@ -9,6 +9,7 @@
       "env_vars": [
         "WICKED_ESTATE_MCP_BIN",
         "WICKED_ESTATE_DB",
+        "WICKED_STORE_URL",
         "WICKED_HOME",
         "WICKED_MEMORY_DB",
         "WICKED_KNOWLEDGE_DB",

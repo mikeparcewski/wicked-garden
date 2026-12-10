@@ -209,6 +209,10 @@ def test_governed_unit_without_a_pinned_store_is_refused(tmp_path):
     ({"WICKED_RUN_ID": "r1"}, ["--db=/run/graph.db"]), ({"WICKED_RUN_ID": "r1"}, ["--db"]), ({}, ["--db", "--readonly"]),
     ({}, ["--governed"]), ({}, ["--governed", "--db", "/g.db"]), ({}, ["--read-only"]), ({}, ["--readonly=false"]),
     ({"WICKED_ESTATE_DB": "/e"}, ["--db=", "x"]),
+    # A team store: never on argv; an explicit local --db still lands there.
+    ({"WICKED_STORE_URL": " postgres://db.invalid/t?schema=g "}, []),
+    ({"WICKED_STORE_URL": "postgres://db.invalid/t?schema=g", "WICKED_RUN_ID": "r1"}, ["--db", "/g.db"]),
+    ({}, ["--db", "postgresql://db.invalid/t?schema=g"]),
 ])
 def test_launcher_argv_rules_match_the_estate_client(env, argv):
     """Same flags, same refusal, and the same child argv as `_estate_client.mcp_argv()`."""

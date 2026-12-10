@@ -217,8 +217,13 @@ def no_graph_note(estate_db: Path) -> Optional[str]:
             readable = False
         if readable:
             return None
-        why = f"the code graph {estate_db} is not a readable file here"
-        build = f" (outside a run, `wicked-estate index <repo> --db {estate_db}` builds it)"
+        shown = _estate_client.redact(str(estate_db))
+        if shown != str(estate_db):
+            # A team Postgres graph (Path() collapses its `//`): name it, never echo the URL.
+            why = "the code graph is a Postgres store, not a local SQLite file"
+        else:
+            why = f"the code graph {estate_db} is not a readable file here"
+            build = f" (outside a run, `wicked-estate index <repo> --db {estate_db}` builds it)"
     return (
         f"estate_db: {why}, and the patch db needs the whole graph, which no estate read"
         f" through the shim returns; find the sites with `{RELAY_CALL}`, then edit them by"
@@ -480,9 +485,10 @@ def build_patch_db(estate_db: Path, out_db: Path) -> Dict[str, int]:
     Returns counts. Rebuilds out_db from scratch (idempotent)."""
     estate_db = Path(estate_db)
     if not estate_db.exists():
+        shown = _estate_client.redact(str(estate_db))
         raise FileNotFoundError(
-            f"estate store not found: {estate_db}; build one with"
-            f" `wicked-estate index <repo> --db {estate_db}`"
+            f"estate store not found: {shown}; build one with"
+            f" `wicked-estate index <repo> --db {shown}`"
         )
     # POSIX separators keep the sqlite URI valid on Windows paths too.
     src = sqlite3.connect(f"file:{estate_db.as_posix()}?mode=ro", uri=True)
