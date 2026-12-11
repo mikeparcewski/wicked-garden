@@ -136,9 +136,14 @@ def main(argv=None):
     ap.add_argument("--scope", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
+    try:
+        repo = lib.Repo(a.root, a.db)
+    except lib.TeamGraphUnsupported as e:
+        print(e, file=sys.stderr)
+        return 3
     with open(a.scope) as fh:
         S = json.load(fh)
-    res = plan_batches(lib.Repo(a.root, a.db), S, a.out)
+    res = plan_batches(repo, S, a.out)
     lib.jdump(res, os.path.join(a.out, "calls.json"))
     print(json.dumps({k: v for k, v in res.items() if k != "calls"}))
     return 0

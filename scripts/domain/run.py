@@ -632,7 +632,7 @@ def main(argv=None):
     try:
         scope_in = read_scope(a.scope)
         run(a.repo_root, a.db, scope_in, a.out, log=log)
-    except Refused as e:
+    except (Refused, lib.TeamGraphUnsupported) as e:
         print(f"domain-run: refused: {e}", file=sys.stderr)
         return 3
     except calls.CallFailed as e:

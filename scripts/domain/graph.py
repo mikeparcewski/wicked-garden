@@ -62,6 +62,29 @@ def is_test_path(file: str) -> bool:
 BUILTIN = _BUILTIN_NAMES
 
 # --- the estate graph, read-only ---
+class TeamGraphUnsupported(Exception):
+    """The run names a team code graph (a store URL such as ``postgres://…?schema=``), which these scripts cannot
+    read (#1694)."""
+
+
+_STORE_URL = re.compile(r"^\s*([A-Za-z][A-Za-z0-9+.-]*)://")  # any URL scheme, leading whitespace allowed
+
+
+def local_store(db):
+    """``db`` when it names a local estate store (a SQLite file); :class:`TeamGraphUnsupported` for a store URL.
+
+    In team mode a repository's code graph is a schema on the team Postgres store, and crew passes its spec here as
+    ``--db``. These scripts read SQLite only (stdlib), so the spec is refused by name before anything opens it: as a
+    path, sqlite3 fails with an unnamed error, and a reader that first checks the file exists finds none and returns an
+    empty store. The spec is not repeated in the message."""
+    m = _STORE_URL.match(db or "")
+    if m:
+        raise TeamGraphUnsupported(
+            f"team graph not supported here: this repository's code graph is a {m.group(1).lower()}:// store, and "
+            "garden's domain scripts read only a local estate store (a SQLite file)")
+    return db
+
+
 def norm_kind(k):
     k = json.loads(k)
     return k if isinstance(k, str) else k.get('other', str(k))
@@ -132,7 +155,7 @@ class Repo:
 
     def __init__(self, root, db):
         self.root = os.path.abspath(root)
-        self.db = db
+        self.db = local_store(db)
         self._graph = None
         self._lines = {}
         self._bytes = {}
