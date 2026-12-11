@@ -279,7 +279,7 @@ def load(db):
     """The store's live records: {type: {key suffix: value}} for every J6 type, retired ones left out, and only those
     on a node the store still has (a re-index that drops a node leaves its annotations behind; they are not live)."""
     out = {t: {} for t in TYPES + (RULING,)}
-    if not db or not os.path.exists(db):
+    if not db or not os.path.exists(lib.local_store(db)):
         return out
     con = sqlite3.connect(f"file:{quote(db)}?mode=ro", uri=True)
     try:
@@ -567,7 +567,7 @@ def load_symbols(db, prior):
     """Record where each prior record lives (its node's symbol id and file), so a later run over that file can retire
     it."""
     prior["_symbols"], prior["_files"] = {}, {}
-    if not db or not os.path.exists(db):
+    if not db or not os.path.exists(lib.local_store(db)):
         return prior
     con = sqlite3.connect(f"file:{quote(db)}?mode=ro", uri=True)
     try:

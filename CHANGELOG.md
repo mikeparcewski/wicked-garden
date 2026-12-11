@@ -6,12 +6,17 @@
 
 - The estate shim (`scripts/_estate_client.py`) and the Codex launcher (`scripts/estate_mcp.mjs`) work against a team Postgres estate store. `WICKED_STORE_URL=postgres://…?schema=<name>` alone selects it (`WICKED_RUNTIME` is crew's auth setting: garden no longer reads it and drops it from the estate child). A Postgres pin (`--db`, `WICKED_ESTATE_DB`, `WICKED_STORE_URL`, or a memory/knowledge/xedge pin) is trimmed once and reaches estate in its environment only, never on argv. A Postgres URL without `?schema=`, with an uppercase scheme or with a `#` fragment is refused before anything connects. Under a team store, an explicit local graph pin still wins and is warned about on stderr, in `mode` (`store_warning`) and in the memory `health` output. Configured store URLs are redacted from the failure, refusal, warning and status lines garden writes, except the launcher's unknown-flag error (see Known limits). The Codex manifest forwards `WICKED_STORE_URL`.
 
+### Fixed
+
+- The domain scripts (`scripts/domain/scope.py`, `batches.py` and `run.py`, the J6 scope preview and domain run) refuse a team code graph by name. In team mode a repository's `code_graph_db` is a `postgres://…?schema=` spec, and these scripts read only a local estate store (a SQLite file). They used to open the spec as a SQLite path, so the scope preview showed `the scope failed: sqlite3.OperationalError: unable to open database file`, and the store reader saw no file and read an empty store. Now each script exits 3 before reading anything, with `team graph not supported here: this repository's code graph is a postgres:// store, and garden's domain scripts read only a local estate store (a SQLite file)` (`domain-run: refused: …` from `run.py`). The spec itself is not printed ([#1694](https://github.com/mikeparcewski/wicked-garden/issues/1694)).
+
 ### Known limits
 
 - Current wicked-estate MCP releases still refuse a Postgres graph. Until estate selects the store from `WICKED_STORE_URL` alone, garden also sets the legacy `WICKED_ESTATE_DB` to the identical URL, so that refusal is loud rather than a silently local store. The legacy pin goes when that estate change lands.
 - Garden does not derive a graph schema from the repository remote (wicked-crew does for a run graph): a team URL without `?schema=` is refused.
 - The launcher's unknown-flag error JSON-escapes the flag before redaction. If a store URL (configured, or passed as an unknown `--flag=` value) whose password holds a literal `"` or `\` appears in that flag, the part after that character can stay in the error; the same input leaks on earlier releases. Pass store URLs in the environment.
 - The shim's persistent transport (the default) waits 5 s for estate's startup handshake. The first writable open after an estate upgrade that changes the Postgres schema can take longer, so the shim reports estate unavailable ([#1692](https://github.com/mikeparcewski/wicked-garden/issues/1692)). Workaround: after upgrading estate, run one standalone writable open (for example `wicked-estate stats`) before starting garden.
+- J6 domain extraction (the scope preview and the run) does not work on a team repository yet: it is refused with the error above. Reading a team graph needs a Postgres reader, or estate's graph tools, in place of the scripts' SQLite reads ([#1694](https://github.com/mikeparcewski/wicked-garden/issues/1694)).
 
 ## [12.74.1] — 2026-12-08
 

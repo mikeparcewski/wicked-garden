@@ -61,22 +61,22 @@ def test_every_prompt_the_pipeline_reads_is_listed():
 # (garden#1601); if it does not, re-pin and leave HOST. Hashes are over LF line endings, whatever the checkout does.
 HOST_AT = 1
 HOST_PIN = {
-    "batches.py": "ef00e51c60fc7d2fbebcfba8795a936417b8ed028e2b83a60b73ef74073e3671",
+    "batches.py": "e12ea59b3b76505a076836ece4cc3b38aff6e144cbf06e49eff6893630d847ed",
     "check.py": "21a7f21aa6c2cd47e4180ff9d8ad4ff106124315c5638e5b2ddc3b9006b39487",
     "cobol_ctx.py": "7c7619ffae25d6283a2f73b55916a72e279e32df3e9a0397978d7690a7e01631",
     "cobol_flow.py": "ef4c5c187d5d2e085c6e6b624d87416a51411d69326acce3e2a357ff550f6ac7",
     "defs.py": "f75d02b1a6dbd5e2d4407e41362737be86669ea3b0ca5855dd95c78cfca8a492",
     "extract.py": "279a4fd54fc2f41d0f3510297f785c9fbf16b8dc3c858b669ecb599c31a2c673",
-    "graph.py": "160cea90d5b5a9ab12b2c45e9a855b930a1245b4447d5a2275bdee3324b17383",
+    "graph.py": "ac6f7c1eef37bfa13224f0a572967865d891e9fb69d03acb881177d3394fc00c",
     "lookup.py": "5e74882951afc4ccdb33a67b91d49231ead539a6f9758efaf159bad2c09742bf",
     "model_calls.py": "7f8faf74fe287d2e0c027eadc995f43d867a11fb7411ed766cc533a5e050b7a4",
     "r_stage.py": "f3ab2028650c236e99002fa5a5547eb40cac8105fdae5336c867c2ba8879689b",
     "reach.py": "52861ef241e965193704c9bf9f39674e3c362df937b6a1deb46df7223e8d7ab8",
     "render.py": "17335e132b454b675b55f2ba0630a4da50d1e4f19443cf2d4a02ed924cf7b310",
-    "run.py": "f312109833ac071a0144bae2e24a0cc9b83ba3a2593e747cd3b0aa9f412dd952",
-    "scope.py": "32e263cd5425c013458b02db30d4cad334b02179034b783b3117a7eb58919010",
+    "run.py": "51bb7cf12b9d33cc95132690bff72bfc4b7d0a03b3ac4b462ad366a3abcef50c",
+    "scope.py": "a7471fb2959c39bda793cabf1fe6c9f66b37691efa4bef2d5b5ef64dec5df388",
     "scope_config.json": "6dfd5940bb3750adf4a3f1742b57571bb66b52a809ce2fbc7031e95a198f8c49",
-    "store.py": "e6362115be0b06a31499ec3eda4e6a748f0d4ab0ac4a4e21effe08f60fafc206",
+    "store.py": "cb3b49f2e7ea4ae6fb5c7283bd2c9577fda457794d27359782ffb696dc93e020",
     "union.py": "c1a4e4efb3d7492868cb55321b0c9d901f7cb3e1fcffc02e8fdb57bbc2a60230",
 }
 # garden#1625: the host code that decides what the prose says, pinned with the store.PROSE_HOST it was last judged

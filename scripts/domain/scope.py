@@ -379,9 +379,14 @@ def main(argv=None):
     ap.add_argument("--scope", required=True, help="scope-in.json: {intent, phrases}")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
+    try:
+        repo = lib.Repo(a.root, a.db)
+    except lib.TeamGraphUnsupported as e:
+        print(e, file=sys.stderr)
+        return 3
     with open(a.scope) as fh:
         req = json.load(fh)
-    sc = build_scope(lib.Repo(a.root, a.db), req.get("intent") or "", req.get("phrases") or None)
+    sc = build_scope(repo, req.get("intent") or "", req.get("phrases") or None)
     lib.jdump(sc, a.out)
     print(json.dumps({k: sc[k] for k in ("n_files", "n_targets", "reached_from_count", "unmatched_phrases", "wall_s")}))
     return 0
