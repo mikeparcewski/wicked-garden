@@ -67,7 +67,7 @@ class TeamGraphUnsupported(Exception):
     read (#1694)."""
 
 
-_STORE_URL = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]+)://")
+_STORE_URL = re.compile(r"^\s*([A-Za-z][A-Za-z0-9+.-]*)://")  # any URL scheme, leading whitespace allowed
 
 
 def local_store(db):

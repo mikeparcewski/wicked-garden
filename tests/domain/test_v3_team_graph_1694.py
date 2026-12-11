@@ -78,6 +78,8 @@ def test_the_domain_run_refuses_a_team_graph_by_name(tmp_path):
     TEAM_SPEC,
     "postgresql://wicked@db:5432/estate?schema=estate_graph__github_com_o_a_1a2b3c4d",
     "POSTGRES://wicked@db:5432/estate?schema=estate_graph__github_com_o_a_1a2b3c4d",
+    " \tpostgres://wicked@db:5432/estate?schema=estate_graph__github_com_o_a_1a2b3c4d",  # whitespace before the scheme
+    "p://wicked@db:5432/estate?schema=estate_graph__github_com_o_a_1a2b3c4d",  # a one-letter scheme
 ])
 def test_every_reader_refuses_a_team_graph_instead_of_reading_nothing(spec):
     with pytest.raises(graph.TeamGraphUnsupported, match=NAMED):
