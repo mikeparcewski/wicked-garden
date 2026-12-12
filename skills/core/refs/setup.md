@@ -192,6 +192,14 @@ wicked-garden run scripts/_run.py scripts/platform/prereq_doctor.py check-all
 
 Store as `DETECTED_LANGS`, `DETECTED_FWS`. Build `DETECTED_TOOLS` from combined `core` + `optional` where `status` is `"available"`.
 
+**Multi-repo workspace check** (Full path only):
+
+```bash
+wicked-garden run scripts/setup/workspace.py discover
+```
+
+When `mode` is `"workspace"` (this folder is not a git repo and git repos sit beneath it), Full onboarding is §5.4, not §5.1. `repo` (inside a git repo) and `none` (no repos beneath) continue below unchanged; on `none`, if the user expects repos deeper than 2 levels, run discover again with `--max-depth N` first.
+
 **Domain preferences** — which issue tracker? **INTERACTIVE mode**: native prompt header "Issue Tracking" with the 4 most common (native prompts support max 4): "GitHub Issues" = "Use gh cli" / "Jira" = "Use Jira API" / "Azure DevOps" = "Use Azure DevOps work items" / "Local tasks only" = "Use the coding agent's native tasks only (default)". Let the user select "Other" for Linear or Rally. **PLAIN_TEXT mode**: write default `local` without asking (dangerous-mode sessions should not block on preferences).
 
 **Validate the selected tool is reachable** (skip for `local`):
@@ -246,6 +254,22 @@ Quick scout skips the build/test guide, because writing it runs the test suite s
 
 Store a skip memory so the bootstrap directive doesn't fire again:
 **Hand-off** — open the `wicked-garden-mem` skill and run its `store` action with the memory text `Onboarding: {project} skipped by user on {date}. Invoke the wicked-garden-core skill's setup action to onboard later.` and `kind=skill, about=[onboarding, {project}]`; on Claude Code this is the Skill tool, on any other seat open the named skill from your catalog and carry it out inline, then continue here.
+
+#### 5.4 Workspace Onboarding (a folder of repos)
+
+One pass, through wicked-crew's projects: a project named after the folder, each repo registered into it and onboarded by crew (its own code graph; crew links the repos as each onboarding finishes), and the folder's non-repo notes learned as the project's knowledge. Never run `wicked-estate index` on the workspace folder: one graph of the whole folder is what this step replaces.
+
+Show the discovered list: each repo's `rel`, `name`, `remote_key` and `languages` (an empty list is a legacy layout, still onboarded), the `learn` folders, and each `skipped` entry with its reason. Discovery looks 2 levels deep; if the user says repos sit deeper, run discover again with `--max-depth N` and pass the same flag below.
+
+Confirm. **INTERACTIVE mode**: native prompt header "Workspace", options "Onboard all (Recommended)" = "Project {project}: register and onboard {N} repos, learn {M} folders" / "Choose repos" = "Name the repos to onboard (via Other)". **PLAIN_TEXT mode**: show the numbered list and proceed with all of it (this step's non-interactive default; it does not STOP). Then run:
+
+```bash
+wicked-garden run scripts/setup/workspace.py onboard [--only <rel-or-name>,...] [--max-depth N]
+```
+
+It needs a wicked-crew daemon: origin `WICKED_CREW_URL` (or `--crew-url`), bearer `WICKED_CREW_TOKEN` when the daemon requires auth. It reuses or creates the project, registers each repo with crew (`POST /api/v1/repos`, which launches that repo's onboarding run) or attaches a checkout crew already has, then ingests the learn folders' text docs into the project's knowledge scope (logs, `.jsonl`, binaries and any subtree holding `.git` are skipped; 256 KiB per file; `--max-files` caps the count and lists what it dropped). `ok: false` with a `reason` → show the reason and stop; there is no fallback to indexing the folder.
+
+Show the summary as a table: Project (`created`/`reused`, id); one row per repo (`registered` with its onboarding run id, `attached`, or `failed` with the error); Learned (files and chunks per folder) and the `knowledge_store` target with its note; Skipped (discovery `skipped`, learn `skipped_by_reason`, `dropped_by_cap`); Relationships (the `relationships` line). Record `{BUILD_GUIDE}` as `not run in workspace mode (each repo's onboarding run owns its repo)`, then clear the gate as `full`.
 
 ### 6. Clear Onboarding Gate
 
@@ -316,7 +340,7 @@ wicked-vault:    {version e.g. "0.8.0 — ready" or "MISSING — install require
 Repo learning:   wicked-garden-repo-learn {available | unavailable | unverified}; optional, run after onboarding from that repo
 loom engine:     {"ready (internal — scripts/loom/)" or "MISSING — garden installation problem"}
 Onboarding:      {Full | Quick scout | Skipped}
-Directories:     {paths onboarded}
+Directories:     {paths onboarded, or "workspace {project}: {N} repos, {M} folders learned"}
 Build guide:     {BUILD_GUIDE, or "skipped"}
 Project type:    {DETECTED_LANGS} / {DETECTED_FWS} (or "Not detected")
 Integrations:    {available tools, or "None detected"}
@@ -331,5 +355,6 @@ wicked-garden-mem (recall "query")
 
 - Connection setup fails → local JSON fallback handles storage automatically.
 - Onboarding indexing fails → fall back to quick scout.
+- Workspace onboarding never indexes the whole folder: without wicked-crew it stops after discovery and names the fix.
 - Memory store fails → still complete (just won't suppress future directives).
 - Never block the user from working — all failures offer alternatives.

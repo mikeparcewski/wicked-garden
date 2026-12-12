@@ -100,7 +100,11 @@ def build_workspace(root: Path) -> None:
 
 
 class FakeCrew:
-    """A local stand-in for the crew daemon's project and repo routes."""
+    """A local stand-in for the crew daemon's project and repo routes.
+
+    Request and response shapes are crew's own (wicked-crew packages/crew/src: projects/routes.ts
+    CreateProjectSchema :90, AttachMemberSchema :115; api/routes.ts RegisterRepoSchema :834, GET /repos
+    :3611); the fake only records what it was sent."""
 
     def __init__(self, projects=None, repos=None):
         self.projects = list(projects or [])
@@ -127,9 +131,9 @@ class FakeCrew:
             def do_GET(self):
                 crew.calls.append(("GET", self.path, None, self.headers.get("Authorization")))
                 if self.path == "/api/v1/projects":
-                    return self._send(200, {"projects": crew.projects})
+                    return self._send(200, {"projects": crew.projects})  # projects/routes.ts:333
                 if self.path == "/api/v1/repos":
-                    return self._send(200, crew.repos)
+                    return self._send(200, {"repos": crew.repos})  # crew routes.ts:3611
                 return self._send(404, {"error": "no route"})
 
             def do_POST(self):
@@ -138,17 +142,17 @@ class FakeCrew:
                 if self.path == "/api/v1/projects":
                     p = {"id": "p1", "name": body["name"], "scope": "project:p1", "status": "active"}
                     crew.projects.append(p)
-                    return self._send(201, {"project": p})
+                    return self._send(201, {"project": p})  # projects/routes.ts:320-330
                 if self.path == "/api/v1/repos":
                     rid = f"repo-{body['name']}"
                     repo = {"id": rid, "name": body["name"], "root_path": body["rootPath"]}
                     crew.repos.append(repo)
                     return self._send(201, {"repo": repo, "onboardRunId": f"run-{body['name']}",
-                                            "projectAttached": True})
+                                            "projectAttached": True})  # routes.ts:3770 registerAndOnboard
                 m = re.fullmatch(r"/api/v1/projects/([^/]+)/members", self.path)
                 if m:
                     return self._send(201, {"member": {"id": "m1", "member_kind": body["kind"],
-                                                       "member_ref": body["ref"]}, "created": True})
+                                                       "member_ref": body["ref"]}, "created": True})  # projects/routes.ts:441-485
                 return self._send(404, {"error": "no route"})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -334,7 +338,7 @@ class OnboardTest(Base):
 
     def test_a_taken_name_gets_a_suffix_never_repoints(self):
         self.run_onboard()
-        alpha = next(b for b in self.crew.posts("/api/v1/repos") if b["rootPath"].endswith("/alpha"))
+        alpha = next(b for b in self.crew.posts("/api/v1/repos") if b["rootPath"] == str(self.root / "alpha"))
         self.assertEqual(alpha["name"], "alpha-2")
 
     def test_an_already_registered_checkout_is_attached_not_registered(self):
@@ -376,7 +380,10 @@ class OnboardTest(Base):
     def test_file_count_cap_reports_what_it_dropped(self):
         summary = self.run_onboard(max_files=1)
         self.assertEqual(len(self.client.ingests), 1)
+        # shallow first: the root's own ROADMAP.md outranks notes/ under the cap
+        self.assertEqual(self.client.ingests[0]["source"], "wicked/ROADMAP.md")
         self.assertEqual(summary["learn"]["dropped_by_cap"]["count"], 2)
+        self.assertEqual(summary["learn"]["dropped_by_cap"]["paths"], ["notes/plan.md", "notes/sub/deep.md"])
         self.assertEqual(len(summary["learn"]["dropped_by_cap"]["paths"]), 2)
 
     def test_summary_names_the_knowledge_store(self):
@@ -436,6 +443,20 @@ class NoDaemonTest(Base):
         summary = workspace.onboard(self.root, crew_url=crew.url, client=FakeClient())
         self.assertEqual(summary["mode"], "repo")
         self.assertEqual(crew.calls, [])
+
+
+class ChunkTest(unittest.TestCase):
+    def test_long_text_is_cut_under_the_word_cap_and_loses_no_word(self):
+        paras = ["alpha " * 300, "beta " * 1700, "gamma " * 50]
+        text = "# Title\n\n" + "\n\n".join(p.strip() for p in paras)
+        chunks = workspace.chunk_doc(text, markdown=True)
+        self.assertTrue(all(len(c.split()) <= workspace.CHUNK_WORDS for c in chunks))
+        self.assertEqual(sum(len(c.split()) for c in chunks), len(text.split()))
+        self.assertEqual(" ".join(chunks).split(), text.split())  # reading order kept
+
+    def test_headings_inside_code_fences_do_not_split(self):
+        text = "# One\n\n```\n# not a heading\n```\n\n## Two\n\nbody\n"
+        self.assertEqual(len(workspace.chunk_doc(text, markdown=True)), 2)
 
 
 class SetupDocTest(unittest.TestCase):
