@@ -147,7 +147,7 @@ class FakeCrew:
                 crew.calls.append(("GET", self.path, None, self.headers.get("Authorization")))
                 if crew.redirect_to:
                     self.send_response(302)
-                    self.send_header("Location", crew.redirect_to + self.path)
+                    self.send_header("Location", crew.redirect_to + "/api/v1/projects")  # fixed, not the request path
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return None
