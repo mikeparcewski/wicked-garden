@@ -723,7 +723,7 @@ class DeltaTest(Base):
         (outside / "x.md").write_text("# secret\n", encoding="utf-8")
         (notes / "sub").symlink_to(outside, target_is_directory=True)
         self.assertEqual(workspace.read_doc(notes / "sub" / "x.md", notes)[1],
-                         "resolves outside its folder (not followed)")
+                         "a symlinked folder on its path (not followed)")
         if hasattr(os, "mkfifo"):
             os.mkfifo(notes / "pipe.md")
             self.assertEqual(workspace.read_doc(notes / "pipe.md", notes), (None, "not a regular file"))
@@ -736,6 +736,68 @@ class DeltaTest(Base):
         self.addCleanup(crew.close)
         summary = workspace.onboard(self.root, crew_url=crew.url, client=FakeClient(tools=["knowledge.ingest"]))
         self.assertFalse(summary["learn"]["replace_by_source"])
+
+
+class CredentialNameTest(Base):
+    """R-B fold: a credential-shaped name is never read or ingested, and only counted in the summary."""
+
+    def learn_files(self, names, unreadable=()):
+        _repo(self.root / "one")
+        notes = self.root / "notes"
+        notes.mkdir()
+        (notes / "plan.md").write_text("# plan\n", encoding="utf-8")
+        for name in names:
+            (notes / name).write_text("# looks like a doc\n\nopaque-value-not-a-real-secret\n", encoding="utf-8")
+        for name in unreadable:
+            os.chmod(notes / name, 0)
+            self.addCleanup(os.chmod, notes / name, 0o600)
+        crew = FakeCrew()
+        self.addCleanup(crew.close)
+        client = FakeClient()
+        summary = workspace.onboard(self.root, crew_url=crew.url, client=client)
+        return summary, client
+
+    def assert_denied(self, names, unreadable=()):
+        summary, client = self.learn_files(names, unreadable)
+        self.assertEqual([a["source"] for a in client.ingests], ["wicked/notes/plan.md"])
+        learned = summary["learn"]
+        self.assertEqual(learned["skipped_by_reason"].get("credential-shaped name"), len(names))
+        listed = " ".join(x["rel"] for x in learned["skipped"])
+        for name in names:
+            self.assertNotIn(name, listed)  # counts only: the name is not listed
+        self.assertEqual(learned["failed"], [])
+
+    def test_names_with_credential_words_are_denied_before_any_read(self):
+        names = ["credentials.md", "My-Secret.txt", "api_TOKEN.md", "password.txt", "passwd.md"]
+        self.assert_denied(names, unreadable=["credentials.md"])
+
+    def test_dotenv_files_are_denied(self):
+        self.assert_denied([".env", ".env.local", ".ENV.production.md"])
+
+    def test_package_manager_and_netrc_files_are_denied(self):
+        self.assert_denied([".netrc", ".npmrc", ".pypirc"])
+
+    def test_ssh_private_key_names_are_denied(self):
+        self.assert_denied(["id_rsa", "id_rsa.txt", "id_ed25519.md", "ID_ECDSA"])
+
+    def test_key_and_vault_files_are_denied(self):
+        self.assert_denied(["server.pem", "tls.KEY", "cert.p12", "cert.pfx", "vault.kdbx"])
+
+    def test_only_mains_documented_text_formats_are_learned(self):
+        summary, client = self.learn_files(["guide.adoc", "notes.rst", "page.mdx", "readme.markdown", "x.txt"])
+        self.assertEqual(sorted(a["source"] for a in client.ingests), ["wicked/notes/plan.md", "wicked/notes/x.txt"])
+
+    def test_a_learn_folder_replaced_by_a_symlink_is_not_followed(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "x.md").write_text("# elsewhere\n", encoding="utf-8")
+        link = self.root / "notes-link"
+        link.symlink_to(outside, target_is_directory=True)
+        self.assertIsNone(workspace.read_doc(link / "x.md", link)[0])
+        inner = self.root / "real"
+        inner.mkdir()
+        (inner / "sub").symlink_to(outside, target_is_directory=True)
+        self.assertIsNone(workspace.read_doc(inner / "sub" / "x.md", inner)[0])
 
 
 class NoDaemonTest(Base):

@@ -60,8 +60,16 @@ INGEST_TIMEOUT_S = 60.0
 API = "/api/v1"
 SKIP_DIRS = frozenset({"node_modules", "target", "venv", "dist", "build", "out", "__pycache__", "vendor",
                        "bower_components", "site-packages"})
-DOC_EXTS = frozenset({".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc"})
-MARKDOWN_EXTS = frozenset({".md", ".markdown", ".mdx"})
+# The documentation formats main's ingest doctrine names (skills/mem-ingest: Markdown and plain text).
+DOC_EXTS = frozenset({".md", ".txt"})
+MARKDOWN_EXTS = frozenset({".md"})
+# Credential-shaped basenames (case-insensitive), refused before any read: estate's chunk input applies
+# no filename exclusions, and redaction cannot catch an opaque secret.
+CREDENTIAL_WORDS = ("credential", "secret", "token", "password", "passwd")
+CREDENTIAL_NAMES = frozenset({".env", ".netrc", ".npmrc", ".pypirc"})
+CREDENTIAL_PREFIXES = (".env.", "id_rsa", "id_ed25519", "id_ecdsa")
+CREDENTIAL_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".kdbx")
+CREDENTIAL_REASON = "credential-shaped name"
 STREAM_EXTS = frozenset({".log", ".jsonl"})
 CREW_NAME_MAX = 128
 CREW_ID_WORDS = 4
@@ -442,10 +450,18 @@ def _refresh_outcome(res: dict, retry: str) -> dict:
 
 # ── learning ────────────────────────────────────────────────────────────────────────────────────────
 
+def credential_shaped(name: str) -> bool:
+    n = name.lower()
+    return (any(w in n for w in CREDENTIAL_WORDS) or n in CREDENTIAL_NAMES
+            or n.startswith(CREDENTIAL_PREFIXES) or n.endswith(CREDENTIAL_SUFFIXES))
+
+
 def doc_problem(p: Path) -> "str | None":
     """Why this file is not learned, judged by its name, size and first block, or None.
 
     The whole file is read and checked again at ingest (``read_doc``)."""
+    if credential_shaped(p.name):
+        return CREDENTIAL_REASON
     suffix = p.suffix.lower()
     if suffix in STREAM_EXTS:
         return "log or event stream (not learned)"
@@ -470,6 +486,11 @@ def read_doc(p: Path, top: Path) -> "tuple[str | None, str | None]":
     """(text, None) or (None, why): the file as it is now, re-checked. It must still resolve inside ``top``
     (no symlinked ancestor), not be a symlink itself, be a regular file (a FIFO never blocks the read),
     and stay under the size cap with no NUL byte anywhere."""
+    if credential_shaped(p.name):
+        return None, CREDENTIAL_REASON
+    hops = [top, *(top.joinpath(*p.relative_to(top).parts[:i]) for i in range(1, len(p.relative_to(top).parts)))]
+    if any(os.path.islink(d) for d in hops):  # lstat: the folder itself, or any folder below it
+        return None, "a symlinked folder on its path (not followed)"
     if not os.path.realpath(p).startswith(os.path.realpath(top) + os.sep):
         return None, "resolves outside its folder (not followed)"
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
@@ -558,7 +579,7 @@ def learn(root: Path, targets: list, project: dict, client, max_files: int) -> d
 def _note_skip(out: dict, root: Path, p: Path, why: str) -> None:
     reason = why.split(" (", 1)[0]
     out["skipped_by_reason"][reason] = out["skipped_by_reason"].get(reason, 0) + 1
-    if len(out["skipped"]) < SKIPPED_LISTED:
+    if why != CREDENTIAL_REASON and len(out["skipped"]) < SKIPPED_LISTED:  # credential names: counted only
         out["skipped"].append({"rel": p.relative_to(root).as_posix(), "reason": why})
 
 
