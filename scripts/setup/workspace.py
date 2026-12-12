@@ -26,9 +26,11 @@ Prints one JSON object. Stdlib only.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import urllib.error
@@ -67,6 +69,7 @@ CREW_ID_WORDS = 4
 CASE_INSENSITIVE_HOSTS = frozenset({"github.com", "gitlab.com", "bitbucket.org"})
 HEADING = re.compile(r"^#{1,2}\s")
 FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 PROJECT_DESCRIPTION = "Workspace onboarded by wicked-garden setup"
 NO_DAEMON = ("no wicked-crew daemon: a workspace is onboarded as a wicked-crew project (one per root, each repo "
              "registered and onboarded into it). Start wicked-crew, set WICKED_CREW_URL to its origin (and "
@@ -120,8 +123,10 @@ def skip_reason(p: Path) -> "str | None":
 def clean_remote(url: str) -> "tuple[str | None, str | None]":
     """(credential-free remote, canonical key) for a git remote URL; (None, None) for a form not understood.
 
-    The key is host[:port]/path without ``.git``; the host is lowercased, and the path too on hosts
-    whose paths are case-insensitive. ``<transport>::<address>`` is read as its address."""
+    The key is host[:port]/path without ``.git``, the host lowercased. On github.com, gitlab.com and
+    bitbucket.org every spelling of one repository is one key (path lowercased, login dropped); on any
+    other host a home-relative scp path keeps its login (``alice@h:repo`` and ``bob@h:repo`` differ, and
+    neither equals ``ssh://h/repo``). ``<transport>::<address>`` is read as its address."""
     url = url.strip()
     if "::" in url and "://" not in url.split("::", 1)[0]:
         url = url.split("::", 1)[1]
@@ -132,32 +137,36 @@ def clean_remote(url: str) -> "tuple[str | None, str | None]":
         login = login.split(":", 1)[0]
         keep_login = login and scheme not in ("http", "https")
         return f"{scheme}://{login + '@' if keep_login else ''}{host}{path}", _remote_key(host, path)
-    m = re.match(r"^(?:([^@/:]+)@)?([^:/@]+):(?!/)([^?#@]+)$", url)
+    m = re.match(r"^(?:([^@/:]+)@)?([^:/@]{2,}):([^?#@]+)$", url)  # scp-style; a 1-letter host is a drive
     if m:
         login, host, path = m.group(1), m.group(2), m.group(3)
-        return f"{login + '@' if login else ''}{host}:{path}", _remote_key(host, path)
+        home = None if path.startswith("/") else (login or "")
+        return f"{login + '@' if login else ''}{host}:{path}", _remote_key(host, path, home)
     if re.match(r"^([/.~]|[A-Za-z]:[\\/])", url) and "@" not in url:
         return url, None  # a local path remote: no credentials, no canonical key
     return None, None
 
 
-def _remote_key(host: str, path: str) -> "str | None":
+def _remote_key(host: str, path: str, home: "str | None" = None) -> "str | None":
     host = host.lower()
     path = path.strip("/")
     path = path[:-4] if path.endswith(".git") else path
-    if host.split(":", 1)[0] in CASE_INSENSITIVE_HOSTS:
-        path = path.lower()
-    return f"{host}/{path}" if host and path else None
+    if not host or not path:
+        return None
+    if host in CASE_INSENSITIVE_HOSTS:
+        return f"{host}/{path.lower()}"
+    return f"{host}/~{home}/{path}" if home is not None else f"{host}/{path}"
 
 
 def read_remote(repo: Path) -> "tuple[str | None, str | None]":
     try:
         out = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(repo), "config", "--get",
-                              "remote.origin.url"], capture_output=True, text=True, timeout=GIT_TIMEOUT_S,
+                              "remote.origin.url"], capture_output=True, timeout=GIT_TIMEOUT_S,
                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-    except (OSError, subprocess.SubprocessError):
-        return None, None
-    return clean_remote(out.stdout) if out.returncode == 0 else (None, None)
+        url = out.stdout.decode("utf-8")
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        return None, None  # no remote we can read faithfully: no key, nothing shown
+    return clean_remote(url) if out.returncode == 0 else (None, None)
 
 
 def crew_id(name: str) -> str:
@@ -175,7 +184,9 @@ def crew_name(dirname: str, taken_ids: set) -> str:
     name = re.sub(r"^[^a-zA-Z0-9]+", "", name)[:CREW_NAME_MAX] or "repo"
     candidate, n = name, 2
     while crew_id(candidate) in taken_ids:
-        candidate, n = "-".join([*crew_id(name).split("-")[:CREW_ID_WORDS - 1], str(n)]), n + 1
+        suffix = f"-{n}"
+        head = "-".join(crew_id(name).split("-")[:CREW_ID_WORDS - 1])[:CREW_NAME_MAX - len(suffix)]
+        candidate, n = (head.rstrip("-") or "repo") + suffix, n + 1
     taken_ids.add(crew_id(candidate))
     return candidate
 
@@ -250,7 +261,8 @@ def doc_candidates(top: Path, files_only: bool = False):
 
 
 def learn_targets(root: Path, repo_paths: set, skipped: list) -> list:
-    """The root's own doc files plus each non-repo child folder holding at least one text doc."""
+    """The root's own doc files plus each non-repo child folder holding a text doc (or a subtree too deep
+    to learn, so the summary reports it)."""
     skipped_paths = {s["path"] for s in skipped}
     targets = []
     if any(p.suffix.lower() in DOC_EXTS for p, why in doc_candidates(root, files_only=True) if why is None):
@@ -258,7 +270,8 @@ def learn_targets(root: Path, repo_paths: set, skipped: list) -> list:
     for child in sorted(p for p in root.iterdir() if p.is_dir()):
         if str(child) in repo_paths or str(child) in skipped_paths or skip_reason(child):
             continue
-        if any(p.suffix.lower() in DOC_EXTS for p, why in doc_candidates(child) if why is None):
+        if any((why is None and p.suffix.lower() in DOC_EXTS) or (why or "").startswith("deeper than")
+               for p, why in doc_candidates(child)):
             targets.append({"rel": child.relative_to(root).as_posix(), "path": str(child), "kind": "folder"})
     return targets
 
@@ -278,8 +291,10 @@ def discover(root, max_depth: int = DEFAULT_MAX_DEPTH) -> dict:
 
 def select(repos: list, only: "list | None") -> "tuple[list, str | None]":
     """The repos ``only`` names (each an exact relative path, else an exact name), or an error."""
-    if not only:
+    if only is None:
         return repos, None
+    if not only:
+        return [], "an empty selection names no repo"
     chosen, problems = [], []
     for sel in only:
         hits = [r for r in repos if r["rel"] == sel] or [r for r in repos if r["name"] == sel]
@@ -328,7 +343,7 @@ class Crew:
             why = _refusal(exc)
             exc.close()
             raise CrewError(f"{method} {API}{path} refused: HTTP {exc.code} {why}".rstrip()) from None
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
             why = getattr(exc, "reason", exc)
             raise CrewError(f"wicked-crew is unreachable ({why.__class__.__name__})") from None
 
@@ -397,17 +412,32 @@ def repo_ok(r: dict) -> bool:
     return r["action"] != "failed" and r["member"] and (r["action"] == "attached" or bool(r["onboard_run_id"]))
 
 
-def refresh_graph(crew: Crew, project: dict, joined: list) -> str:
+def refresh_graph(crew: Crew, project: dict, joined: list) -> dict:
     """Build the project graph when no onboarding run will: crew refreshes it after each one completes."""
     if any(r["onboard_run_id"] for r in joined):
-        return "crew refreshes the project graph as each onboarding run completes"
+        return {"ok": True, "detail": "crew refreshes the project graph as each onboarding run completes"}
     if not any(r["action"] == "attached" for r in joined):
-        return "not needed (no repo joined)"
+        return {"ok": True, "detail": "not needed (no repo joined)"}
+    retry = f"retry with POST {API}/projects/{project['id']}/graph/refresh"
     try:
-        crew.request("POST", f"/projects/{project['id']}/graph/refresh", {}, timeout=REFRESH_TIMEOUT_S)
+        res = crew.request("POST", f"/projects/{project['id']}/graph/refresh", {}, timeout=REFRESH_TIMEOUT_S)
     except CrewError as exc:
-        return f"failed: {exc}; retry with POST {API}/projects/{project['id']}/graph/refresh"
-    return "refreshed"
+        return {"ok": False, "detail": f"failed: {exc}; {retry}"}
+    return _refresh_outcome(res, retry)
+
+
+def _refresh_outcome(res: dict, retry: str) -> dict:
+    """crew's ProjectGraphRefreshResult: a 200 can still carry failed members or a failed link."""
+    link = res.get("link") or {}
+    problems = [f"{f.get('label') or f.get('repoId')}: {str(f.get('error'))[:200]}" for f in res.get("failed") or []]
+    if link.get("error"):
+        problems.append(f"link: {str(link['error'])[:200]}")
+    if link.get("incomplete"):
+        problems.append(f"link incomplete for {', '.join(map(str, link['incomplete']))}")
+    if problems:
+        return {"ok": False, "detail": f"failed: {'; '.join(problems)}; {retry}"}
+    return {"ok": True, "detail": f"refreshed: {len(res.get('indexed') or [])} indexed, "
+                                  f"{len(res.get('skipped') or [])} unchanged, {link.get('links', 0)} cross-repo links"}
 
 
 # ── learning ────────────────────────────────────────────────────────────────────────────────────────
@@ -436,11 +466,17 @@ def doc_problem(p: Path) -> "str | None":
         return f"unreadable ({exc.__class__.__name__})"
 
 
-def read_doc(p: Path) -> "tuple[str | None, str | None]":
-    """(text, None) or (None, why): the file as it is now, re-checked (symlink, size, NUL anywhere)."""
-    if p.is_symlink():
-        return None, "symlink (not followed)"
-    with open(p, "rb") as fh:
+def read_doc(p: Path, top: Path) -> "tuple[str | None, str | None]":
+    """(text, None) or (None, why): the file as it is now, re-checked. It must still resolve inside ``top``
+    (no symlinked ancestor), not be a symlink itself, be a regular file (a FIFO never blocks the read),
+    and stay under the size cap with no NUL byte anywhere."""
+    if not os.path.realpath(p).startswith(os.path.realpath(top) + os.sep):
+        return None, "resolves outside its folder (not followed)"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(p, flags)
+    with os.fdopen(fd, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            return None, "not a regular file"
         data = fh.read(DOC_MAX_BYTES + 1)
     if len(data) > DOC_MAX_BYTES:
         return None, f"too large (over {DOC_MAX_BYTES} bytes)"
@@ -482,7 +518,7 @@ def chunk_doc(text: str, markdown: bool) -> list:
         m = FENCE_OPEN.match(line)
         if m and fence is None:
             fence = m.group(1)
-        elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip(" `~"):
+        elif m and FENCE_CLOSE.match(line) and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
             fence = None
         elif fence is None and HEADING.match(line) and any(c.strip() for c in cur):
             sections.append("\n".join(cur))
@@ -504,13 +540,14 @@ def learn(root: Path, targets: list, project: dict, client, max_files: int) -> d
             if why:
                 _note_skip(out, root, p, why)
             else:
-                eligible.append((p, t["rel"]))
+                eligible.append((p, t))
     # Shallow first: a folder's top-level plans and notes outrank deep generated reports under the cap.
     eligible.sort(key=lambda e: (len(e[0].relative_to(root).parts), e[0].relative_to(root).as_posix()))
     dropped = eligible[max_files:]
     out["dropped_by_cap"] = {"count": len(dropped),
                              "paths": [p.relative_to(root).as_posix() for p, _ in dropped[:DROPPED_LISTED]]}
     replace = "knowledge.forget" in (client.list_tools() or [])
+    out["replace_by_source"] = replace
     for n, (p, target) in enumerate(eligible[:max_files], 1):
         _ingest_one(out, root, p, target, project, client, replace)
         if n % PROGRESS_EVERY == 0:
@@ -525,10 +562,10 @@ def _note_skip(out: dict, root: Path, p: Path, why: str) -> None:
         out["skipped"].append({"rel": p.relative_to(root).as_posix(), "reason": why})
 
 
-def _ingest_one(out: dict, root: Path, p: Path, target: str, project: dict, client, replace: bool) -> None:
+def _ingest_one(out: dict, root: Path, p: Path, target: dict, project: dict, client, replace: bool) -> None:
     rel = p.relative_to(root).as_posix()
     try:
-        text, why = read_doc(p)
+        text, why = read_doc(p, Path(target["path"]))
     except OSError as exc:
         out["failed"].append({"rel": rel, "reason": f"could not read it ({exc.__class__.__name__})"})
         return
@@ -542,7 +579,7 @@ def _ingest_one(out: dict, root: Path, p: Path, target: str, project: dict, clie
     if client.call("knowledge.ingest", args, timeout=INGEST_TIMEOUT_S) is None:
         out["failed"].append({"rel": rel, "reason": "estate knowledge.ingest failed or estate is unreachable"})
         return
-    for bucket in (out, out["targets"][target]):
+    for bucket in (out, out["targets"][target["rel"]]):
         bucket["files"] += 1
         bucket["chunks"] += len(chunks)
 
@@ -558,7 +595,10 @@ def knowledge_store() -> dict:
         if re.match(r"^postgres(ql)?://", pinned.strip(), re.I):
             return {"target": "the configured Postgres store (WICKED_KNOWLEDGE_DB)", "source": "WICKED_KNOWLEDGE_DB"}
         return {"target": pinned, "source": "WICKED_KNOWLEDGE_DB"}
-    home = os.environ["WICKED_HOME"] if "WICKED_HOME" in os.environ else f"{Path.home()}/.wicked"
+    if "WICKED_HOME" in os.environ:
+        home = os.environ["WICKED_HOME"]
+    else:
+        home = f"{os.environ['HOME']}/.wicked" if "HOME" in os.environ else ".wicked"
     return {"target": f"{home}/knowledge.db", "source": "default", "note": ISOLATED_HOME_NOTE}
 
 
@@ -603,7 +643,7 @@ def onboard(root, crew_url: "str | None" = None, client=None, max_depth: int = D
         f"links them (wicked-estate link over their manifests and packages) into the project graph: see "
         f"GET {API}/projects/{project['id']}/graph/boundaries")
     summary["ok"] = (all(repo_ok(r) for r in summary["repos"]) and not summary["learn"]["failed"]
-                     and not summary["graph_refresh"].startswith("failed"))
+                     and summary["graph_refresh"]["ok"])
     return summary
 
 
@@ -623,7 +663,7 @@ def _cli() -> int:
         result = discover(args.root, args.max_depth)
     else:
         import _estate_client as client  # noqa: E402  (scripts/ is on sys.path)
-        only = [s.strip() for s in args.only.split(",") if s.strip()] if args.only else None
+        only = None if args.only is None else [s.strip() for s in args.only.split(",") if s.strip()]
         result = onboard(args.root, args.crew_url or os.environ.get("WICKED_CREW_URL"), client,
                          args.max_depth, args.max_files, only)
     json.dump(result, sys.stdout, indent=2)

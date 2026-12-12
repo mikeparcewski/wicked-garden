@@ -114,11 +114,16 @@ class FakeCrew:
     :834, GET /repos :3611, registerAndOnboard :3720-3770). Like core (src/repo.rs register_repo), a repo's
     id is the slug of its name, and registering a name whose id exists RE-POINTS that entry."""
 
-    def __init__(self, projects=None, repos=None, partial=None, redirect_to=None):
+    def __init__(self, projects=None, repos=None, partial=None, redirect_to=None, refresh=None,
+                 truncate_repos=False):
         self.projects = list(projects or [])
         self.repos = list(repos or [])
         self.partial = dict(partial or {})  # name -> extra 201 fields replacing the happy ones
         self.redirect_to = redirect_to
+        # crew-api-types ProjectGraphRefreshResult (a 200 can carry failed members or a failed link)
+        self.refresh = refresh or {"status": {"state": "ready"}, "indexed": ["one", "two"], "skipped": [],
+                                   "failed": [], "link": {"generation": 1, "links": 3}}
+        self.truncate_repos = truncate_repos
         self.calls: list[tuple[str, str, dict | None, str | None]] = []
         crew = self
 
@@ -149,6 +154,13 @@ class FakeCrew:
                 if self.path == "/api/v1/projects":
                     return self._send(200, {"projects": crew.projects})  # projects/routes.ts:333
                 if self.path == "/api/v1/repos":
+                    if crew.truncate_repos:  # the connection closes before the declared length arrives
+                        self.send_response(200)
+                        self.send_header("Content-Length", "500")
+                        self.end_headers()
+                        self.wfile.write(b'{"repos": [')
+                        self.close_connection = True
+                        return None
                     return self._send(200, {"repos": crew.repos})  # crew routes.ts:3611
                 return self._send(404, {"error": "no route"})
 
@@ -168,7 +180,7 @@ class FakeCrew:
                         reply = {"repo": repo, **crew.partial[body["name"]]}
                     return self._send(201, reply)
                 if re.fullmatch(r"/api/v1/projects/[^/]+/graph/refresh", self.path):
-                    return self._send(200, {"projectId": "p1"})
+                    return self._send(200, crew.refresh)
                 m = re.fullmatch(r"/api/v1/projects/([^/]+)/members", self.path)
                 if m:
                     return self._send(201, {"member": {"id": "m1", "member_kind": body["kind"],
@@ -272,7 +284,7 @@ class DiscoverTest(Base):
         alpha = next(r for r in self.found["repos"] if r["rel"] == "alpha")
         self.assertEqual(alpha["remote_key"], "example.test/Org/Alpha")  # path case kept off the big hosts
         beta = next(r for r in self.found["repos"] if r["rel"] == "beta")
-        self.assertEqual(beta["remote_key"], "example.test/org/beta")
+        self.assertEqual(beta["remote_key"], "example.test/~git/org/beta")  # scp home path on a generic host
 
     def test_learn_targets_are_non_repo_folders_and_root_files(self):
         rels = sorted(t["rel"] for t in self.found["learn"])
@@ -529,8 +541,21 @@ class PartialTest(Base):
         self.addCleanup(crew.close)
         summary = workspace.onboard(self.root, crew_url=crew.url, client=FakeClient())
         self.assertEqual(crew.posts("/api/v1/projects/p1/graph/refresh"), [{}])
-        self.assertEqual(summary["graph_refresh"], "refreshed")
+        self.assertEqual(summary["graph_refresh"], {"ok": True, "detail": "refreshed: 2 indexed, 0 unchanged, "
+                                                                         "3 cross-repo links"})
         self.assertTrue(summary["ok"])
+
+    def test_a_refresh_200_with_failures_is_not_ok(self):
+        crew = FakeCrew(repos=[{"id": "one", "name": "one", "root_path": str(self.root / "one")}],
+                        refresh={"status": {}, "indexed": [], "skipped": [],
+                                 "failed": [{"repoId": "one", "label": "one", "error": "index timed out"}],
+                                 "link": {"error": "link refused", "incomplete": ["one"]}})
+        self.addCleanup(crew.close)
+        summary = workspace.onboard(self.root, crew_url=crew.url, client=FakeClient(), only=["one"])
+        self.assertFalse(summary["graph_refresh"]["ok"])
+        for part in ("index timed out", "link refused", "incomplete", "graph/refresh"):
+            self.assertIn(part, summary["graph_refresh"]["detail"])
+        self.assertFalse(summary["ok"])
 
     def test_a_launched_onboarding_leaves_the_refresh_to_crew(self):
         crew = FakeCrew()
@@ -567,7 +592,7 @@ class HardeningTest(Base):
     def test_a_nul_byte_past_the_first_block_is_still_binary(self):
         f = self.root / "late.md"
         f.write_bytes(b"# t\n" + b"a" * 9000 + b"\0")
-        self.assertEqual(workspace.read_doc(f), (None, "binary content"))
+        self.assertEqual(workspace.read_doc(f, self.root), (None, "binary content"))
 
     def test_a_redirect_is_refused_and_the_bearer_stays_home(self):
         elsewhere = FakeCrew()
@@ -623,6 +648,94 @@ class HardeningTest(Base):
         summary = workspace.onboard(self.root, crew_url=crew.url, client=Vanishing())
         self.assertEqual([f["rel"] for f in summary["learn"]["failed"]], ["notes/b.md"])
         self.assertFalse(summary["ok"])
+
+
+class DeltaTest(Base):
+    """Review round 2 folds."""
+
+    def test_generic_ssh_homes_stay_distinct_and_providers_stay_equal(self):
+        key = lambda u: workspace.clean_remote(u)[1]
+        self.assertNotEqual(key("alice@host.test:repo.git"), key("bob@host.test:repo.git"))
+        self.assertNotEqual(key("git@host.test:team/repo.git"), key("ssh://git@host.test/team/repo.git"))
+        self.assertEqual(key("git@host.test:/srv/team/repo.git"), key("ssh://git@host.test/srv/team/repo.git"))
+        self.assertEqual(key("git@gitlab.com:Team/Repo.git"), key("https://gitlab.com/team/repo"))
+
+    def test_an_undecodable_remote_is_not_shown_and_does_not_stop_discovery(self):
+        repo = _repo(self.root / "odd")
+        subprocess.run([b"git", b"-C", str(repo).encode(), b"config", b"remote.origin.url", b"/srv/\xff/x"],
+                       check=True, capture_output=True)
+        _repo(self.root / "plain")
+        found = workspace.discover(self.root)
+        odd = next(r for r in found["repos"] if r["rel"] == "odd")
+        self.assertEqual((odd["remote"], odd["remote_key"]), (None, None))
+
+    def test_a_truncated_crew_answer_is_reported_not_raised(self):
+        _repo(self.root / "one")
+        crew = FakeCrew(truncate_repos=True)
+        self.addCleanup(crew.close)
+        summary = workspace.onboard(self.root, crew_url=crew.url, client=FakeClient())
+        self.assertFalse(summary["ok"])
+        self.assertIn("unreachable", summary["reason"])
+
+    def test_an_explicitly_empty_only_changes_nothing(self):
+        _repo(self.root / "one")
+        crew = FakeCrew()
+        self.addCleanup(crew.close)
+        summary = workspace.onboard(self.root, crew_url=crew.url, client=FakeClient(), only=[])
+        self.assertFalse(summary["ok"])
+        self.assertEqual(crew.calls, [])
+
+    def test_a_suffixed_name_stays_within_crews_limit(self):
+        long = "a" * workspace.CREW_NAME_MAX
+        name = workspace.crew_name(long, {workspace.crew_id(long)})
+        self.assertLessEqual(len(name), workspace.CREW_NAME_MAX)
+        self.assertNotEqual(workspace.crew_id(name), workspace.crew_id(long))
+
+    def test_a_folder_whose_docs_are_all_too_deep_is_reported(self):
+        _repo(self.root / "one")
+        deep = self.root / "notes"
+        for i in range(workspace.DOC_WALK_DEPTH + 1):
+            deep = deep / f"d{i}"
+        deep.mkdir(parents=True)
+        (deep / "far.md").write_text("# far\n", encoding="utf-8")
+        crew = FakeCrew()
+        self.addCleanup(crew.close)
+        summary = workspace.onboard(self.root, crew_url=crew.url, client=FakeClient())
+        self.assertIn("notes", summary["learn"]["targets"])
+        self.assertIn("deeper than", " ".join(x["reason"] for x in summary["learn"]["skipped"]))
+
+    def test_fences_close_only_on_the_same_marker_alone(self):
+        mixed = "# One\n\n```\n```~~~\n# inside\n```\n\n## Two\n\nbody\n"
+        self.assertEqual(len(workspace.chunk_doc(mixed, markdown=True)), 2)
+        tabbed = "# One\n\n```\ncode\n```\t\n\n## Two\n\nbody\n"
+        self.assertEqual(len(workspace.chunk_doc(tabbed, markdown=True)), 2)
+
+    def test_without_home_variables_the_store_is_estates_relative_default(self):
+        os.environ.pop("WICKED_HOME", None)
+        os.environ.pop("HOME", None)
+        self.assertEqual(workspace.knowledge_store()["target"], ".wicked/knowledge.db")
+
+    def test_a_symlinked_ancestor_or_a_fifo_is_not_read(self):
+        notes = self.root / "notes"
+        notes.mkdir()
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "x.md").write_text("# secret\n", encoding="utf-8")
+        (notes / "sub").symlink_to(outside, target_is_directory=True)
+        self.assertEqual(workspace.read_doc(notes / "sub" / "x.md", notes)[1],
+                         "resolves outside its folder (not followed)")
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(notes / "pipe.md")
+            self.assertEqual(workspace.read_doc(notes / "pipe.md", notes), (None, "not a regular file"))
+
+    def test_the_summary_says_whether_rerun_replaces_by_source(self):
+        _repo(self.root / "one")
+        (self.root / "notes").mkdir()
+        (self.root / "notes" / "a.md").write_text("# a\n", encoding="utf-8")
+        crew = FakeCrew()
+        self.addCleanup(crew.close)
+        summary = workspace.onboard(self.root, crew_url=crew.url, client=FakeClient(tools=["knowledge.ingest"]))
+        self.assertFalse(summary["learn"]["replace_by_source"])
 
 
 class NoDaemonTest(Base):
