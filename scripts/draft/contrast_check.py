@@ -915,7 +915,7 @@ def check_document(html: str, min_ratio: float = 4.5, min_font_pt: float = 7.0,
         if comp is None or comp.hidden:
             continue
         text = el.direct_text()
-        if not re.search(r"[A-Za-z0-9]", text):
+        if not any(char.isalnum() for char in text):
             continue  # separators / glyph-only spans carry no words to read
         checked += 1
         eff_px = comp.font_px * comp.scale  # H1: the size the reader gets, after zoom/scale

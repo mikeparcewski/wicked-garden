@@ -94,3 +94,33 @@ def test_the_install_writes_under_wicked_home(tmp_path, pack):
     assert (current / "wicked-pack.json").is_file()
     assert (home / "editors" / "acme-json" / "installed.json").is_file()
     assert not (person / ".wicked").exists()
+
+
+def test_the_register_call_presents_its_unit_capability_and_sends_no_bearer(tmp_path, pack):
+    """wicked-crew#2169: under auth required the daemon identifies the step by its unit capability (the engine names the
+    unit; crew checks the consent record). No Authorization header is ever sent. The choice is the plan's own bound id."""
+    home = tmp_path / "scratch-home"
+    base = {"HOME": str(tmp_path / "p"), "WICKED_HOME": str(home)}
+    with FakeDaemon() as d:
+        planned = _run("install.py", "--dir", str(pack), "--dry-run", "--json", env={"WICKED_CREW_URL": d.origin, **base})
+        choice = json.loads(planned.stdout.strip().splitlines()[-1])["choices"][0]["id"]
+        d.routes[("POST", "/api/v1/editors")] = (200, {"installed": True, "editors": [{"id": "acme-json"}],
+                                                        "conformance": {"ok": True}})
+        run_env = {"WICKED_CONSENT_CHOICE": choice, "WICKED_MCP_TOKEN": "wmt_0123456789abcdef"}
+        done = _run("install.py", "--dir", str(pack), "--target", choice, "--json",
+                    env={"WICKED_CREW_URL": d.origin, **base, **run_env})
+        sent = d.requests[-1]["headers"]
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert sent["x-wicked-unit-token"] == "wmt_0123456789abcdef"
+    assert "authorization" not in sent
+
+
+def test_an_install_by_hand_sends_no_unit_capability(tmp_path, pack):
+    with FakeDaemon() as d:
+        d.routes[("POST", "/api/v1/editors")] = (200, {"installed": True, "editors": [{"id": "acme-json"}],
+                                                        "conformance": {"ok": True}})
+        env = {"WICKED_CREW_URL": d.origin, "HOME": str(tmp_path / "p"), "WICKED_HOME": str(tmp_path / "h")}
+        done = _run("install.py", "--dir", str(pack), "--target", "daemon", "--json", env=env)
+        sent = d.requests[0]["headers"]
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not [h for h in sent if h.startswith("x-wicked-")]
