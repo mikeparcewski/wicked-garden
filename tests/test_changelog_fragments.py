@@ -179,3 +179,26 @@ def test_flush_puts_bullets_at_the_top_of_unreleased(repo):
     assert (repo / "CHANGELOG.md").read_text(encoding="utf-8").startswith(
         "# Changelog\n\n## [Unreleased]\n\n- Flushed **A**.\n- old line\n")
     assert not (repo / "changelog.d/a.md").exists()
+
+
+def test_refresh_acts_only_on_the_newest_section_and_keeps_compare_links(repo):
+    real = ("# Changelog\n\n## [Unreleased]\n\n## [12.74.1] — 2026-12-08\n\n### Fixed\n\n- newer\n\n"
+            "[12.74.1]: https://example.com/compare/a...b\n\n## [12.74.0] — 2026-12-06\n\n### Fixed\n\n- older\n")
+    write(repo, "CHANGELOG.md", real)
+    write(repo, "changelog.d/late.md", "category: fixed\nLate.\n")
+    code, out = run(repo, "assemble", "12.74.0", "--refresh")
+    assert code == 2 and "only refreshes the newest section" in out
+    assert (repo / "CHANGELOG.md").read_text(encoding="utf-8") == real
+    assert (repo / "changelog.d/late.md").exists()
+    assert run(repo, "assemble", "12.74.1", "--refresh")[0] == 0
+    assert (repo / "CHANGELOG.md").read_text(encoding="utf-8") == (
+        "# Changelog\n\n## [Unreleased]\n\n## [12.74.1] — 2026-12-08\n\n### Fixed\n\n- newer\n\n- Late.\n\n"
+        "[12.74.1]: https://example.com/compare/a...b\n\n## [12.74.0] — 2026-12-06\n\n### Fixed\n\n- older\n")
+
+
+def test_release_branch_needs_a_full_version(repo):
+    write(repo, "src/a.py", "h")
+    commit(repo, "code")
+    for ref in ("release/1.2.3x", "release/1.2.3-fix", "version/2fa"):
+        assert run(repo, "check-pr", env={"BASE": "HEAD^1", "PR_HEAD_REF": ref})[0] == 1
+    assert run(repo, "check-pr", env={"BASE": "HEAD^1", "PR_HEAD_REF": "release/1.2.3-rc.2"})[0] == 0
