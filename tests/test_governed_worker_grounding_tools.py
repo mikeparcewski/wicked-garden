@@ -44,6 +44,5 @@ def test_skill_names_one_read_for_graph_memory_and_knowledge():
 
 
 def test_skill_names_the_guessed_tools_only_as_non_tools():
-    text = _text()
-    for guessed in ("search.code", "graph.callers"):
-        assert guessed in text and "are not\n  tools" in text
+    flat = " ".join(_text().split())
+    assert "`search.code` and `graph.callers` are not tools" in flat
