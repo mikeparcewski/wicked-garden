@@ -187,12 +187,38 @@ Stdio-only steps stay seat steps.
 2. Every case is an HTTP client of `ACCEPT_URL`: it imports only `node:` builtins, runs no process
    and reads no file from the tree (the engine runs it where there is none). It has at least one
    `test()` and no `skip` or `todo`, and its text never contains `inspector`, `_debugProcess`,
-   `--inspect` or `SIGUSR1` (the engine refuses such a file). All case files together stay under
-   16 KiB; at most 8 cases.
-3. Write `{EVIDENCE_DIR}/acceptance/acceptance.json`, flat beside the cases (below).
-4. Run `node --check` on every case file in the seat and record each result in a step file. That
+   `--inspect` or `SIGUSR1` (the engine refuses such a file).
+3. Measure the total bytes of every regular file in `{EVIDENCE_DIR}/acceptance` except
+   `acceptance.json`, including any leftover files. Run the check from that directory before
+   writing the manifest and pass the filenames for the entries you intend to list in `cases`.
+
+   ```bash
+   node -e "
+   const { readdirSync, statSync } = require('node:fs');
+   const cases = process.argv.slice(1);
+   for (const file of cases) statSync(file);
+   let bytes = 0;
+   for (const file of readdirSync('.')) {
+     if (file === 'acceptance.json') continue;
+     const info = statSync(file);
+     if (info.isFile()) bytes += info.size;
+   }
+   console.log(bytes);
+   if (cases.length > 8) console.error('At most 8 cases may be declared');
+   if (bytes > 16 * 1024 || cases.length > 8) process.exitCode = 1;
+   " -- case-a.mjs case-b.mjs
+   ```
+
+   If the total exceeds 16 KiB or there are more than 8 cases, remove obsolete files, consolidate
+   repeated client or stub setup where compatible, and shorten fixtures and comments. Use separate
+   named `test()` blocks and keep each planned assertion and its link to the corresponding step.
+   Rerun the check with the final filenames. If full coverage still exceeds either limit, report
+   the size, case count, and affected checks before declaring any cases.
+4. Write `{EVIDENCE_DIR}/acceptance/acceptance.json`, flat beside the cases (below), only after
+   the preflight exits successfully.
+5. Run `node --check` on every case file in the seat and record each result in a step file. That
    needs no listener.
-5. On a redo, your input may carry the previous attempt's engine acceptance record: read why each
+6. On a redo, your input may carry the previous attempt's engine acceptance record: read why each
    case failed or did not run, then fix the case if the case was wrong. Never weaken an assertion
    to make a case pass.
 
