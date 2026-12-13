@@ -691,6 +691,43 @@ def test_an_unreadable_registry_refuses_before_writing(rig):
     assert rig.calls("npm") == [] and not rig.root.exists()
 
 
+def _dry_run(rig, daemon):
+    return subprocess.run([sys.executable, str(INSTALL), "--from-run", "--dry-run", "--json", "--crew-url", daemon.origin],
+                          capture_output=True, text=True, timeout=120, env=rig.env, cwd=rig.tree)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_the_dry_run_plans_on_a_daemon_that_gives_it_no_credential(rig, status):
+    """wicked-crew#2201: under auth required the plan unit holds no capability (it is armed for the consented install alone), so
+    the registry read answers 401. The plan only shows writes: it must still plan, and the install re-checks the key with its own."""
+    with FakeDaemon() as daemon:
+        _registry(daemon)
+        daemon.routes[("GET", SAVE)] = (status, {"error": "Authentication required: send Authorization: Bearer <token>"})
+        done = _dry_run(rig, daemon)
+    assert done.returncode == 0, done.stdout + done.stderr
+    plan = json.loads(done.stdout.strip().splitlines()[-1])
+    assert plan["dry_run"] is True and plan["key"] == "acme-notes" and [c["id"] for c in plan["choices"]] == ["worker", "operator"]
+    assert not rig.root.exists() and rig.calls("npm") == []
+
+
+def test_the_dry_run_still_refuses_a_registry_that_errors(rig):
+    with FakeDaemon() as daemon:
+        _registry(daemon)
+        daemon.routes[("GET", SAVE)] = (503, {"error": "registry unavailable"})
+        done = _dry_run(rig, daemon)
+    assert done.returncode == 1 and "cannot read the registry" in done.stdout + done.stderr
+
+
+def test_the_install_itself_still_refuses_on_a_401(rig):
+    with FakeDaemon() as daemon:
+        _registry(daemon)
+        daemon.routes[("GET", SAVE)] = (401, {"error": "Authentication required"})
+        code, out = rig.run("--from-run", "--crew-url", daemon.origin)
+    assert code == 1, out
+    assert "cannot read the registry" in out["error"] and "HTTP 401" in out["error"]
+    assert rig.calls("npm") == [] and not rig.root.exists()
+
+
 def test_a_key_claimed_while_staging_is_never_overwritten(rig):
     """The check runs again right before the save (codex review): a different server that took
     the key while this one staged refuses the registration; nothing is previewed or saved."""
