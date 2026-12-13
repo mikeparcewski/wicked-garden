@@ -187,7 +187,7 @@ def test_refresh_acts_only_on_the_newest_section_and_keeps_compare_links(repo):
     write(repo, "CHANGELOG.md", real)
     write(repo, "changelog.d/late.md", "category: fixed\nLate.\n")
     code, out = run(repo, "assemble", "12.74.0", "--refresh")
-    assert code == 2 and "only refreshes the newest section" in out
+    assert code == 2 and "only refreshes the newest section" in out and "re-cut the release PR from current main" in out
     assert (repo / "CHANGELOG.md").read_text(encoding="utf-8") == real
     assert (repo / "changelog.d/late.md").exists()
     assert run(repo, "assemble", "12.74.1", "--refresh")[0] == 0
