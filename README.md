@@ -99,6 +99,8 @@ CLIs is `npm i -g wicked-garden` (or `npx wicked-garden`); the launcher resolves
 interpreter itself (`wicked-garden doctor` shows what it found) and never writes under the root. Prose-only
 skills need nothing. Under wicked-crew the same launcher points at the run's snapshot via `WICKED_GARDEN_ROOT`.
 
+Antigravity (`agy`) is also an official wicked-crew seat (wicked-core#1103): it takes governed work and review-panel seats like the other CLIs. It signs in from studio with a Gemini API key; see wicked-crew's `docs/seats.md`.
+
 Then, in a Claude Code session:
 
 ```bash
