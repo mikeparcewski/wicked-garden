@@ -99,7 +99,7 @@ CLIs is `npm i -g wicked-garden` (or `npx wicked-garden`); the launcher resolves
 interpreter itself (`wicked-garden doctor` shows what it found) and never writes under the root. Prose-only
 skills need nothing. Under wicked-crew the same launcher points at the run's snapshot via `WICKED_GARDEN_ROOT`.
 
-Antigravity (`agy`) becomes an official wicked-crew seat from the wicked-core release that contains wicked-core#2220 (wicked-core#1103); the engine keeps it benched and routes nothing to it until then. It signs in from studio with a Gemini API key; see wicked-crew's `docs/seats.md`.
+Antigravity (`agy`) is an official work seat from the wicked-core release containing wicked-core#2220 (wicked-core#1103); council and judge duty follows once agy has a read-only lever, and until that release the engine routes nothing to it. It signs in from studio with a Gemini API key; see wicked-crew's `docs/seats.md`.
 
 Then, in a Claude Code session:
 
