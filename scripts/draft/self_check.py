@@ -18,7 +18,7 @@ and prints one verdict:
                 what could not be confirmed is listed there, never in the document.
 
 Exit: 0 = every floor met (and verified); 1 = a floor failed — fix the document and re-run;
-3 = no floor failed but the page count could not be verified — disclose it in notes.json;
+3 = no floor failed but a check could not be verified — disclose it in notes.json;
 2 = usage / unreadable input, or a file with no HTML markup at all (Markdown, plain text: nothing would
 be checked, garden#1588); HTML with no text blocks the floors can read is UNVERIFIED (3). Stdlib only.
 
@@ -49,16 +49,18 @@ def run(html: str, pdf: str | None = None, pages: int | None = None, exact: bool
     checks["contrast"] = contrast_check.run(html, min_contrast, min_font_pt, mode)
     checks["claims"] = claims_scan.run(html, repos)
     checks["leaks"] = leak_scan.run(html, run_ids)
-    # garden#1588: a floor that inspected nothing never yields PASS. Markdown or plain text parses as HTML
-    # with no text blocks, so the claims and contrast floors would report "clean" over nothing.
-    if checks["claims"]["stats"]["blocks"] == 0 and checks["contrast"]["elements_checked"] == 0:
-        if not _has_markup(html):
-            raise ValueError(f"self_check reads HTML: {html} has no HTML markup (Markdown or plain text?), so no "
-                             "floor would check anything. Run it on the HTML deliverable")
-        # Real HTML with no text the floors read (an image-only page, text only in images): UNVERIFIED.
-        for name in ("claims", "contrast"):
-            checks[name]["verified"] = False
-            checks[name]["empty"] = True
+    contrast = checks["contrast"]
+    claims = checks["claims"]
+    if contrast["elements_checked"] == 0:
+        contrast["verified"] = False
+        contrast["empty"] = True
+        contrast["summary"] = f"contrast: no text elements checked in {mode} mode — UNVERIFIED"
+        if claims["stats"]["blocks"] == 0:
+            if not _has_markup(html):
+                raise ValueError(f"self_check reads HTML: {html} has no HTML markup (Markdown or plain text?), so no "
+                                 "floor would check anything. Run it on the HTML deliverable")
+            claims["verified"] = False
+            claims["empty"] = True
     if notes is not None:
         checks["notes"] = notes_check.run(notes)
     if check_pages:
@@ -79,8 +81,11 @@ def run(html: str, pdf: str | None = None, pages: int | None = None, exact: bool
         if checks["claims"].get("empty"):
             disclose.append("claims and contrast: the HTML has no text blocks they can read (an image-only page, "
                             "or text inside images), so neither checked anything; check the text by hand")
-        if "contrast" in unverified and not checks["contrast"].get("empty"):
-            disclose.append(f"contrast: {checks['contrast']['unverified']} pair(s) UNVERIFIED — see the "
+        elif contrast.get("empty"):
+            disclose.append("contrast: claims found text, but contrast checked no text elements — "
+                            "verify the text contrast by hand")
+        elif "contrast" in unverified:
+            disclose.append(f"contrast: {contrast['unverified']} pair(s) UNVERIFIED — see the "
                             f"[unknown] findings; verify those pairs by hand or rewrite them in hex/rgb/hsl "
                             f"with an opaque background fallback")
     return {
