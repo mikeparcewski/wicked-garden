@@ -264,12 +264,25 @@ def _git(dir_: Path, *args: str) -> str | None:
     return done.stdout.strip() or None if done.returncode == 0 else None
 
 
+# Taken out of the environment at import, so no child this script starts (an ``npm run build`` of a server being
+# installed, a wicked-installer call) ever inherits the unit's capability.
+_UNIT_TOKEN = os.environ.pop("WICKED_MCP_TOKEN", "")
+
+
+def consent_headers() -> dict:
+    """The consented install step presents its unit's capability to its own daemon (wicked-crew#2169): ``WICKED_MCP_TOKEN``,
+    which the engine mints for this one attempt of this one unit and revokes when it ends. It goes in ``x-wicked-unit-token``,
+    never ``Authorization``: it is no operator bearer, and crew only asks the engine which unit it names. Absent (an install
+    by hand, or an engine that does not hand it) nothing is added; a daemon that predates this ignores the header."""
+    return {"x-wicked-unit-token": _UNIT_TOKEN} if _UNIT_TOKEN else {}
+
+
 def http_json(method: str, url: str, body: dict | None = None) -> tuple[int, dict]:
     """(status, parsed body). ``urllib.error.URLError`` propagates when nothing answers."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(url, data=data, method=method,
                                  headers={"content-type": "application/json",
-                                          "accept": "application/json"})
+                                          "accept": "application/json", **consent_headers()})
     try:
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as res:  # noqa: S310
             status, raw = res.status, res.read()
