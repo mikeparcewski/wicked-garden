@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The ``install`` action: install or update a built editor plugin into a wicked-crew daemon's editors.
 
-    wicked-garden run scripts/editor/install.py (--from-run | --dir <pack dir>) [--target daemon|daemon-off]
+    wicked-garden run scripts/editor/install.py (--from-run | --dir <pack dir>) [--target <choice>]
         [--dry-run] [--crew-url <origin>] [--install-root <dir>] [--json]
     wicked-garden run scripts/editor/install.py --uninstall <pack name> [--crew-url <origin>] [--install-root <dir>]
 
@@ -60,8 +60,8 @@ install itself grants (``INSTALL_GRANTED``) is a write row above and never an as
 stages), the same bytes the plan's lines were read from (``daemon_<d>``,
 ``daemon-off_<d>``; ``<d>`` = 21 base64url characters of its sha256, 126 bits), and the gated step passes it
 back as ``--target``. If the staged copy differs (another permission, version or entry hash), the install
-refuses and writes nothing, so the operator is asked again. Inside a governed run only a bound choice
-installs; a bare ``daemon``/``daemon-off`` is for installs by hand.
+refuses and writes nothing, so the operator is asked again. Governed runs and packs with skills or
+blocks always require a bound choice. Editor-only packs installed by hand also accept bare targets.
 
 **Daemon origin**: ``--crew-url``, else ``$WICKED_CREW_URL`` (crew sets it for every governed unit).
 There is no port default. Exit 0 installed in full; 1 not installed (a staging failure or a refusal), or
@@ -605,11 +605,18 @@ def do_install(args) -> tuple[int, dict]:
     key = manifest["name"]
     origin = crew_origin(args.crew_url)
     key_root = install_root(args.install_root) / key
+    try:
+        inventory = pack_inventory(pack, manifest)  # one read: staged, digested and approved from these bytes
+    except (OSError, PackError) as err:
+        raise Failure(1, f"staging failed: {err}") from err
+    approve = inventory.approve
+    if approve is not None and approved is None:
+        raise Failure(2, "packs with skills or blocks require a planned choice: run with --dry-run, review the "
+                         "listed skills and blocks, then pass the approved choices[].id as --target")
     key_root.mkdir(parents=True, exist_ok=True)
     marker = key_root / PENDING
     unconfirmed = os.path.lexists(marker)  # an earlier register call got no answer (see the OSError branch below)
     try:
-        inventory = pack_inventory(pack, manifest)  # one read: staged, digested and approved from these bytes
         copied = stage(pack, manifest, key_root / "next", inventory)
     except (OSError, PackError) as err:
         shutil.rmtree(key_root / "next", ignore_errors=True)
@@ -657,7 +664,6 @@ def do_install(args) -> tuple[int, dict]:
         raise Failure(1, f"cannot write {marker} ({err}); nothing was installed") from err
     try:
         request = {"packRoot": str(current.resolve()), "enabled": target == "daemon"}
-        approve = inventory.approve
         if approve is not None:
             request["approve"] = approve  # the skills and blocks the plan listed (wicked-crew#1703)
         status, body = http_json("POST", f"{origin}/api/v1/editors", request)
@@ -759,8 +765,8 @@ def main(argv: list[str] | None = None) -> int:
     where.add_argument("--dir", type=Path, help="the pack directory")
     where.add_argument("--uninstall", metavar="NAME", help="unregister and remove an installed editor pack")
     parser.add_argument("--target", type=parse_target, default=("daemon", None),
-                        help="daemon (default): installed and on; daemon-off: installed, turned off; "
-                             "a plan's choice id (-<digest>) also refuses a pack changed since the plan")
+                        help="daemon (default): installed and on; daemon-off: installed, turned off. "
+                             "Packs with skills or blocks require a choice id from --dry-run")
     parser.add_argument("--crew-url", help="the wicked-crew origin (default $WICKED_CREW_URL; no port is assumed)")
     parser.add_argument("--dry-run", "--plan", dest="dry_run", action="store_true",
                         help="write nothing; print the plan as one JSON line")
