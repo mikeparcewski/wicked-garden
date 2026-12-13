@@ -968,17 +968,34 @@ def test_engine_report_projects_counts_without_browser_payloads():
     editor = {"cases": {
         "3-no-network": {"ok": False, "requests": ["https://example.invalid/private-path"]},
         "8-strict-input": {"ok": False, "uncaught": ["arbitrary page error"]},
-        "9-liveness": {"ok": False, "uncaught": [], "ignored_window_messages": 0},
+        "10-keyboard": {"ok": False, "unreachable": [{"tag": "button"}] * 5},
         "12-hash-pinned": {"ok": False, "error": "existing diagnosis", "uncaught": ["page error"]},
+        "0-manifest": {"ok": False, "errors": ["manifest detail"] * 10},
+    }}
+
+    cases = mod.engine_report({"editors": [editor]})["editors"][0]["cases"]
+    assert cases == {
+        "3-no-network": {"ok": False, "error": "external requests: at least 1"},
+        "8-strict-input": {"ok": False, "error": "uncaught browser errors: at least 1"},
+        "10-keyboard": {"ok": False, "error": "unreachable keyboard controls: at least 5"},
+        "12-hash-pinned": {"ok": False, "error": "existing diagnosis"},
+        "0-manifest": {"ok": False, "error": "manifest errors: at least 10"},
+    }
+
+
+def test_engine_report_describes_liveness_failure_without_inferring_cause():
+    mod = _conformance_module()
+    editor = {"cases": {
+        "9-liveness": {"ok": False, "uncaught": [], "ignored_window_messages": 0},
         "0-manifest": {"ok": True, "errors": []},
     }}
 
     cases = mod.engine_report({"editors": [editor]})["editors"][0]["cases"]
     assert cases == {
-        "3-no-network": {"ok": False, "error": "external requests observed: 1"},
-        "8-strict-input": {"ok": False, "error": "uncaught browser errors observed: 1"},
-        "9-liveness": {"ok": False, "error": "editor stopped answering"},
-        "12-hash-pinned": {"ok": False, "error": "existing diagnosis"},
+        "9-liveness": {
+            "ok": False,
+            "error": "liveness check failed (no uncaught page errors or ignored window messages observed)",
+        },
         "0-manifest": {"ok": True},
     }
 

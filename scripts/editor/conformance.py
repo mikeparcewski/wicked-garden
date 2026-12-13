@@ -2014,7 +2014,7 @@ def _case_failure_summary(name: str, detail: dict) -> str:
     ):
         values = detail.get(field)
         if isinstance(values, list) and values:
-            summary.append(f"{label} observed: {len(values)}")
+            summary.append(f"{label}: at least {len(values)}")
     for field, label in (
         ("ignored_window_messages", "ignored window messages"),
         ("decision_chords_forwarded", "forwarded decision chords"),
@@ -2027,7 +2027,7 @@ def _case_failure_summary(name: str, detail: dict) -> str:
     if summary:
         return ", ".join(summary)
     if name == "9-liveness" and detail.get("uncaught") == [] and detail.get("ignored_window_messages") == 0:
-        return "editor stopped answering"
+        return "liveness check failed (no uncaught page errors or ignored window messages observed)"
     return "conformance assertions failed"
 
 
