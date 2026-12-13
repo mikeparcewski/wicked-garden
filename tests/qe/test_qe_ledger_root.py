@@ -83,11 +83,78 @@ def test_setup_scaffolds_the_pinned_root_and_nothing_in_the_worktree(tmp_path: P
     assert 'mkdir -p "$' not in text and "mkdir -p \"$" not in text
 
 
-def test_accept_resolves_the_root_through_wicked_ledger_and_keeps_evidence_under_it() -> None:
+def test_accept_keeps_evidence_under_the_ledger_root() -> None:
     text = ACCEPT.read_text(encoding="utf-8")
-    assert "const LEDGER_ROOT = resolveLedgerRoot(process.cwd());" in text
     assert "const EVIDENCE_DIR = join(LEDGER_ROOT, 'evidence', RUN_ID);" in text
     assert "${WICKED_DIR}/evidence" not in text, "a cwd-relative evidence dir targets the worktree"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not on PATH")
+def test_engine_reviewer_opens_the_pinned_ledger_from_an_unrelated_directory(tmp_path: Path) -> None:
+    """#1689: the review seat cannot cd into the walkthrough directory."""
+    pkg = tmp_path / "ledger package"
+    pkg.mkdir()
+    (pkg / "package.json").write_text(json.dumps({"main": "index.mjs"}))
+    (pkg / "index.mjs").write_text(
+        """import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+export const createDomainStore = ({ root }) => ({
+    get: (table, id) => table === 'runs' ? { id, scenario_id: 'scenario-1' } : { id },
+    update: () => {},
+    create: (table, row) => {
+        writeFileSync(join(root, table + '.json'), JSON.stringify(row));
+        return row;
+    },
+});
+export const resolveLedgerRoot = () => { throw new Error('review must use the pinned root'); };
+export function buildManifest({ evidenceDir, scenarioRecord, qeVersion }) {
+    writeFileSync(join(evidenceDir, 'manifest.json'), JSON.stringify({ scenarioRecord, qeVersion }));
+    return { manifest: { artifacts: [] } };
+}
+export const emitBusEvent = () => {};
+"""
+    )
+    run_ledger = tmp_path / "walkthrough" / ".wicked-qe"
+    evidence = run_ledger / "evidence" / "run-1"
+    evidence.mkdir(parents=True)
+    seat = tmp_path / "review seat"
+    seat.mkdir()
+    text = ACCEPT.read_text(encoding="utf-8")
+    setup = text.split("### 0. Resolve Paths", 1)[1].split("```javascript\n", 1)[1]
+    setup = setup.split("// Ensure project + scenario exist", 1)[0]
+    setup = setup.replace("{WT_LIB}", str(ROOT / "scripts" / "qe" / "lib"))
+    record = text.split("### 6. Write Verdict", 1)[1].split("```javascript\n", 1)[1].split("```", 1)[0]
+    record = record.replace("{QE_PACKAGE_JSON}", str(ROOT / "package.json"))
+    resume = f"""
+const EVIDENCE_DIR = {json.dumps(str(evidence))};
+const run = store.get('runs', 'run-1');
+const reviewerVerdict = 'PASS';
+const reviewerSummary = 'fixture passed';
+const reviewerResponse = {{}};
+"""
+    result = subprocess.run(
+        [shutil.which("node"), "--input-type=module", "-e", setup + resume + record],
+        cwd=seat,
+        env={
+            "WICKED_QE_REVIEW_SESSION": "fixture-review",
+            "WICKED_RUN_ID": "fixture-run",
+            "WICKED_LEDGER_PKG_DIR": str(pkg),
+            "WICKED_QE_LEDGER_DIR": str(run_ledger),
+        },
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    verdict = json.loads((run_ledger / "verdicts.json").read_text())
+    assert (verdict["verdict"], verdict["review_session"], verdict["crew_run_id"]) == (
+        "PASS", "fixture-review", "fixture-run",
+    )
+    manifest = json.loads((evidence / "manifest.json").read_text())
+    assert manifest == {
+        "scenarioRecord": {"id": "scenario-1"},
+        "qeVersion": json.loads((ROOT / "package.json").read_text())["version"],
+    }
 
 
 def test_the_plugin_pins_a_wicked_ledger_whose_resolver_honours_the_variable() -> None:
@@ -134,7 +201,7 @@ def test_the_resolver_honours_wicked_ledger_pkg_dir_exactly(tmp_path: Path) -> N
 
 def test_accept_and_the_gate_load_wicked_ledger_through_the_one_resolver() -> None:
     accept = ACCEPT.read_text(encoding="utf-8")
-    assert "pathToFileURL(joinPath(String.raw`{WT_LIB}`, 'ledger-pkg.mjs')).href" in accept
+    assert "pathToFileURL(join(String.raw`{WT_LIB}`, 'ledger-pkg.mjs')).href" in accept
     assert "from 'wicked-ledger'" not in accept and 'from "wicked-ledger"' not in accept
     gate = (ROOT / "scripts" / "qe" / "lib" / "gate.mjs").read_text(encoding="utf-8")
     assert 'from "./ledger-pkg.mjs"' in gate and "async function resolveLedgerModule" not in gate
