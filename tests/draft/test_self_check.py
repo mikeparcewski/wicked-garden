@@ -60,6 +60,24 @@ def test_no_pages_skips_the_page_check(tmp_path: Path):
     assert report["verdict"] == "PASS" and "pages" not in report["checks"]
 
 
+def test_white_on_white_cjk_text_fails_contrast(tmp_path: Path):
+    html = tmp_path / "cjk.html"
+    html.write_text('<p style="color:#fff;background:#fff">白色背景上的白色文字。</p>', encoding="utf-8")
+    report = sc.run(str(html), check_pages=False, mode="screen", min_font_pt=0)
+    assert report["failed"] == ["contrast"]
+    assert report["checks"]["contrast"]["contrast_failures"] == 1
+
+
+def test_claims_with_no_checked_contrast_are_unverified(tmp_path: Path):
+    html = tmp_path / "decoration.html"
+    html.write_text("<p>—</p>", encoding="utf-8")
+    report = sc.run(str(html), check_pages=False, mode="screen", min_font_pt=0)
+    assert report["checks"]["claims"]["stats"]["blocks"] == 1
+    assert report["verdict"] == "UNVERIFIED" and report["unverified"] == ["contrast"]
+    assert "all meet the floor" not in report["checks"]["contrast"]["summary"]
+    assert any("no text elements" in line for line in report["disclose"])
+
+
 def test_cli_json_and_error(tmp_path: Path):
     html = tmp_path / "web.html"
     html.write_text(GOOD, encoding="utf-8")

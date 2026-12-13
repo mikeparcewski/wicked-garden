@@ -948,6 +948,58 @@ def test_an_engine_report_is_bounded_whatever_the_pack_puts_in_it(tmp_path):
     assert done.returncode == 2 and json.loads(out)["cause"] == "pack_invalid" and "found 8" in out and len(out) < 5_000
 
 
+def test_engine_report_explains_browser_script_refusals():
+    mod = _conformance_module()
+    editor = {
+        "cases": {"9-liveness": {"ok": True}},
+        "script_refusals": {"inline-handler": 5},
+    }
+    mod._apply_script_refusals(editor, "9-liveness")
+
+    cases = mod.engine_report({"editors": [editor]})["editors"][0]["cases"]
+    assert cases["9-liveness"] == {
+        "ok": False,
+        "error": "host CSP refused 5 script(s) (inline-handler: 5)",
+    }
+
+
+def test_engine_report_projects_counts_without_browser_payloads():
+    mod = _conformance_module()
+    editor = {"cases": {
+        "3-no-network": {"ok": False, "requests": ["https://example.invalid/private-path"]},
+        "8-strict-input": {"ok": False, "uncaught": ["arbitrary page error"]},
+        "10-keyboard": {"ok": False, "unreachable": [{"tag": "button"}] * 5},
+        "12-hash-pinned": {"ok": False, "error": "existing diagnosis", "uncaught": ["page error"]},
+        "0-manifest": {"ok": False, "errors": ["manifest detail"] * 10},
+    }}
+
+    cases = mod.engine_report({"editors": [editor]})["editors"][0]["cases"]
+    assert cases == {
+        "3-no-network": {"ok": False, "error": "external requests: at least 1"},
+        "8-strict-input": {"ok": False, "error": "uncaught browser errors: at least 1"},
+        "10-keyboard": {"ok": False, "error": "unreachable keyboard controls: at least 5"},
+        "12-hash-pinned": {"ok": False, "error": "existing diagnosis"},
+        "0-manifest": {"ok": False, "error": "manifest errors: at least 10"},
+    }
+
+
+def test_engine_report_describes_liveness_failure_without_inferring_cause():
+    mod = _conformance_module()
+    editor = {"cases": {
+        "9-liveness": {"ok": False, "uncaught": [], "ignored_window_messages": 0},
+        "0-manifest": {"ok": True, "errors": []},
+    }}
+
+    cases = mod.engine_report({"editors": [editor]})["editors"][0]["cases"]
+    assert cases == {
+        "9-liveness": {
+            "ok": False,
+            "error": "liveness check failed (no uncaught page errors or ignored window messages observed)",
+        },
+        "0-manifest": {"ok": True},
+    }
+
+
 @pytest.mark.parametrize("field, value", [("title", "t" * 70_000), ("protocol", [1, 2, 10 ** 400]),
                                           ("permissions", [{"id": "artifact.read", "why": "to read it"}] * 40),
                                           ("permissions", 1), ("permissions", True)])
