@@ -189,10 +189,22 @@ Stdio-only steps stay seat steps.
    `test()` and no `skip` or `todo`, and its text never contains `inspector`, `_debugProcess`,
    `--inspect` or `SIGUSR1` (the engine refuses such a file). All case files together stay under
    16 KiB; at most 8 cases.
-3. Write `{EVIDENCE_DIR}/acceptance/acceptance.json`, flat beside the cases (below).
-4. Run `node --check` on every case file in the seat and record each result in a step file. That
+3. Measure the total bytes from `{EVIDENCE_DIR}/acceptance` before writing the manifest.
+   Pass exactly the filenames you intend to list in `cases`:
+
+   ```bash
+   node -e "const { statSync } = require('node:fs'); const bytes = process.argv.slice(1).reduce((total, file) => total + statSync(file).size, 0); console.log(bytes); if (bytes > 16 * 1024) process.exitCode = 1" -- case-a.mjs case-b.mjs
+   ```
+
+   If the files exceed 16 KiB, consolidate repeated client or stub setup where compatible and
+   shorten fixtures and comments. Use separate named `test()` blocks and keep each planned assertion
+   and its link to the corresponding step. Remeasure the final files. If they still cannot fit
+   with full coverage, report the size and the affected checks before declaring any cases.
+4. Write `{EVIDENCE_DIR}/acceptance/acceptance.json`, flat beside the cases (below), only after
+   the declared file set passes the size check.
+5. Run `node --check` on every case file in the seat and record each result in a step file. That
    needs no listener.
-5. On a redo, your input may carry the previous attempt's engine acceptance record: read why each
+6. On a redo, your input may carry the previous attempt's engine acceptance record: read why each
    case failed or did not run, then fix the case if the case was wrong. Never weaken an assertion
    to make a case pass.
 

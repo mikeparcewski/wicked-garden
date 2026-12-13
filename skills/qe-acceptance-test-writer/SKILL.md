@@ -166,8 +166,11 @@ your step claims. For any other HTTP server it writes the case itself. Either wa
 - Each assertion must depend on what the server does: a request to `ACCEPT_URL`, checked against
   the response, that the stub alone cannot make true.
 - The text never holds `inspector`, `_debugProcess`, `--inspect` or `SIGUSR1`; the engine refuses
-  such a file. All cases together stay under 16 KiB.
-- The executor runs `node --check` on each case in the seat; that is the only seat step a case has.
+  such a file. Plan for at most 8 files and 16 KiB of case text in total. Where compatible, group
+  tool checks as separate named `test()` blocks in one file so they share setup across checks.
+  Keep each assertion tied to its scenario criterion.
+- The executor measures the files before declaring them and runs `node --check` on each case.
+  These preflight checks need no listener.
 
 ## Assertion Operators
 

@@ -18,7 +18,11 @@ The contract pinned here, on the skill text every seat reads:
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 ACCEPT = ROOT / "skills" / "qe" / "refs" / "accept.md"
@@ -433,6 +437,32 @@ def test_accept_routes_the_evidence_phase_to_acceptance_cases_2109():
     # The step-5 brief names the record without adding a placeholder (paths-only rule above).
     brief = _briefs(_phase(_read(ACCEPT), 5))[0]
     assert "engine acceptance record" in brief
+
+
+def test_acceptance_case_budget_is_checked_before_declaration():
+    writer = _section(WRITER, "Listener checks as acceptance cases")
+    executor = _section(EXECUTOR, "Acceptance cases (when the engine runs them)")
+    assert "share setup across checks" in writer
+    assert "keep each planned assertion" in executor
+    assert executor.index("Measure the total bytes") < executor.index("Write `{EVIDENCE_DIR}/acceptance/acceptance.json`")
+
+
+@pytest.mark.parametrize(("extra_bytes", "exit_code"), [(0, 0), (1, 1)])
+def test_acceptance_case_budget_counts_bytes_across_declared_files(tmp_path, extra_bytes, exit_code):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to check the acceptance preflight command")
+    executor = _section(EXECUTOR, "Acceptance cases (when the engine runs them)")
+    command = re.search(r'node -e "([^"]+)" -- case-a\.mjs case-b\.mjs', executor)
+    assert command, "executor must provide a case-size preflight command"
+    (tmp_path / "case-a.mjs").write_bytes(("é" * 4096).encode("utf-8"))
+    (tmp_path / "case-b.mjs").write_bytes(b" " * (8192 + extra_bytes))
+    (tmp_path / "unlisted.mjs").write_bytes(b" " * 16384)
+    result = subprocess.run(
+        [node, "-e", command[1], "--", "case-a.mjs", "case-b.mjs"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=10, check=False,
+    )
+    assert (result.returncode, result.stdout.strip()) == (exit_code, str(16384 + extra_bytes))
 
 
 # --- release order (R-B on garden#1684): nothing changes until the engine offers the pass ---
