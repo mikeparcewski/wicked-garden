@@ -98,9 +98,13 @@ the conflict without executing it or modifying evidence.
    acceptance record" below). Without the variable, listener checks run in the seat as before.
 2. **`--phase review --evidence <dir>`**: when `WICKED_QE_REVIEW_SESSION` is set,
    wicked-core started this session for this review alone. It holds no plan
-   writing or test execution, so it IS the separate worker. Resume the run
+   writing or test execution, so it IS the separate worker. Open the store
+   with the ledger setup snippet in step 0, including `const CREW_RUN`.
+   Keep your current directory and use the absolute paths in
+   `WICKED_LEDGER_PKG_DIR` and `WICKED_QE_LEDGER_DIR`. Resume the run
    whose id is the dir's basename (`store.get('runs', id)`, which must carry
-   this `WICKED_RUN_ID`). Open the `wicked-garden-qe-acceptance-test-reviewer`
+   this `WICKED_RUN_ID`). Set `EVIDENCE_DIR` to the supplied `<dir>`. Open the
+   `wicked-garden-qe-acceptance-test-reviewer`
    skill inline here with the step-5 brief, using `{dir}/scenario.md` as the
    scenario path. Then run step 6, stamping `review_session` (see step 6), and
    end your reply with the reviewer's `VERDICT:` line. **Without the
@@ -254,15 +258,22 @@ the run's canonical UUID. This serves three goals at once:
 // wicked-ledger through the ONE resolver ($WICKED_LEDGER_PKG_DIR — set by a governed crew run —,
 // else an install the target repo resolves); see § wicked-ledger resolution.
 import { pathToFileURL } from 'node:url';
-import { join as joinPath } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 // {WT_LIB} is a native path (Windows too): import it as a file URL, never a bare string.
-const { resolveLedgerModule } = await import(pathToFileURL(joinPath(String.raw`{WT_LIB}`, 'ledger-pkg.mjs')).href);
-const ledger = await resolveLedgerModule(process.cwd());
-if (!ledger) throw new Error("wicked-ledger is not resolvable: set WICKED_LEDGER_PKG_DIR or npm i --no-save wicked-ledger");
-const { createDomainStore, resolveLedgerRoot } = ledger;
-import { join } from 'node:path';
-const LEDGER_ROOT = resolveLedgerRoot(process.cwd());
-const store = createDomainStore({ root: LEDGER_ROOT });
+const { resolveLedgerModule } = await import(pathToFileURL(join(String.raw`{WT_LIB}`, 'ledger-pkg.mjs')).href);
+const engineReview = Boolean(process.env.WICKED_QE_REVIEW_SESSION);
+const pinnedRoot = process.env.WICKED_QE_LEDGER_DIR?.trim() ?? '';
+const pinnedPackage = process.env.WICKED_LEDGER_PKG_DIR?.trim() ?? '';
+if (engineReview && (!isAbsolute(pinnedRoot) || !isAbsolute(pinnedPackage))) {
+  throw new Error("Engine review requires absolute WICKED_QE_LEDGER_DIR and WICKED_LEDGER_PKG_DIR paths");
+}
+// The shared resolver uses only the package pin when set. The reviewer has no repo lookup to perform.
+const ledger = await resolveLedgerModule(engineReview ? null : process.cwd());
+if (!ledger) throw new Error(engineReview
+  ? "Engine review cannot load the package pinned by WICKED_LEDGER_PKG_DIR"
+  : "wicked-ledger is not resolvable: set WICKED_LEDGER_PKG_DIR or npm i --no-save wicked-ledger");
+const LEDGER_ROOT = engineReview ? pinnedRoot : ledger.resolveLedgerRoot(process.cwd());
+const store = ledger.createDomainStore({ root: LEDGER_ROOT });
 // Inside a governed wicked-crew run (WICKED_RUN_ID set), stamp every run and verdict row with it, so
 // crew's acceptance attributes this QE run to that run by stamp, not by inference from its lifetime.
 const CREW_RUN = process.env.WICKED_RUN_ID ? { crew_run_id: process.env.WICKED_RUN_ID } : {};
@@ -481,6 +492,9 @@ verdict of your own.
 
 Two writes and one manifest build, in order:
 
+In an engine-started review, get `{QE_PACKAGE_JSON}` with
+`wicked-garden path package.json` from your current directory.
+
 ```javascript
 // 1. Finalize run (triggers wicked.test.run.completed emit)
 //
@@ -554,11 +568,12 @@ const verdictRecord = store.create('verdicts', {
 // 3. Materialize the public manifest at the contract path
 const { buildManifest, emitBusEvent } = ledger;   // the same resolved wicked-ledger as step 0
 import { readFileSync } from 'node:fs';
-const pkgVersion = JSON.parse(readFileSync('package.json','utf8')).version;
+const packageJson = engineReview ? String.raw`{QE_PACKAGE_JSON}` : 'package.json';
+const pkgVersion = JSON.parse(readFileSync(packageJson, 'utf8')).version;
 const runAfter = store.get('runs', run.id);
 const { manifest } = buildManifest({
   runRecord:      runAfter,
-  scenarioRecord: store.get('scenarios', scenario.id),
+  scenarioRecord: store.get('scenarios', runAfter.scenario_id),
   verdictRecord:  verdictRecord,
   evidenceDir:    EVIDENCE_DIR,
   qeVersion: pkgVersion,

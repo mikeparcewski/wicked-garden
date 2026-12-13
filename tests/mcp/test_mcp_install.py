@@ -103,7 +103,7 @@ def rig(tmp_path):
     log = tmp_path / "stub.log"
     log.write_text("", encoding="utf-8")
     env = {k: v for k, v in os.environ.items()
-           if k not in ("WICKED_CREW_URL", "WICKED_REPO", "WICKED_WORKER_HOME", VAR)}
+           if k not in ("WICKED_CREW_URL", "WICKED_REPO", "WICKED_WORKER_HOME", "WICKED_MCP_TOKEN", VAR)}
     # A temp HOME: the worker target must never name a path outside it (core#820).
     (tmp_path / "home").mkdir()
     env.update({"HOME": str(tmp_path / "home"), "PATH": f"{bin_dir}{os.pathsep}{env.get('PATH', '')}", "STUB_LOG": str(log),
@@ -180,6 +180,38 @@ def test_first_install_stages_registers_writes_clis_and_records(rig):
     assert record["registered"] is True and record["smoke"] == "ok"
     for f in ("package.json", "package-lock.json", "tools.json", "mcp-server.config.json"):
         assert (rig.root / "current" / f).is_file()
+
+
+def test_every_registry_call_presents_its_unit_capability_and_sends_no_bearer(rig):
+    """wicked-crew#2169: the daemon identifies the consented step by its unit capability; no Authorization is sent."""
+    with FakeDaemon() as daemon:
+        _registry(daemon)
+        code, out = rig.run("--from-run", "--crew-url", daemon.origin, WICKED_MCP_TOKEN="wmt_0123456789abcdef")
+    assert code == 0, out
+    assert len(daemon.requests) == 4
+    for req in daemon.requests:
+        h = req["headers"]
+        assert h["x-wicked-unit-token"] == "wmt_0123456789abcdef"
+        assert "authorization" not in h
+
+
+def test_the_unit_capability_reaches_no_child_process(rig):
+    """An `npm run build` of the server being installed must not inherit the unit's capability."""
+    (rig.tmp / "bin" / "npm").write_text((rig.tmp / "bin" / "npm").read_text(encoding="utf-8").replace(
+        'with open(os.environ["STUB_LOG"], "a") as fh:',
+        'if os.environ.get("WICKED_MCP_TOKEN"):\n    sys.exit(77)\nwith open(os.environ["STUB_LOG"], "a") as fh:', 1), encoding="utf-8")
+    with FakeDaemon() as daemon:
+        _registry(daemon)
+        code, out = rig.run("--from-run", "--crew-url", daemon.origin, WICKED_MCP_TOKEN="wmt_0123456789abcdef")
+    assert code == 0, out
+
+
+def test_a_hand_install_sends_no_unit_capability(rig):
+    with FakeDaemon() as daemon:
+        _registry(daemon)
+        code, out = rig.run("--from-run", "--crew-url", daemon.origin)
+    assert code == 0, out
+    assert not [h for r in daemon.requests for h in r["headers"] if h.startswith("x-wicked-")]
 
 
 @pytest.mark.parametrize("auth", [{}, {"auth": None}, {"auth": {"scheme": "none"}}], ids=["absent", "null", "none"])

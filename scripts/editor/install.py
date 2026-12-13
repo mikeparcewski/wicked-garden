@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The ``install`` action: install or update a built editor plugin into a wicked-crew daemon's editors.
 
-    wicked-garden run scripts/editor/install.py (--from-run | --dir <pack dir>) [--target daemon|daemon-off]
+    wicked-garden run scripts/editor/install.py (--from-run | --dir <pack dir>) [--target <choice>]
         [--dry-run] [--crew-url <origin>] [--install-root <dir>] [--json]
     wicked-garden run scripts/editor/install.py --uninstall <pack name> [--crew-url <origin>] [--install-root <dir>]
 
@@ -60,8 +60,8 @@ install itself grants (``INSTALL_GRANTED``) is a write row above and never an as
 stages), the same bytes the plan's lines were read from (``daemon_<d>``,
 ``daemon-off_<d>``; ``<d>`` = 21 base64url characters of its sha256, 126 bits), and the gated step passes it
 back as ``--target``. If the staged copy differs (another permission, version or entry hash), the install
-refuses and writes nothing, so the operator is asked again. Inside a governed run only a bound choice
-installs; a bare ``daemon``/``daemon-off`` is for installs by hand.
+refuses and writes nothing, so the operator is asked again. Governed runs and packs with skills or
+blocks always require a bound choice. Editor-only packs installed by hand also accept bare targets.
 
 **Daemon origin**: ``--crew-url``, else ``$WICKED_CREW_URL`` (crew sets it for every governed unit).
 There is no port default. Exit 0 installed in full; 1 not installed (a staging failure or a refusal), or
@@ -138,10 +138,23 @@ def install_root(flag: Path | None) -> Path:
     return Path(os.path.abspath((Path(home) if home else Path.home() / ".wicked") / "editors"))
 
 
+# Taken out of the environment at import, so no child this script starts (an ``npm run build`` of a server being
+# installed, a wicked-installer call) ever inherits the unit's capability.
+_UNIT_TOKEN = os.environ.pop("WICKED_MCP_TOKEN", "")
+
+
+def consent_headers() -> dict:
+    """The consented install step presents its unit's capability to its own daemon (wicked-crew#2169): ``WICKED_MCP_TOKEN``,
+    which the engine mints for this one attempt of this one unit and revokes when it ends. It goes in ``x-wicked-unit-token``,
+    never ``Authorization``: it is no operator bearer, and crew only asks the engine which unit it names. Absent (an install
+    by hand, or an engine that does not hand it) nothing is added; a daemon that predates this ignores the header."""
+    return {"x-wicked-unit-token": _UNIT_TOKEN} if _UNIT_TOKEN else {}
+
+
 def http_json(method: str, url: str, body: dict | None = None) -> tuple[int, dict]:
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(url, data=data, method=method,
-                                 headers={"content-type": "application/json", "accept": "application/json"})
+                                 headers={"content-type": "application/json", "accept": "application/json", **consent_headers()})
     try:
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as res:  # noqa: S310 (the run's own daemon)
             status, raw = res.status, res.read()
@@ -592,11 +605,18 @@ def do_install(args) -> tuple[int, dict]:
     key = manifest["name"]
     origin = crew_origin(args.crew_url)
     key_root = install_root(args.install_root) / key
+    try:
+        inventory = pack_inventory(pack, manifest)  # one read: staged, digested and approved from these bytes
+    except (OSError, PackError) as err:
+        raise Failure(1, f"staging failed: {err}") from err
+    approve = inventory.approve
+    if approve is not None and approved is None:
+        raise Failure(2, "packs with skills or blocks require a planned choice: run with --dry-run, review the "
+                         "listed skills and blocks, then pass the approved choices[].id as --target")
     key_root.mkdir(parents=True, exist_ok=True)
     marker = key_root / PENDING
     unconfirmed = os.path.lexists(marker)  # an earlier register call got no answer (see the OSError branch below)
     try:
-        inventory = pack_inventory(pack, manifest)  # one read: staged, digested and approved from these bytes
         copied = stage(pack, manifest, key_root / "next", inventory)
     except (OSError, PackError) as err:
         shutil.rmtree(key_root / "next", ignore_errors=True)
@@ -644,7 +664,6 @@ def do_install(args) -> tuple[int, dict]:
         raise Failure(1, f"cannot write {marker} ({err}); nothing was installed") from err
     try:
         request = {"packRoot": str(current.resolve()), "enabled": target == "daemon"}
-        approve = inventory.approve
         if approve is not None:
             request["approve"] = approve  # the skills and blocks the plan listed (wicked-crew#1703)
         status, body = http_json("POST", f"{origin}/api/v1/editors", request)
@@ -746,8 +765,8 @@ def main(argv: list[str] | None = None) -> int:
     where.add_argument("--dir", type=Path, help="the pack directory")
     where.add_argument("--uninstall", metavar="NAME", help="unregister and remove an installed editor pack")
     parser.add_argument("--target", type=parse_target, default=("daemon", None),
-                        help="daemon (default): installed and on; daemon-off: installed, turned off; "
-                             "a plan's choice id (-<digest>) also refuses a pack changed since the plan")
+                        help="daemon (default): installed and on; daemon-off: installed, turned off. "
+                             "Packs with skills or blocks require a choice id from --dry-run")
     parser.add_argument("--crew-url", help="the wicked-crew origin (default $WICKED_CREW_URL; no port is assumed)")
     parser.add_argument("--dry-run", "--plan", dest="dry_run", action="store_true",
                         help="write nothing; print the plan as one JSON line")
