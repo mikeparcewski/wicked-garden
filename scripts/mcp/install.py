@@ -504,7 +504,7 @@ def installed_rel(npm_spec: str | None) -> Path:
     return Path("dist", "server.js")
 
 
-def check_key(origin: str, key: str, server_js: Path) -> dict | None:
+def check_key(origin: str, key: str, server_js: Path, *, plan: bool = False) -> dict | None:
     """Refuse when the registry holds a DIFFERENT server under ``key`` (garden#1250).
 
     The same key is the update only when the entry is this install (``mcp-stdio``, ``node``,
@@ -515,6 +515,11 @@ def check_key(origin: str, key: str, server_js: Path) -> dict | None:
     except (urllib.error.URLError, OSError):
         return None
     if status == 404:  # a daemon without the registry list route: registration will say so
+        return None
+    if plan and status in (401, 403):
+        # The dry run holds no consent, so a daemon with auth required gives it no credential (the unit capability is armed
+        # for the consented install step alone, wicked-core#2237). The plan only shows writes; the install checks the key
+        # again with its capability, before staging and again before the save (wicked-crew#2201).
         return None
     if status >= 400:
         raise Failure(1, f"cannot read the registry to check the key {key!r} (HTTP {status}): "
@@ -832,7 +837,7 @@ def do_plan(args) -> dict:
     root = install_root(args.install_root)
     origin = crew_origin(args.crew_url)
     current_js = root / key / "current" / installed_rel(args.from_npm)
-    check_key(origin, key, current_js)
+    check_key(origin, key, current_js, plan=True)
     key_root = root / key
     base = [{"path": str(key_root / "current"), "what": "install root",
              "operator_owned": operator_owned(str(key_root), root)}]
