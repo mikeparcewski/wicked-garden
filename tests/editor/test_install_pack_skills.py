@@ -51,7 +51,13 @@ def _plan(pack: Path, root: Path, origin: str) -> dict:
     return json.loads(done.stdout.strip().splitlines()[-1])
 
 
-def _install(pack: Path, root: Path, d: FakeDaemon, target: str = "daemon") -> subprocess.CompletedProcess:
+def _approved_target(pack: Path, root: Path, origin: str) -> str:
+    return _plan(pack, root, origin)["choices"][0]["id"]
+
+
+def _install(pack: Path, root: Path, d: FakeDaemon, target: str | None = None) -> subprocess.CompletedProcess:
+    if target is None:
+        target = _approved_target(pack, root, d.origin)
     d.routes[("POST", "/api/v1/editors")] = OK
     return _run("--dir", str(pack), "--target", target, "--install-root", str(root), "--json",
                 env={"WICKED_CREW_URL": d.origin})
@@ -86,6 +92,20 @@ def test_the_install_hands_crew_the_approved_skills_and_blocks(tmp_path, sample)
     assert done.returncode == 0, done.stdout + done.stderr
     assert body["approve"] == {"skills": ["acme-terms", "acme-terms-checker"], "blocks": ["acme-terms-review"]}
     assert body["enabled"] is True and body["packRoot"].endswith(str(Path("acme-terms") / "current"))
+
+
+@pytest.mark.parametrize("target", [[], ["--target", "daemon"], ["--target", "daemon-off"]])
+def test_unbound_install_refuses_to_approve_pack_extras(tmp_path, sample, target):
+    root = tmp_path / "root"
+    with FakeDaemon() as d:
+        d.routes[("POST", "/api/v1/editors")] = OK
+        done = _run("--dir", str(sample), "--install-root", str(root), "--json", *target,
+                    env={"WICKED_CREW_URL": d.origin})
+        assert done.returncode == 2, done.stdout + done.stderr
+        assert d.requests == []
+    error = json.loads(done.stdout)["error"]
+    assert "--dry-run" in error and "--target" in error
+    assert not root.exists()
 
 
 def test_an_editor_only_pack_sends_no_approve_and_stages_no_skills(tmp_path):
@@ -159,7 +179,7 @@ def test_a_linked_file_in_the_skills_tree_refuses_the_install(tmp_path, sample):
     (sample / "skills" / "acme-terms" / "refs").mkdir()
     (sample / "skills" / "acme-terms" / "refs" / "leak.md").symlink_to(secret)
     with FakeDaemon() as d:
-        done = _install(sample, tmp_path / "root", d)
+        done = _install(sample, tmp_path / "root", d, target="daemon")
         assert d.requests == []
     assert done.returncode in (1, 2) and "link" in json.loads(done.stdout)["error"]
     assert not (tmp_path / "root" / "acme-terms" / "current").exists()
@@ -171,7 +191,7 @@ def test_a_preset_outside_the_pack_refuses_the_install(tmp_path, sample):
     (sample.parent / "outside.json").write_text('{"phases": ["critique"]}', encoding="utf-8")
     (sample / "wicked-pack.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     with FakeDaemon() as d:
-        done = _install(sample, tmp_path / "root", d)
+        done = _install(sample, tmp_path / "root", d, target="daemon")
         assert d.requests == []
     assert done.returncode in (1, 2)
     assert "preset" in (done.stdout + done.stderr)
@@ -341,9 +361,10 @@ def test_a_readme_that_is_also_a_preset_cannot_swap_the_approved_bytes(tmp_path,
         return real_stage(src, m, next_dir, *inventory)
 
     monkeypatch.setattr(mod, "stage", stage_then_edit)
-    monkeypatch.setenv("WICKED_CREW_URL", "http://127.0.0.1:9")
-    args = mod.argparse.Namespace(dir=sample, from_run=False, target=("daemon", None), crew_url=None,
-                                  install_root=tmp_path / "root")
+    origin = "http://127.0.0.1:9"
+    root = tmp_path / "root"
+    target = mod.parse_target(_approved_target(sample, root, origin))
+    args = mod.argparse.Namespace(dir=sample, from_run=False, target=target, crew_url=origin, install_root=root)
     with pytest.raises(mod.Failure) as refused:
         mod.do_install(args)
     assert "differ from the files read for the plan" in str(refused.value)
@@ -372,7 +393,7 @@ def test_a_skills_dir_that_is_itself_a_link_refuses_the_plan_and_the_install(tmp
     with FakeDaemon() as d:
         planned = _run("--dir", str(sample), "--dry-run", "--install-root", str(tmp_path / "root"),
                        env={"WICKED_CREW_URL": d.origin})
-        done = _install(sample, tmp_path / "root", d)
+        done = _install(sample, tmp_path / "root", d, target="daemon")
         assert d.requests == [], "crew is never asked"
     assert planned.returncode == 2 and "link" in planned.stderr, planned.stdout + planned.stderr
     assert done.returncode in (1, 2) and "link" in json.loads(done.stdout)["error"]
@@ -426,10 +447,9 @@ def test_a_register_timeout_reports_an_unknown_outcome_and_keeps_the_staged_copy
     with FakeDaemon() as d:
         d.routes[("POST", "/api/v1/editors")] = slow
         try:
-            code = mod.main(["--dir", str(sample), "--install-root", str(root), "--crew-url", d.origin, "--json"])
+            code, out = _main(mod, sample, root, d, capsys)
         finally:
             release.set()
-    out = json.loads(capsys.readouterr().out)
     assert code == 1 and out["ok"] is False
     assert out.get("outcome") == "unknown", out
     assert "nothing was installed" not in out["error"] and "did not answer" in out["error"], out["error"]
@@ -444,7 +464,9 @@ def test_an_unreachable_daemon_still_reports_nothing_installed(tmp_path, sample,
     sys.path.insert(0, str(REPO / "tests" / "mcp"))
     from daemon_fixture import closed_origin
     root = tmp_path / "root"
-    code = mod.main(["--dir", str(sample), "--install-root", str(root), "--crew-url", closed_origin(), "--json"])
+    origin = closed_origin()
+    target = _approved_target(sample, root, origin)
+    code = mod.main(["--dir", str(sample), "--install-root", str(root), "--crew-url", origin, "--target", target, "--json"])
     out = json.loads(capsys.readouterr().out)
     assert code == 1 and "nothing was installed" in out["error"] and "outcome" not in out
     assert not (root / "acme-terms" / "current").exists()
@@ -515,8 +537,10 @@ def test_a_cut_response_body_reports_an_unknown_outcome(tmp_path, sample, monkey
     worker.start()
     root = tmp_path / "root"
     try:
-        code = mod.main(["--dir", str(sample), "--install-root", str(root), "--crew-url",
-                         f"http://127.0.0.1:{server.getsockname()[1]}", "--json"])
+        origin = f"http://127.0.0.1:{server.getsockname()[1]}"
+        target = _approved_target(sample, root, origin)
+        code = mod.main(["--dir", str(sample), "--install-root", str(root), "--crew-url", origin,
+                         "--target", target, "--json"])
     finally:
         worker.join(5)
         server.close()
@@ -535,7 +559,9 @@ def _bump(sample: Path, version: str, editor_id: str = "acme-terms") -> dict:
 
 
 def _main(mod, sample: Path, root: Path, d: FakeDaemon, capsys, *extra: str) -> tuple[int, dict]:
-    code = mod.main(["--dir", str(sample), "--install-root", str(root), "--crew-url", d.origin, "--json", *extra])
+    target = _approved_target(sample, root, d.origin)
+    code = mod.main(["--dir", str(sample), "--install-root", str(root), "--crew-url", d.origin,
+                     "--target", target, "--json", *extra])
     return code, json.loads(capsys.readouterr().out)
 
 
@@ -685,7 +711,9 @@ def _crew_answer(**extra) -> tuple[int, dict]:
 def _install_answered(sample: Path, root: Path, answer: tuple[int, dict]) -> tuple[subprocess.CompletedProcess, dict]:
     with FakeDaemon() as d:
         d.routes[("POST", "/api/v1/editors")] = answer
-        done = _run("--dir", str(sample), "--install-root", str(root), "--json", env={"WICKED_CREW_URL": d.origin})
+        target = _approved_target(sample, root, d.origin)
+        done = _run("--dir", str(sample), "--install-root", str(root), "--target", target, "--json",
+                    env={"WICKED_CREW_URL": d.origin})
     return done, json.loads(done.stdout.strip().splitlines()[-1])
 
 

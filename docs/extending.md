@@ -226,8 +226,8 @@ wicked-garden run scripts/editor/install.py --dir tests/fixtures/packs/acme-term
   --target <the choices[].id you approved, e.g. daemon_Ab3…> --json
 ```
 
-Pass the plan's choice id as `--target`: it carries the digest of what you reviewed, and that is what
-refuses a pack changed since. A bare `--target daemon` installs whatever the pack holds when it runs.
+Packs with skills or blocks require the plan's choice id as `--target`. It carries the digest of what
+you reviewed, so the installer refuses a pack that has changed since the plan.
 
 This needs a crew with the skills and blocks approval step (mikeparcewski/wicked-crew#1703). An
 older crew refuses such a pack with HTTP 501 `pack_ships_skills_or_blocks`. On an older crew,

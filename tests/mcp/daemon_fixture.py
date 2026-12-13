@@ -19,7 +19,7 @@ class FakeDaemon:
             def _serve(self):
                 length = int(self.headers.get("content-length") or 0)
                 raw = self.rfile.read(length) if length else b""
-                req = {"method": self.command, "path": self.path, "raw": raw.decode("utf-8"),
+                req = {"method": self.command, "path": self.path, "raw": raw.decode("utf-8"), "headers": {k.lower(): v for k, v in self.headers.items()},
                        "body": json.loads(raw) if raw else None}
                 daemon.requests.append(req)
                 answer = daemon.routes.get((self.command, self.path), (404, {"error": "no route"}))

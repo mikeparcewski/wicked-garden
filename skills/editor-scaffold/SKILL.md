@@ -148,7 +148,7 @@ finding, and you never need to reproduce the engine's run.
 ## 4. Install (`install`)
 
 ```
-wicked-garden run scripts/editor/install.py (--from-run | --dir <dir>) [--target daemon|daemon-off] [--dry-run] [--crew-url <origin>] [--json]
+wicked-garden run scripts/editor/install.py (--from-run | --dir <dir>) [--target <choice>] [--dry-run] [--crew-url <origin>] [--json]
 wicked-garden run scripts/editor/install.py --uninstall <pack name> [--crew-url <origin>]
 ```
 
@@ -161,8 +161,8 @@ not) prints `"ok": false, "outcome": "partial"` with crew's reason and exits 1;
 install the pack again once that is fixed. `--target daemon` (the default)
 installs it on; `daemon-off` installs it turned off. `--dry-run` writes nothing and prints the
 one JSON plan line the install's consent gate shows. Each choice id carries a digest of the planned
-manifest: approving it installs that pack only, and a pack changed since (another permission, version
-or hash) is refused, so the operator is asked again. After install the editor is listed in studio
+manifest. For packs with skills or blocks, review the plan and pass the approved `choices[].id` as
+`--target`. If the pack changes after planning, plan and approve it again. After install the editor is listed in studio
 **Settings → Developer → Editor plugins** and opens in the editor dev host.
 
 ## Permissions
