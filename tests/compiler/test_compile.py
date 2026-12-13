@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -58,7 +59,31 @@ def _locate_vault() -> str | None:
     if env and Path(env).exists():
         return env
     sibling = _REPO_ROOT.parent / "wicked-vault" / "bin" / "wicked-vault.mjs"
-    return str(sibling) if sibling.exists() else None
+    return shutil.which("wicked-vault") or (str(sibling) if sibling.exists() else None)
+
+
+class EmittedGateStatusTests(unittest.TestCase):
+    def test_vault_failure_cannot_pass_using_stale_evidence(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            _node_pkg(repo, "exit 0")
+            wgc.compile_repo(str(repo))
+            main = runpy.run_path(str(repo / ".wicked" / "gate.py"))["main"]
+            for failed in ("init", "declare-contract", "record", "cross-check"):
+                with self.subTest(failed=failed):
+                    def vault(_prefix, args):
+                        return (1 if args[0] == failed else 0), {"overall": "PASS"}
+
+                    stderr = StringIO()
+                    with patch.dict(main.__globals__, {"_vault_prefix": lambda: ["vault"],
+                                                       "_vault": vault}):
+                        with redirect_stdout(StringIO()), redirect_stderr(stderr):
+                            self.assertEqual(main([]), 1)
+                    self.assertIn(failed, stderr.getvalue())
 
 
 class EmitterOutputTests(unittest.TestCase):
@@ -69,6 +94,8 @@ class EmitterOutputTests(unittest.TestCase):
             m = wgc.compile_repo(str(repo))
             self.assertEqual(sorted(m["emitted"]),
                              ["README.md", "bindings.json", "contract.json", "gate.py"])
+            version = json.loads((_REPO_ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+            self.assertIn(f"Compiler version: {version}", (repo / ".wicked" / "gate.py").read_text())
             contract = json.loads((repo / ".wicked" / "contract.json").read_text())
             req = contract["required_evidence"][0]
             self.assertEqual(req["claim_id"], "tests-pass")
@@ -294,35 +321,56 @@ class TriggerInstallTests(unittest.TestCase):
 
 
 @unittest.skipIf(_locate_vault() is None,
-                 "no runnable wicked-vault (set WICKED_VAULT_BIN or sibling checkout)")
+                 "no runnable wicked-vault (set WICKED_VAULT_BIN or add it to PATH)")
 class EmittedGateIntegrationTests(unittest.TestCase):
     """Run the EMITTED gate.py with the garden off its path — PASS vs REJECT."""
 
     def setUp(self):
         self._bin = _locate_vault()
 
-    def _emit_and_gate(self, test_script: str, lint: str | None = None,
-                       build: str | None = None):
+    def _emit(self, test_script: str, lint: str | None = None, build: str | None = None):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         repo = Path(tmp)
         _git_init(repo)
         _node_pkg(repo, test_script, lint=lint, build=build)
         wgc.compile_repo(str(repo))
+        return repo
+
+    def _gate(self, repo: Path, *args: str):
         # Subprocess with a CLEAN environment path: the emitted gate must NOT
         # rely on anything from wicked-garden. We hand it only the vault bin.
         env = {
             "PATH": os.environ.get("PATH", ""),
             "HOME": os.environ.get("HOME", ""),
             "WICKED_VAULT_BIN": self._bin,
+            "WICKED_VAULT_NO_BUS": "1",
             # Deliberately NO PYTHONPATH — garden is unreachable.
         }
         proc = subprocess.run(
-            [sys.executable, str(repo / ".wicked" / "gate.py")],
+            [sys.executable, str(repo / ".wicked" / "gate.py"), *args],
             cwd=str(repo), capture_output=True, text=True, timeout=180, env=env,
         )
+        return proc
+
+    def _emit_and_gate(self, test_script: str, lint: str | None = None,
+                       build: str | None = None):
+        proc = self._gate(self._emit(test_script, lint, build))
         out = json.loads(proc.stdout) if proc.stdout.strip() else {}
         return proc.returncode, out
+
+    def test_stale_contract_cannot_pass_when_current_contract_is_invalid_or_missing(self):
+        repo = self._emit("exit 0")
+        self.assertEqual(self._gate(repo).returncode, 0)
+        contract = repo / ".wicked" / "contract.json"
+        contract.write_text("{ broken json")
+        broken = self._gate(repo, "--check")
+        self.assertEqual(broken.returncode, 1)
+        self.assertIn("declare-contract", broken.stderr)
+        contract.unlink()
+        missing = self._gate(repo, "--check")
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("contract.json", missing.stderr)
 
     def test_passing_repo_gate_passes(self):
         rc, out = self._emit_and_gate("exit 0")
