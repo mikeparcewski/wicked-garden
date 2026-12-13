@@ -149,3 +149,33 @@ def test_fork_release_branch_gets_no_exemption_and_late_fragment_refreshes(repo)
     assert run(repo, "assemble", "1.1.0", "--refresh", "--date", "2030-01-01")[0] == 0
     cl = (repo / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "## [1.1.0] — 2026-02-03\n\n- old line\n\n### Added\n\n- A.\n\n### Fixed\n\n- Late.\n\n## [1.0.0]" in cl
+
+
+def test_refresh_takes_late_handwritten_unreleased_text(repo):
+    write(repo, "changelog.d/a.md", "category: added\nA.\n")
+    assert run(repo, "assemble", "1.1.0", "--date", "2026-02-03")[0] == 0
+    commit(repo, "assembled")
+    cl = (repo / "CHANGELOG.md").read_text(encoding="utf-8")
+    write(repo, "CHANGELOG.md", cl.replace("## [Unreleased]\n", "## [Unreleased]\n\n- late line\n"))
+    write(repo, "changelog.d/late.md", "category: fixed\nLate fix.\n")
+    assert run(repo, "assemble", "1.1.0", "--refresh")[0] == 0
+    cl = (repo / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert cl.startswith("# Changelog\n\n## [Unreleased]\n\n## [1.1.0] — 2026-02-03\n\n- late line\n\n- old line")
+    assert "### Fixed\n\n- Late fix." in cl
+
+
+def test_digit_prefixed_nonversion_branches_get_no_exemption(repo):
+    write(repo, "src/a.py", "g")
+    commit(repo, "code")
+    for ref in ("version/2fa", "release/1-fix-login", "rc/3d-view"):
+        assert run(repo, "check-pr", env={"BASE": "HEAD^1", "PR_HEAD_REF": ref})[0] == 1
+    assert run(repo, "check-pr", env={"BASE": "HEAD^1", "PR_HEAD_REF": "rc/1.2.3-rc.1"})[0] == 0
+
+
+def test_flush_puts_bullets_at_the_top_of_unreleased(repo):
+    write(repo, "changelog.d/a.md", "category: fixed\nFlushed **A**.\n")
+    write(repo, "changelog.d/n.md", "category: none\nnothing\n")
+    assert run(repo, "flush")[0] == 0
+    assert (repo / "CHANGELOG.md").read_text(encoding="utf-8").startswith(
+        "# Changelog\n\n## [Unreleased]\n\n- Flushed **A**.\n- old line\n")
+    assert not (repo / "changelog.d/a.md").exists()
