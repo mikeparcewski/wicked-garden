@@ -16,6 +16,12 @@ Run the test suite:
 uv run pytest tests/ -x
 ```
 
+## Changelog
+
+Add one `changelog.d/<slug>.md` fragment to every PR (`category: fixed`, then the text) and never edit
+`CHANGELOG.md`, so PRs do not conflict on it. Docs-only PRs and bot PRs are exempt; see
+[`changelog.d/README.md`](changelog.d/README.md). The release PR runs `npm run changelog:assemble -- <version>`.
+
 ## Escape Hatches
 
 > **Historical note (Phase 6c):** the `WG_SKIP_WICKED_TESTING_CHECK` escape
