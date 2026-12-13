@@ -6,16 +6,16 @@ opened named no tool for them, so they guessed `search.code` and `graph.callers`
 (packages/crew/src/mcp/estate-relay.ts: ESTATE_GRAPH_TOOLS, ESTATE_VISIBLE_TOOLS, MEMORY_*, RULES_RECALL_TOOL).
 """
 import re
+import sys
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1] / "skills" / "governed-worker" / "SKILL.md"
 
-RELAYED = {
-    "SearchEntity", "RetrieveEntity", "TraverseGraph", "ExportScope", "FetchContent", "ContextBundle", "Path",
-    "BlastRadius", "Lineage", "RankHotspots", "Communities", "RulesInventory",
-    "rules.recall", "memory.recall", "memory.list", "proposal.list", "proposal.submit",
-    "knowledge.recall", "knowledge.recall_about_code", "knowledge.source_catalog", "knowledge.neighbors",
-}
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import _estate_client  # noqa: E402
+
+# The shim's own list of what crew relays (`BROKER_TOOLS`, mirroring estate-relay.ts).
+RELAYED = set(_estate_client.BROKER_TOOLS)
 
 
 def _text() -> str:
@@ -25,6 +25,15 @@ def _text() -> str:
 def test_every_tool_named_in_a_call_example_is_relayed():
     named = set(re.findall(r'"tool"\s*:\s*"([^"]+)"', _text()))
     assert named, "the skill must show at least one call example"
+    assert named <= RELAYED, f"not relayed: {sorted(named - RELAYED)}"
+
+
+def test_every_backticked_tool_in_a2a_is_relayed():
+    text = _text()
+    block = text[text.index("- **A2a"):text.index("- **A3")]
+    named = {t for t in re.findall(r"`([A-Za-z][A-Za-z_.]*)`", block) if t[0].isupper() or "." in t}
+    named -= {"search.code", "graph.callers", "estate:not-relayed"}
+    assert {"SearchEntity", "BlastRadius", "memory.recall", "knowledge.recall", "rules.recall"} <= named
     assert named <= RELAYED, f"not relayed: {sorted(named - RELAYED)}"
 
 
