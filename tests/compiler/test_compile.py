@@ -87,6 +87,30 @@ class EmittedGateStatusTests(unittest.TestCase):
 
 
 class EmitterOutputTests(unittest.TestCase):
+    def test_cli_emits_four_files_from_installed_plugin(self):
+        with tempfile.TemporaryDirectory() as d:
+            plugin = Path(d) / "plugin"
+            compiler = plugin / "scripts" / "compiler"
+            shutil.copytree(_COMPILER_DIR, compiler)
+            manifest = plugin / ".claude-plugin" / "plugin.json"
+            manifest.parent.mkdir()
+            shutil.copyfile(_REPO_ROOT / ".claude-plugin" / "plugin.json", manifest)
+            repo = Path(d) / "target"
+            repo.mkdir()
+            _node_pkg(repo, "exit 0")
+
+            result = subprocess.run(
+                [sys.executable, str(compiler / "compile.py"), str(repo)],
+                capture_output=True, text=True, timeout=30,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            out = repo / ".wicked"
+            self.assertEqual(sorted(path.name for path in out.iterdir() if path.is_file()),
+                             ["README.md", "bindings.json", "contract.json", "gate.py"])
+            version = json.loads(manifest.read_text(encoding="utf-8"))["version"]
+            self.assertIn(f"Compiler version: {version}", (out / "gate.py").read_text())
+
     def test_emits_four_files_and_pins_detected_command(self):
         with tempfile.TemporaryDirectory() as d:
             repo = Path(d)

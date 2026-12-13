@@ -394,7 +394,8 @@ def compile_repo(repo_root: str, out_subdir: str = ".wicked") -> dict:
 
     gate_claims = [{"claim": s["claim_id"], "kind": s["kind"], "command": s["command"]}
                    for s in specs]
-    version = json.loads((_HERE.parents[1] / "package.json").read_text(encoding="utf-8"))["version"]
+    manifest = _HERE.parents[1] / ".claude-plugin" / "plugin.json"
+    version = json.loads(manifest.read_text(encoding="utf-8"))["version"]
     (out / "gate.py").write_text(_GATE_TEMPLATE.format(
         version=version, repo=bindings["repo"], scope=scope, claims=gate_claims,
     ))
