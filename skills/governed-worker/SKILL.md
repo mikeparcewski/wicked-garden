@@ -56,6 +56,25 @@ evaluator, then creator) and say which you chose in your output.
 - **A2 — Use only the handed path.** Never shell a tool the grounding posture
   marks unavailable or denied (the estate write CLI, for example). Ground through
   the handed estate shim in read-only mode, or write "not available" and continue.
+- **A2a — Ground with the exact tool names the relay answers.** When the brief
+  asks you to use the repository code graph, memory or knowledge, read them through
+  the shim's `call` action, one call per read. The names are exact and case-sensitive,
+  and the relay refuses any other (`estate:not-relayed`, A5: a denied call is final,
+  so do not retry a guessed variant). `search.code` and `graph.callers` are not
+  tools. The answered reads are:
+  - code graph (the run's own graph): `SearchEntity` (`{"name":"<symbol>"}`),
+    `BlastRadius` (`{"symbol":"<name>"}`), `ContextBundle`, `FetchContent`
+    (`{"symbol":"<name>"}`), `Path`, `RankHotspots`, `TraverseGraph`, `RetrieveEntity`,
+    `Lineage`, `Communities`;
+  - memory: `memory.recall` (`{"query":"<words>"}`) and `memory.list`;
+  - knowledge: `knowledge.recall` (`{"query":"<words>"}`), `knowledge.recall_about_code`,
+    `knowledge.source_catalog`, `knowledge.neighbors`;
+  - the steering rules in force: `rules.recall` (E7).
+
+  Shape: `wicked-garden run scripts/_estate_client.py --readonly call '{"tool":"SearchEntity","arguments":{"name":"<symbol>"}}'`.
+  `{"items":[]}` is a real answer (nothing is stored for this project yet), not a
+  failure; say so in your report. Name each read you made and what it returned
+  ("memory.recall: 0 items"), so the run's record shows the grounding happened.
 - **A3 — Headless: never ask and wait.** No "Shall I proceed?". Decide inside your
   role, or stop with a one-line reason and what you would have needed.
 - **A4 — Honest counts.** Report "derived N / submitted M / failed K" in a
