@@ -448,21 +448,38 @@ def test_acceptance_case_budget_is_checked_before_declaration():
 
 
 @pytest.mark.parametrize(("extra_bytes", "exit_code"), [(0, 0), (1, 1)])
-def test_acceptance_case_budget_counts_bytes_across_declared_files(tmp_path, extra_bytes, exit_code):
+def test_acceptance_case_budget_counts_unlisted_files_and_excludes_manifest(tmp_path, extra_bytes, exit_code):
+    (tmp_path / "case-a.mjs").write_bytes(("é" * 4096).encode("utf-8"))
+    (tmp_path / "case-b.mjs").write_bytes(b" " * 8192)
+    (tmp_path / "unlisted.mjs").write_bytes(b" " * extra_bytes)
+    (tmp_path / "acceptance.json").write_text("{}", encoding="utf-8")
+    result = _run_acceptance_case_budget(tmp_path, "case-a.mjs", "case-b.mjs")
+    assert (result.returncode, result.stdout.strip()) == (exit_code, str(16384 + extra_bytes))
+
+
+def test_acceptance_case_budget_refuses_a_missing_declared_file(tmp_path):
+    result = _run_acceptance_case_budget(tmp_path, "missing.mjs")
+    assert result.returncode != 0 and "ENOENT" in result.stderr
+
+
+def test_acceptance_case_budget_refuses_more_than_eight_declared_cases(tmp_path):
+    cases = [f"case-{index}.mjs" for index in range(9)]
+    for case in cases:
+        (tmp_path / case).touch()
+    assert _run_acceptance_case_budget(tmp_path, *cases).returncode == 1
+
+
+def _run_acceptance_case_budget(tmp_path, *cases):
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node is required to check the acceptance preflight command")
     executor = _section(EXECUTOR, "Acceptance cases (when the engine runs them)")
     command = re.search(r'node -e "([^"]+)" -- case-a\.mjs case-b\.mjs', executor)
     assert command, "executor must provide a case-size preflight command"
-    (tmp_path / "case-a.mjs").write_bytes(("é" * 4096).encode("utf-8"))
-    (tmp_path / "case-b.mjs").write_bytes(b" " * (8192 + extra_bytes))
-    (tmp_path / "unlisted.mjs").write_bytes(b" " * 16384)
-    result = subprocess.run(
-        [node, "-e", command[1], "--", "case-a.mjs", "case-b.mjs"],
+    return subprocess.run(
+        [node, "-e", command[1], "--", *cases],
         cwd=tmp_path, capture_output=True, text=True, timeout=10, check=False,
     )
-    assert (result.returncode, result.stdout.strip()) == (exit_code, str(16384 + extra_bytes))
 
 
 # --- release order (R-B on garden#1684): nothing changes until the engine offers the pass ---
