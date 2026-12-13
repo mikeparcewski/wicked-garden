@@ -32,7 +32,7 @@ def test_every_backticked_tool_in_a2a_is_relayed():
     text = _text()
     block = text[text.index("- **A2a"):text.index("- **A3")]
     named = {t for t in re.findall(r"`([A-Za-z][A-Za-z_.]*)`", block) if t[0].isupper() or "." in t}
-    named -= {"search.code", "graph.callers", "estate:not-relayed"}
+    named -= {"search.code", "graph.callers", "estate:not-relayed", "BROKER_TOOLS"}
     assert {"SearchEntity", "BlastRadius", "memory.recall", "knowledge.recall", "rules.recall"} <= named
     assert named <= RELAYED, f"not relayed: {sorted(named - RELAYED)}"
 
@@ -46,3 +46,15 @@ def test_skill_names_one_read_for_graph_memory_and_knowledge():
 def test_skill_names_the_guessed_tools_only_as_non_tools():
     flat = " ".join(_text().split())
     assert "`search.code` and `graph.callers` are not tools" in flat
+
+
+def test_a2a_does_not_claim_exclusivity_over_the_shim_list():
+    text = _text()
+    block = " ".join(text[text.index("- **A2a"):text.index("- **A3")].split())
+    assert "any other is refused" not in block
+    named = set(re.findall(r"`([A-Za-z][A-Za-z_.]*)`", block))
+    extra = {t for t in RELAYED if t[0].isupper() or "." in t} - named
+    # Every shim-listed read the skill does not name must be covered by a pointer to the list itself.
+    # (proposal.submit is written by the capture flow in A7, not a grounding read.)
+    extra -= {"proposal.submit"}
+    assert not extra or "`BROKER_TOOLS`" in block, f"unnamed relayed reads with no pointer: {sorted(extra)}"

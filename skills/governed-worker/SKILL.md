@@ -59,14 +59,13 @@ evaluator, then creator) and say which you chose in your output.
 - **A2a — Ground with the exact relayed tool names.** To use the code graph,
   memory or knowledge, call the shim once per read:
   `wicked-garden run scripts/_estate_client.py --readonly call '{"tool":"SearchEntity","arguments":{"name":"<symbol>"}}'`.
-  Names are exact; any other is refused (`estate:not-relayed`, A5), and `search.code`
-  and `graph.callers` are not tools. Graph: `SearchEntity`, `BlastRadius`
+  Names are exact; one outside the shim's `BROKER_TOOLS` is refused
+  (`estate:not-relayed`, A5): `search.code` and `graph.callers` are not tools. Graph (also `ExportScope`, `RulesInventory`): `SearchEntity`, `BlastRadius`
   (`{"symbol":"<name>"}`), `RetrieveEntity`, `TraverseGraph`, `Path`, `Lineage`,
   `RankHotspots`, `Communities`. Memory: `memory.recall` (`{"query":"<words>"}`).
   Knowledge: `knowledge.recall` (`{"query":"<words>"}`), `knowledge.source_catalog`,
   `knowledge.neighbors`. Rules: `rules.recall` (E7). `{"items":[]}` is an answer,
-  not a failure; report "no items" without guessing why. Name each read you made
-  and its result in your report.
+  not a failure; report "no items" without guessing why. Report each read and its result.
 - **A3 — Headless: never ask and wait.** No "Shall I proceed?". Decide inside your
   role, or stop with a one-line reason and what you would have needed.
 - **A4 — Honest counts.** Report "derived N / submitted M / failed K" in a
