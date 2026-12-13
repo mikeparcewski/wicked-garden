@@ -1990,15 +1990,57 @@ def _cut(value, limit: int = REPORT_STRING_MAX) -> str:
     return text if len(text) <= limit else text[:limit] + "… (cut)"
 
 
+def _case_failure_summary(name: str, detail: dict) -> str:
+    # Render harness-defined labels and aggregate counts.
+    summary = []
+    total = detail.get("refused_scripts")
+    if type(total) is int and total > 0:
+        kinds = detail.get("refused_kinds")
+        breakdown = []
+        if isinstance(kinds, dict):
+            for kind in ("inline-handler", "javascript-url", "inline-script", "eval-script", "script"):
+                count = kinds.get(kind)
+                if type(count) is int and count > 0:
+                    breakdown.append(f"{kind}: {count}")
+        refusal = f"host CSP refused {total} script(s)"
+        if breakdown:
+            refusal += f" ({', '.join(breakdown)})"
+        summary.append(refusal)
+    for field, label in (
+        ("requests", "external requests"),
+        ("uncaught", "uncaught browser errors"),
+        ("unreachable", "unreachable keyboard controls"),
+        ("errors", "manifest errors"),
+    ):
+        values = detail.get(field)
+        if isinstance(values, list) and values:
+            summary.append(f"{label}: at least {len(values)}")
+    for field, label in (
+        ("ignored_window_messages", "ignored window messages"),
+        ("decision_chords_forwarded", "forwarded decision chords"),
+        ("animations", "animations"),
+        ("heights_dropped", "dropped height updates"),
+    ):
+        count = detail.get(field)
+        if type(count) is int and count > 0:
+            summary.append(f"{label}: {count}")
+    if summary:
+        return ", ".join(summary)
+    if name == "9-liveness" and detail.get("uncaught") == [] and detail.get("ignored_window_messages") == 0:
+        return "liveness check failed (no uncaught page errors or ignored window messages observed)"
+    return "conformance assertions failed"
+
+
 def engine_report(report: dict) -> dict:
     """The report the engine reads: a FIXED shape built from the harness's own result, never pack-controlled
     structure. Every verdict-bearing field is kept whole (each editor and plugin, its full set of protocols,
     every case's ok); diagnostics are cut to one bounded string each. Depth and size are bounded whatever the pack holds."""
-    def case(c) -> dict:
+    def case(name: str, c) -> dict:
         c = c if isinstance(c, dict) else {}
         row: dict = {"ok": c.get("ok") is True}
-        if not row["ok"] and c.get("error") is not None:
-            row["error"] = _cut(c.get("error"))
+        if not row["ok"]:
+            error = c.get("error")
+            row["error"] = _cut(error if error is not None else _case_failure_summary(name, c))
         return row
 
     def row_of(e: dict) -> dict:
@@ -2011,7 +2053,7 @@ def engine_report(report: dict) -> dict:
             if isinstance(protocol, list) else [],
             "negotiated": e.get("negotiated") if isinstance(e.get("negotiated"), int) else None,
             "ok": e.get("ok") is True,
-            "cases": {_cut(k, 64): case(v) for k, v in (e.get("cases") or {}).items()},
+            "cases": {_cut(k, 64): case(k, v) for k, v in (e.get("cases") or {}).items()},
         }
 
     editors = [row_of(e) for e in (report.get("editors") or []) if isinstance(e, dict)]
