@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [12.75.0-rc.2] — 2026-12-13
+
+Release candidate for 12.75.0, published on the npm dist-tag `next`; `latest` and the Claude Code catalog stay at 12.74.1. Install it with `npm install wicked-garden@next` or the exact version.
+
 ### Added
 
 - Docs: the README names Antigravity (`agy`) as an official work seat from the wicked-core release containing wicked-core#2220; council and judge duty follows once agy has a read-only lever, with where its sign-in is documented (Refs wicked-core#1103).
