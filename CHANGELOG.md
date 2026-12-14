@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [12.75.0-rc.3] — 2026-12-14
+
+Release candidate for 12.75.0, published on the npm dist-tag `next`; `latest` and the Claude Code catalog stay at 12.74.1. Install it with `npm install wicked-garden@next` or the exact version.
+
+### Changed
+
+- The install plan step of an editor-plugin or MCP-server job plans when the daemon gives it no credential (the engine-minted unit capability reaches it through crew).
+- QE acceptance case size is checked before declaration (#1702); generated build gates require current vault evidence (#1705); editor packs with skills or blocks need a planned approval (#1708).
+- Changelog entries are now one file per PR in `changelog.d/`; the fragment is folded in here.
+
 ## [12.75.0-rc.2] — 2026-12-13
 
 Release candidate for 12.75.0, published on the npm dist-tag `next`; `latest` and the Claude Code catalog stay at 12.74.1. Install it with `npm install wicked-garden@next` or the exact version.
