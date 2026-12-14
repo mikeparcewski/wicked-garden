@@ -7,6 +7,28 @@ on:
     branches: [main]
 
 jobs:
+  # Every PR adds one changelog.d/<slug>.md fragment instead of editing CHANGELOG.md (see changelog.d/README.md).
+  # Light: no install (node is on the runner). A bot, a release PR, a docs-only PR or a `category: none` fragment is exempt.
+  changelog:
+    name: changelog fragment
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      PR_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Fragment present and valid
+        run: node scripts/changelog-fragments.mjs check-pr
+
   validate:
     runs-on: ubuntu-latest
     steps:

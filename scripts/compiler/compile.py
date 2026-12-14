@@ -129,6 +129,8 @@ def derive_contract(bindings: dict) -> dict:
 _GATE_TEMPLATE = '''#!/usr/bin/env python3
 """gate.py — EMITTED by the wicked-garden compiler. DO NOT hand-edit bindings.
 
+Compiler version: {version}
+
 A repo-native build gate. It re-derives this build's claims against frozen
 acceptance criteria using wicked-vault — it never trusts a cached or
 self-asserted "done". This script depends on NOTHING but the Python stdlib
@@ -198,6 +200,13 @@ def _vault(prefix, args, timeout=600):
     return proc.returncode, parsed
 
 
+def _vault_step(prefix, args):
+    rc, _ = _vault(prefix, args)
+    if rc != 0:
+        print(f"wicked-vault {{args[0]}} failed (exit {{rc}})", file=sys.stderr)
+    return rc == 0
+
+
 def main(argv) -> int:
     dry = "--dry-run" in argv
     check_only = "--check" in argv
@@ -216,10 +225,14 @@ def main(argv) -> int:
                      "install: npm i -g wicked-vault"}}))
         return 1  # fail closed — never self-assert a PASS
 
-    _vault(prefix, ["init"])  # idempotent
-    if _CONTRACT.exists():
-        _vault(prefix, ["declare-contract", "--scope", SCOPE, "--phase", PHASE,
-                        "--spec", str(_CONTRACT)])
+    if not _CONTRACT.is_file():
+        print("required .wicked/contract.json is missing", file=sys.stderr)
+        return 1
+    if not _vault_step(prefix, ["init"]):  # idempotent
+        return 1
+    if not _vault_step(prefix, ["declare-contract", "--scope", SCOPE, "--phase", PHASE,
+                                "--spec", str(_CONTRACT)]):
+        return 1
 
     if not check_only:
         runnable = [c for c in CLAIMS if c.get("command")]
@@ -229,19 +242,24 @@ def main(argv) -> int:
                          "edit .wicked/gate.py + contract.json"}}))
             return 1
         for c in runnable:
-            _vault(prefix, ["record", "--scope", SCOPE, "--phase", PHASE,
-                            "--claim", c["claim"], "--kind", c["kind"],
-                            "--source", c["command"],
-                            "--criteria", c["claim"] + ": `" + c["command"] + "` exits 0",
-                            "--verifier", "exit_code_eq:0", "--run"])
+            if not _vault_step(prefix, [
+                "record", "--scope", SCOPE, "--phase", PHASE,
+                "--claim", c["claim"], "--kind", c["kind"], "--source", c["command"],
+                "--criteria", c["claim"] + ": `" + c["command"] + "` exits 0",
+                "--verifier", "exit_code_eq:0", "--run",
+            ]):
+                return 1
 
     rc, cc = _vault(prefix, ["cross-check", "--scope", SCOPE, "--phase", PHASE])
     overall = cc.get("overall") if isinstance(cc, dict) else None
+    if rc != 0 and overall != "REJECT":
+        print(f"wicked-vault cross-check failed (exit {{rc}})", file=sys.stderr)
+        overall = "ERROR"
     print(json.dumps({{"gate": "vault-cross-check", "overall": overall,
                        "scope": SCOPE, "phase": PHASE,
                        "claims": cc.get("claims") if isinstance(cc, dict) else None}},
                       indent=2))
-    return 0 if overall == "PASS" else 1
+    return 0 if rc == 0 and overall == "PASS" else 1
 
 
 if __name__ == "__main__":
@@ -292,12 +310,15 @@ Or as a pre-push hook (`.git/hooks/pre-push`): `python3 .wicked/gate.py`.
 - `bindings.json` — what the detector saw (provenance).
 - `contract.json` — the vault contract: one required claim per detected
   command (test / lint / build), each pinned to its command + `exit_code_eq:0`.
-  Edit this to add claims/verifiers.
+  Edit this to add claims/verifiers. The file is required and must declare
+  successfully on every gate run, including `--check`.
 - `gate.py` — the harness (compiled enforcement + trigger). Re-emit rather
   than hand-editing the bindings block.
 
-Regenerate after the repo changes shape:
-`python3 <wicked-garden>/scripts/compiler/compile.py <repo-root>`.
+Regenerate after compiler updates or changes to the repo's build commands:
+`wicked-garden run scripts/compiler/compile.py <repo-root>`.
+Regeneration replaces the emitted files. Save and reapply custom contract
+edits when updating an existing gate.
 '''
 
 
@@ -373,8 +394,10 @@ def compile_repo(repo_root: str, out_subdir: str = ".wicked") -> dict:
 
     gate_claims = [{"claim": s["claim_id"], "kind": s["kind"], "command": s["command"]}
                    for s in specs]
+    manifest = _HERE.parents[1] / ".claude-plugin" / "plugin.json"
+    version = json.loads(manifest.read_text(encoding="utf-8"))["version"]
     (out / "gate.py").write_text(_GATE_TEMPLATE.format(
-        repo=bindings["repo"], scope=scope, claims=gate_claims,
+        version=version, repo=bindings["repo"], scope=scope, claims=gate_claims,
     ))
 
     # claims_surface consumer: emit the claims-vs-evidence lint when the repo
