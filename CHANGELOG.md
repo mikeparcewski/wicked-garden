@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [12.75.0] — 2026-12-15
+
+Release for wicked-crew 0.28.0 and wicked-core-ts 0.19.0 (team mode on Postgres, seats and governance work). First published as release candidates 12.75.0-rc.1 to rc.3 (npm `next`). This release moves the Claude Code catalog `ref` to `v12.75.0`.
+
+**Known limits and certification status.** This release is **not certified as unattended**. The one gate run that ran unattended (0 human answers) was the E6 change run; its independent reviewer was a local pi model on one run. The J6 (editor and MCP build) journeys are PARTIAL: the builds still need the stand-in judge choice, a workflow gate approval and the install consent, and the MCP run needed several labelled test-human answers. Judge seats were limited during the final round (Copilot quota exhausted and benched, agy and pi signed out), so the judge and the reviewer were often the same model family (a stand-in codex). Both Copilot creator results are preserved: the RC.2 run on 12-12 rejected the Copilot creator unit (edits denied), which was the defect fixed by core#2216; the published RC.2 re-run on 12-13 had the Copilot creator edit and commit. Exact-candidate Copilot retests on RC.4 and RC.5 could not run (quota exhausted); that is an evidence-strength limit, not a release gate.
+The named known limits are listed in the wicked-crew 0.28.0 release notes.
+
+
 ### Added
 
 - Docs: the README names Antigravity (`agy`) as an official work seat from the wicked-core release containing wicked-core#2220; council and judge duty follows once agy has a read-only lever, with where its sign-in is documented (Refs wicked-core#1103).
