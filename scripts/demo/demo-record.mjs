@@ -12,7 +12,8 @@
 //   WICKED_DEMO_ROOT            the demo root; probe writes probe/, record writes demo-video/ and review/
 //   WICKED_DEMO_APP_ORIGIN      the app's loopback origin, from the URL the person typed at launch
 //   WICKED_DEMO_LAUNCH_PATH     that URL's path (and query): every navigation the storyline makes stays under it
-//   WICKED_DEMO_TARGET          {"kind":"crew_app","id":"<app>"} or {"kind":"loopback_app"}, decided by crew
+//   WICKED_DEMO_TARGET          {"kind":"crew_app","id":"<app>"}, {"kind":"loopback_app"} or
+//                               {"kind":"loopback_app","studio":true} (crew's own pages), decided by crew
 //   WICKED_DEMO_LIVE_DATA_TO_MODELS  "0" when this app's rows may not reach a model: the probe reads structure only,
 //                               and no failure message carries page text
 //   WICKED_DEMO_STORYLINE       (record) the approved snapshot dir: storyline.json + chapters.json
@@ -109,7 +110,9 @@ export function readEnv(env = process.env) {
   let target;
   try { target = JSON.parse(env.WICKED_DEMO_TARGET || '{"kind":"loopback_app"}'); } catch { throw new Error("WICKED_DEMO_TARGET is not JSON"); }
   const policy = demoPolicy({ appOrigin: env.WICKED_DEMO_APP_ORIGIN, launchPath: env.WICKED_DEMO_LAUNCH_PATH, target });
-  return { root, policy, liveDataToModels: env.WICKED_DEMO_LIVE_DATA_TO_MODELS !== "0", jail: env.WICKED_DEMO_JAIL || null };
+  // Crew's own pages are never model-visible, whatever the privacy value says (a dropped or odd value must not open them).
+  const liveDataToModels = env.WICKED_DEMO_LIVE_DATA_TO_MODELS !== "0" && policy.target.studio !== true;
+  return { root, policy, liveDataToModels, jail: env.WICKED_DEMO_JAIL || null };
 }
 
 /** One GET of the exact launch URL, following no redirect: `null` when it answered 2xx, else why not. */
@@ -322,7 +325,7 @@ export async function runRecord(env = process.env) {
     const probe = readJson(path.join(cfg.root, "probe", "result.json"));
     // A crew app is recorded in its own frame only, so each of its targets is `in: "content"` (§13 A1.2).
     checked = parseStoryline(storyText, chaptersText, {
-      appOrigin: cfg.policy.appOrigin, launchPath: cfg.policy.launchUrl, contentOnly: cfg.policy.target.kind === "crew_app",
+      appOrigin: cfg.policy.appOrigin, launchPath: cfg.policy.target.studio === true ? "/" : cfg.policy.launchUrl, contentOnly: cfg.policy.target.kind === "crew_app",
       noFrame: probe?.overall === "PASS" && probe.recorded_view === "page" && probe.frames === 0,
     });
   } catch (e) {

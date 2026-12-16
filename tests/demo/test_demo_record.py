@@ -129,6 +129,83 @@ def test_the_request_policy_reads_only_and_keeps_the_app_frame_in_the_app():
 
 
 @needs_node
+def test_a_studio_target_gets_the_event_stream_and_nothing_that_writes():
+    """crew#2224 / c-demo-fix: Studio's own pages need /ws to render; the flag opens that socket only."""
+    got = json.loads(_node(
+        "import { demoPolicy, decide, wsAllowed } from './readonly.mjs';"
+        "const O = 'http://127.0.0.1:7721';"
+        "const studio = demoPolicy({ appOrigin: O, launchPath: '/jobs', target: { kind: 'loopback_app', studio: true } });"
+        "const plain = demoPolicy({ appOrigin: O, launchPath: '/jobs', target: { kind: 'loopback_app' } });"
+        "const odd = demoPolicy({ appOrigin: O, launchPath: '/jobs', target: { kind: 'loopback_app', studio: 'yes' } });"
+        "const d = (p, m, u, nav = null) => decide(p, { method: m, url: u, nav }).allow;"
+        "let unknown = 'no throw'; try { demoPolicy({ appOrigin: O, launchPath: '/', target: { kind: 'studio' } }); } catch (e) { unknown = 'threw'; }"
+        "console.log(JSON.stringify({"
+        " ws: wsAllowed(studio, 'ws://127.0.0.1:7721/ws'), query: wsAllowed(studio, 'ws://127.0.0.1:7721/ws?x=1'),"
+        " terminals: wsAllowed(studio, 'ws://127.0.0.1:7721/ws/terminals'), other: wsAllowed(studio, 'ws://127.0.0.1:7701/ws'),"
+        " plainWs: wsAllowed(plain, 'ws://127.0.0.1:7721/ws'), oddWs: wsAllowed(odd, 'ws://127.0.0.1:7721/ws'),"
+        " read: d(studio, 'GET', O + '/api/v1/runs'),"
+        " post: d(studio, 'POST', O + '/api/v1/runs'), put: d(studio, 'PUT', O + '/api/v1/docs/x'),"
+        " del: d(studio, 'DELETE', O + '/api/v1/runs/r'), gate: d(studio, 'POST', O + '/api/v1/runs/r/gates/g/answer'),"
+        " query_post: d(studio, 'POST', O + '/api/v1/apps/esc/query'),"
+        " navOther: d(studio, 'GET', O + '/steering', 'app'), plainNavOther: d(plain, 'GET', O + '/steering', 'app'),"
+        " navPost: d(studio, 'POST', O + '/steering', 'app'),"
+        " navApi: d(studio, 'GET', O + '/api/v1/runs', 'app'), navWs: d(studio, 'GET', O + '/ws', 'app'), navEditors: d(studio, 'GET', O + '/api/v1/editors/x/1/entry', 'app'),"
+        " navPage: d(studio, 'GET', O + '/s/run%3Aabc', 'app'), apiRead: d(studio, 'GET', O + '/api/v1/runs'), emptyQuery: wsAllowed(studio, 'ws://127.0.0.1:7721/ws?'),"
+        " base: studio.launchPath, plainBase: plain.launchPath, unknown }));"
+    ))
+    assert got == {
+        "ws": True, "query": False, "terminals": False, "other": False, "plainWs": False, "oddWs": False,
+        "read": True, "post": False, "put": False, "del": False, "gate": False, "query_post": False,
+        # Studio is one client-side app: its navigation base is the origin root (reads only); a plain app stays under its path.
+        "navOther": True, "plainNavOther": False, "navPost": False, "navApi": False, "navWs": False, "navEditors": False, "navPage": True,
+        "apiRead": True, "emptyQuery": False, "base": "/", "plainBase": "/jobs", "unknown": "threw",
+    }
+
+
+@needs_node
+def test_a_studio_document_path_is_judged_after_the_server_would_decode_it():
+    """R-B F1: Fastify decodes `/%61pi/v1/x` to `/api/v1/x`; the guard must see the decoded, dot-resolved path."""
+    got = json.loads(_node(
+        "import { demoPolicy, decide, studioPagePath } from './readonly.mjs';"
+        "const O = 'http://127.0.0.1:7721';"
+        "const studio = demoPolicy({ appOrigin: O, launchPath: '/jobs', target: { kind: 'loopback_app', studio: true } });"
+        "const doc = (p) => decide(studio, { method: 'GET', url: O + p, nav: 'app' }).allow;"
+        "const paths = ['/jobs', '/s/run%3Aabc', '/steering', '/', '/testing/evals', '/projects/p1/team', '/runs/new', '/apps/ticket-board', '/%61pi/v1/runs', '/%6Fauth/cb', '/%2561pi/v1/runs', '/API/v1/runs',"
+        " '/Api/V1/runs', '/jobs/../api/v1/runs', '/%2e%2e/api/v1/runs', '/jobs/%2e%2e/api/v1/runs', '/jobs/..%2fapi/v1/runs',"
+        " '/%77s', '/%45ditors/x', '/./api/v1/runs', '/jobs/%5c..%5capi', '/jobs/%00', '/%zz', '//api/v1/runs', '/healthz', '/interactive/x',"
+        " '/metrics', '/debug', '/docs', '/oauth/callback', '/editors/wicked-apps/1/entry', '/Jobs', '/unknown-page', '/jobs/../metrics'];"
+        "console.log(JSON.stringify(Object.fromEntries(paths.map((p) => [p, doc(p)]))));"
+    ))
+    assert got == {
+        "/jobs": True, "/s/run%3Aabc": True, "/steering": True, "/": True, "/testing/evals": True, "/projects/p1/team": True,
+        "/runs/new": True, "/apps/ticket-board": True,
+        "/%61pi/v1/runs": False, "/%6Fauth/cb": False, "/%2561pi/v1/runs": False, "/API/v1/runs": False,
+        "/Api/V1/runs": False, "/jobs/../api/v1/runs": False, "/%2e%2e/api/v1/runs": False,
+        "/jobs/%2e%2e/api/v1/runs": False, "/jobs/..%2fapi/v1/runs": False, "/%77s": False,
+        "/%45ditors/x": False, "/./api/v1/runs": False, "/jobs/%5c..%5capi": False, "/jobs/%00": False,
+        "/%zz": False, "//api/v1/runs": False, "/healthz": False, "/interactive/x": False,
+        "/metrics": False, "/debug": False, "/docs": False, "/oauth/callback": False, "/editors/wicked-apps/1/entry": False,
+        "/Jobs": False, "/unknown-page": False, "/jobs/../metrics": False,
+    }
+
+
+@needs_node
+def test_a_studio_target_is_never_model_visible_whatever_the_privacy_value_says():
+    env = {"WICKED_DEMO_ROOT": "/tmp/x", "WICKED_DEMO_APP_ORIGIN": "http://127.0.0.1:7721", "WICKED_DEMO_LAUNCH_PATH": "/jobs"}
+    got = json.loads(_node(
+        "import { readEnv } from './demo-record.mjs';"
+        f"const base = {json.dumps(env)};"
+        "const live = (e) => readEnv({ ...base, ...e }).liveDataToModels;"
+        "console.log(JSON.stringify({"
+        " studioDropped: live({ WICKED_DEMO_TARGET: '{\"kind\":\"loopback_app\",\"studio\":true}' }),"
+        " studioOdd: live({ WICKED_DEMO_TARGET: '{\"kind\":\"loopback_app\",\"studio\":true}', WICKED_DEMO_LIVE_DATA_TO_MODELS: '1' }),"
+        " studioZero: live({ WICKED_DEMO_TARGET: '{\"kind\":\"loopback_app\",\"studio\":true}', WICKED_DEMO_LIVE_DATA_TO_MODELS: '0' }),"
+        " plain: live({ WICKED_DEMO_TARGET: '{\"kind\":\"loopback_app\"}' }) }));"
+    ))
+    assert got == {"studioDropped": False, "studioOdd": False, "studioZero": False, "plain": True}
+
+
+@needs_node
 def test_the_policy_refuses_a_non_loopback_origin():
     out = subprocess.run(
         ["node", "--input-type=module", "-e",

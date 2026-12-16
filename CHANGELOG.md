@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Demo video: the engine-run recorder can film Studio's own pages. When crew flags the launch URL as its own origin (`WICKED_DEMO_TARGET` `{"kind":"loopback_app","studio":true}`), the page's WebSocket to exactly `<origin>/ws` is allowed so Studio renders its live views, and its pages are one client-side app so the navigation base is the origin root (reads only) (before, it showed "Lost the connection to the wicked-crew daemon"). A studio target may load as a document only Studio's own page routes (an allowlist of first path segments read off the shipped Studio: `/jobs`, `/sources`, `/workflows`, `/s/<job>`, `/projects/<id>` and so on), judged on the decoded, dot-resolved path (percent-encoded, double-encoded, `..` and upper-case variants are refused), so `/api`, `/metrics`, `/docs` and any route the daemon adds later stay refused until Studio has a page of that name; subresource GETs on the origin (the page's own reads) are allowed. The socket stays read-only (page frames are dropped) and every non-GET request, gate answer and second origin is still refused; an unflagged loopback app is unchanged. (Refs wicked-crew#2224)
+
 ## [12.75.0] — 2026-12-15
 
 Release for wicked-crew 0.28.0 and wicked-core-ts 0.19.0 (team mode on Postgres, seats and governance work). First published as release candidates 12.75.0-rc.1 to rc.3 (npm `next`). This release moves the Claude Code catalog `ref` to `v12.75.0`.

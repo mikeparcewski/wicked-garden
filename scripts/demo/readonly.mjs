@@ -109,19 +109,51 @@ export function sideEffectError(segmentKey, blocked) {
 //     the one POST crew classifies as a named read, the launched app's query (`/api/v1/apps/<id>/query`), which
 //     must not redirect;
 //   - a document's redirect chain is walked and every hop decided before the browser sees the first one;
-//   - a WebSocket is decided BEFORE it connects: on a crew app exactly `/ws` (crew's event stream), else none; the
-//     page's frames are dropped. Web workers are not allowed (their sockets would bypass the socket rule).
+//   - a WebSocket is decided BEFORE it connects: on a crew app, or on crew's own origin when crew flagged it
+//     (`target.studio`: Studio's pages, which need the event stream to render), exactly `/ws`, else none; the page's
+//     frames are dropped. The studio flag opens the socket only: every non-GET request stays refused (some crew GETs do idempotent bookkeeping as the local actor; GETs are allowed). Web workers are not allowed (their sockets would bypass the socket rule).
 // Everything else is aborted and listed; the take fails `side_effect_blocked`. The policy never comes from the
 // storyline: the engine hands in the origin, the launch path and the target crew named at launch.
 
 const POLICY_SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 const MAX_HOPS = 5;
+/**
+ * The first path segments of Studio's own client routes (read off the shipped Studio bundle and checked by loading each
+ * one on a daemon: every one renders a page, any other first segment renders Studio's "Page not found"). A studio target
+ * may load only these as a DOCUMENT; the daemon's own handlers (`/api`, `/ws`, anything else) are never in the list, so a
+ * new daemon route is refused until Studio grows a page of that name and this list is updated.
+ */
+export const STUDIO_PAGE_ROOTS = new Set([
+  "agents", "apps", "build", "everything", "insights", "jobs", "learn", "mcp", "memory", "needs", "plugins", "projects",
+  "repo-detail", "repos", "report", "rules", "runs", "s", "skills", "sources", "steering", "system", "testing", "understand",
+  "watch", "workflows",
+]);
+/**
+ * Whether a studio document path is a Studio page. The server decodes the path before it routes (`/%61pi/v1/x` is
+ * `/api/v1/x`), so the allowlist test runs on the DECODED, dot-resolved, lower-cased path. A path that does not decode,
+ * or that still holds an escape after one decode (double encoding), a backslash or a NUL, is refused outright.
+ * This guards DOCUMENT navigation only: subresource GETs on the origin (the page's own API reads) are allowed.
+ */
+export function studioPagePath(pathname) {
+  let decoded;
+  try { decoded = decodeURIComponent(String(pathname)); } catch { return false; }
+  if (/%[0-9a-f]{2}/i.test(decoded) || /[\\\u0000]/.test(decoded)) return false;
+  const stack = [];
+  for (const seg of decoded.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") { stack.pop(); continue; }
+    stack.push(seg);
+  }
+  // The root, or a first segment Studio has a page for (case-sensitive routes: the lower-cased form must equal the raw one).
+  return stack.length === 0 || (STUDIO_PAGE_ROOTS.has(stack[0].toLowerCase()) && stack[0] === stack[0].toLowerCase());
+}
+
 /** A launch path as the engine hands it: a plain path, optionally with a query. */
 export const LAUNCH_PATH_RE = /^\/[A-Za-z0-9._~%/?&=+-]*$/;
 
 /**
  * A checked policy from the engine's values: `{appOrigin, launchPath, target: {kind: "crew_app", id, queryPath} |
- * {kind: "loopback_app"}}`. `launchUrl` is the exact path (and query) the person launched; `launchPath` is its
+ * {kind: "loopback_app", studio?: true}}`. `launchUrl` is the exact path (and query) the person launched; `launchPath` is its
  * pathname without a trailing slash, the base every navigation must stay under.
  */
 export function demoPolicy({ appOrigin, launchPath, target }) {
@@ -130,7 +162,7 @@ export function demoPolicy({ appOrigin, launchPath, target }) {
   const exact = String(launchPath || "/");
   if (!LAUNCH_PATH_RE.test(exact) || exact.startsWith("//")) throw new Error(`the launch path is not a plain path: ${exact}`);
   const pathname = new URL(exact, origin).pathname;
-  const base = pathname.length > 1 ? pathname.replace(/\/+$/, "") || "/" : "/";
+  let base = pathname.length > 1 ? pathname.replace(/\/+$/, "") || "/" : "/";
   let t = { kind: "loopback_app" };
   if (target && target.kind === "crew_app") {
     const id = String(target.id ?? "");
@@ -138,7 +170,16 @@ export function demoPolicy({ appOrigin, launchPath, target }) {
     const queryPath = `/api/v1/apps/${id}/query`;
     if (target.queryPath !== undefined && target.queryPath !== queryPath) throw new Error(`the query path must be ${queryPath}`);
     t = { kind: "crew_app", id, queryPath };
-  } else if (target && target.kind !== "loopback_app") {
+  } else if (target && target.kind === "loopback_app") {
+    // crew's own origin (Studio's pages), flagged by crew in launch.json (the engine hands it through verbatim).
+    // Only a literal `true` counts: anything else is a plain loopback app, so an old or odd value fails closed.
+    if (target.studio === true) {
+      t = { kind: "loopback_app", studio: true };
+      // Studio is one client-side app: a click moves between its pages without a request, so the frame "leaves" the
+      // launch path. Its pages are all reads (every non-GET request is still refused), so the navigation base is the origin root.
+      base = "/";
+    }
+  } else if (target) {
     throw new Error(`unknown demo target kind: ${target.kind}`);
   }
   return Object.freeze({ appOrigin: origin, launchUrl: exact, launchPath: base, target: Object.freeze(t) });
@@ -166,6 +207,8 @@ export function decide(policy, { method, url, nav = null }) {
   }
   if (u.origin !== policy.appOrigin) return { allow: false, reason: "not the app's origin" };
   if (nav === "app") {
+    // Studio's navigation base is the origin root: a document there is a Studio page, never a daemon handler.
+    if (policy.target.studio === true && !studioPagePath(u.pathname)) return { allow: false, reason: "a daemon endpoint, not a Studio page" };
     if (!underPath(u.pathname, policy.launchPath)) return { allow: false, reason: `the app frame left ${policy.launchPath}` };
     return m === "GET" || m === "HEAD" ? { allow: true, reason: "a page of the app" } : { allow: false, reason: "a form that writes" };
   }
@@ -176,13 +219,17 @@ export function decide(policy, { method, url, nav = null }) {
   return { allow: false, reason: "a write" };
 }
 
-/** Whether a WebSocket may connect: on a crew app exactly the app origin's `/ws`, else never. */
+/**
+ * Whether a WebSocket may connect: exactly the app origin's `/ws` (crew's event stream) on a crew app or on crew's own
+ * origin (Studio's pages, `target.studio`), else never. The socket is read-only either way: page frames are dropped.
+ */
 export function wsAllowed(policy, wsUrl) {
-  if (policy.target.kind !== "crew_app") return false;
+  if (policy.target.kind !== "crew_app" && policy.target.studio !== true) return false;
   try {
     const u = new URL(String(wsUrl));
     const http = u.protocol === "ws:" ? "http:" : u.protocol === "wss:" ? "https:" : null;
-    return http !== null && `${http}//${u.host}` === policy.appOrigin && u.pathname === "/ws" && !u.search;
+    // `/ws?` (an empty query) is not `/ws`: the serialised URL must carry no `?` at all.
+    return http !== null && `${http}//${u.host}` === policy.appOrigin && u.pathname === "/ws" && !u.search && !u.hash && !String(wsUrl).includes("?");
   } catch {
     return false;
   }

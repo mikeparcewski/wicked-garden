@@ -304,5 +304,39 @@ def test_a_websocket_frame_the_page_sends_is_blocked_and_the_servers_push_still_
     assert _WsApp.frames == [], "the app received a frame from the recorder"
 
 
+@needs_node
+@needs_recorder
+def test_the_engine_policy_drops_a_studio_pages_websocket_frames_and_still_receives_the_servers_push(tmp_path):
+    """R-B F6: the whole argument for allowing /ws on a studio target is that the page can only listen."""
+    _WsApp.frames = []
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _WsApp)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    script = (
+        "import { demoPolicy, armPolicy } from './readonly.mjs';"
+        "import { loadChromium } from './_playwright.mjs';"
+        f"const base = {json.dumps(base)};"
+        "const policy = demoPolicy({ appOrigin: base, launchPath: '/', target: { kind: 'loopback_app', studio: true } });"
+        "const browser = await (await loadChromium()).launch();"
+        "const ctx = await browser.newContext({ serviceWorkers: 'block' });"
+        "const { blocked, diagnostics } = await armPolicy(ctx, policy, { navOf: (f) => (f && f.parentFrame() === null ? 'app' : null) });"
+        "const page = await ctx.newPage();"
+        "await page.goto(base + '/');"
+        "await page.getByText('Runs live').waitFor({ timeout: 10000 });"
+        "await page.getByRole('button', { name: 'Launch' }).click();"
+        "await page.waitForTimeout(800);"
+        "console.log(JSON.stringify({ blocked, dropped: diagnostics.ws_frames_dropped, refused: diagnostics.ws_refused }));"
+        "await browser.close();"
+    )
+    try:
+        out = subprocess.run(["node", "--input-type=module", "-e", script], cwd=DEMO, capture_output=True, text=True, timeout=120)
+    finally:
+        server.shutdown()
+    assert out.returncode == 0, out.stderr[-2000:]
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert got["refused"] == [] and got["blocked"] == [] and got["dropped"] >= 1, got
+    assert _WsApp.frames == [], "the server received a frame from a studio page"
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
