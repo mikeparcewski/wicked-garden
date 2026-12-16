@@ -129,6 +129,34 @@ def test_the_request_policy_reads_only_and_keeps_the_app_frame_in_the_app():
 
 
 @needs_node
+def test_a_studio_target_gets_the_event_stream_and_nothing_that_writes():
+    """crew#2224 / c-demo-fix: Studio's own pages need /ws to render; the flag opens that socket only."""
+    got = json.loads(_node(
+        "import { demoPolicy, decide, wsAllowed } from './readonly.mjs';"
+        "const O = 'http://127.0.0.1:7721';"
+        "const studio = demoPolicy({ appOrigin: O, launchPath: '/jobs', target: { kind: 'loopback_app', studio: true } });"
+        "const plain = demoPolicy({ appOrigin: O, launchPath: '/jobs', target: { kind: 'loopback_app' } });"
+        "const odd = demoPolicy({ appOrigin: O, launchPath: '/jobs', target: { kind: 'loopback_app', studio: 'yes' } });"
+        "const d = (p, m, u, nav = null) => decide(p, { method: m, url: u, nav }).allow;"
+        "let unknown = 'no throw'; try { demoPolicy({ appOrigin: O, launchPath: '/', target: { kind: 'studio' } }); } catch (e) { unknown = 'threw'; }"
+        "console.log(JSON.stringify({"
+        " ws: wsAllowed(studio, 'ws://127.0.0.1:7721/ws'), query: wsAllowed(studio, 'ws://127.0.0.1:7721/ws?x=1'),"
+        " terminals: wsAllowed(studio, 'ws://127.0.0.1:7721/ws/terminals'), other: wsAllowed(studio, 'ws://127.0.0.1:7701/ws'),"
+        " plainWs: wsAllowed(plain, 'ws://127.0.0.1:7721/ws'), oddWs: wsAllowed(odd, 'ws://127.0.0.1:7721/ws'),"
+        " read: d(studio, 'GET', O + '/api/v1/runs'),"
+        " post: d(studio, 'POST', O + '/api/v1/runs'), put: d(studio, 'PUT', O + '/api/v1/docs/x'),"
+        " del: d(studio, 'DELETE', O + '/api/v1/runs/r'), gate: d(studio, 'POST', O + '/api/v1/runs/r/gates/g/answer'),"
+        " query_post: d(studio, 'POST', O + '/api/v1/apps/esc/query'),"
+        " navOut: d(studio, 'GET', O + '/settings', 'app'), unknown }));"
+    ))
+    assert got == {
+        "ws": True, "query": False, "terminals": False, "other": False, "plainWs": False, "oddWs": False,
+        "read": True, "post": False, "put": False, "del": False, "gate": False, "query_post": False,
+        "navOut": False, "unknown": "threw",
+    }
+
+
+@needs_node
 def test_the_policy_refuses_a_non_loopback_origin():
     out = subprocess.run(
         ["node", "--input-type=module", "-e",

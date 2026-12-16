@@ -12,7 +12,8 @@
 //   WICKED_DEMO_ROOT            the demo root; probe writes probe/, record writes demo-video/ and review/
 //   WICKED_DEMO_APP_ORIGIN      the app's loopback origin, from the URL the person typed at launch
 //   WICKED_DEMO_LAUNCH_PATH     that URL's path (and query): every navigation the storyline makes stays under it
-//   WICKED_DEMO_TARGET          {"kind":"crew_app","id":"<app>"} or {"kind":"loopback_app"}, decided by crew
+//   WICKED_DEMO_TARGET          {"kind":"crew_app","id":"<app>"}, {"kind":"loopback_app"} or
+//                               {"kind":"loopback_app","studio":true} (crew's own pages), decided by crew
 //   WICKED_DEMO_LIVE_DATA_TO_MODELS  "0" when this app's rows may not reach a model: the probe reads structure only,
 //                               and no failure message carries page text
 //   WICKED_DEMO_STORYLINE       (record) the approved snapshot dir: storyline.json + chapters.json

@@ -109,8 +109,9 @@ export function sideEffectError(segmentKey, blocked) {
 //     the one POST crew classifies as a named read, the launched app's query (`/api/v1/apps/<id>/query`), which
 //     must not redirect;
 //   - a document's redirect chain is walked and every hop decided before the browser sees the first one;
-//   - a WebSocket is decided BEFORE it connects: on a crew app exactly `/ws` (crew's event stream), else none; the
-//     page's frames are dropped. Web workers are not allowed (their sockets would bypass the socket rule).
+//   - a WebSocket is decided BEFORE it connects: on a crew app, or on crew's own origin when crew flagged it
+//     (`target.studio`: Studio's pages, which need the event stream to render), exactly `/ws`, else none; the page's
+//     frames are dropped. The studio flag opens the socket only: every write stays refused. Web workers are not allowed (their sockets would bypass the socket rule).
 // Everything else is aborted and listed; the take fails `side_effect_blocked`. The policy never comes from the
 // storyline: the engine hands in the origin, the launch path and the target crew named at launch.
 
@@ -121,7 +122,7 @@ export const LAUNCH_PATH_RE = /^\/[A-Za-z0-9._~%/?&=+-]*$/;
 
 /**
  * A checked policy from the engine's values: `{appOrigin, launchPath, target: {kind: "crew_app", id, queryPath} |
- * {kind: "loopback_app"}}`. `launchUrl` is the exact path (and query) the person launched; `launchPath` is its
+ * {kind: "loopback_app", studio?: true}}`. `launchUrl` is the exact path (and query) the person launched; `launchPath` is its
  * pathname without a trailing slash, the base every navigation must stay under.
  */
 export function demoPolicy({ appOrigin, launchPath, target }) {
@@ -138,7 +139,11 @@ export function demoPolicy({ appOrigin, launchPath, target }) {
     const queryPath = `/api/v1/apps/${id}/query`;
     if (target.queryPath !== undefined && target.queryPath !== queryPath) throw new Error(`the query path must be ${queryPath}`);
     t = { kind: "crew_app", id, queryPath };
-  } else if (target && target.kind !== "loopback_app") {
+  } else if (target && target.kind === "loopback_app") {
+    // crew's own origin (Studio's pages), flagged by crew in launch.json (the engine hands it through verbatim).
+    // Only a literal `true` counts: anything else is a plain loopback app, so an old or odd value fails closed.
+    if (target.studio === true) t = { kind: "loopback_app", studio: true };
+  } else if (target) {
     throw new Error(`unknown demo target kind: ${target.kind}`);
   }
   return Object.freeze({ appOrigin: origin, launchUrl: exact, launchPath: base, target: Object.freeze(t) });
@@ -176,9 +181,12 @@ export function decide(policy, { method, url, nav = null }) {
   return { allow: false, reason: "a write" };
 }
 
-/** Whether a WebSocket may connect: on a crew app exactly the app origin's `/ws`, else never. */
+/**
+ * Whether a WebSocket may connect: exactly the app origin's `/ws` (crew's event stream) on a crew app or on crew's own
+ * origin (Studio's pages, `target.studio`), else never. The socket is read-only either way: page frames are dropped.
+ */
 export function wsAllowed(policy, wsUrl) {
-  if (policy.target.kind !== "crew_app") return false;
+  if (policy.target.kind !== "crew_app" && policy.target.studio !== true) return false;
   try {
     const u = new URL(String(wsUrl));
     const http = u.protocol === "ws:" ? "http:" : u.protocol === "wss:" ? "https:" : null;
