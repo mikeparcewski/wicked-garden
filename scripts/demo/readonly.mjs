@@ -117,11 +117,20 @@ export function sideEffectError(segmentKey, blocked) {
 
 const POLICY_SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 const MAX_HOPS = 5;
-/** Paths on crew's origin that are daemon handlers, never Studio pages (a studio target may not load them as a DOCUMENT; subresources are not this guard's). */
-const STUDIO_NOT_PAGES = /^\/(?:api|ws|oauth|healthz|editors|interactive)(?:\/|$)/i;
+/**
+ * The first path segments of Studio's own client routes (read off the shipped Studio bundle and checked by loading each
+ * one on a daemon: every one renders a page, any other first segment renders Studio's "Page not found"). A studio target
+ * may load only these as a DOCUMENT; the daemon's own handlers (`/api`, `/ws`, anything else) are never in the list, so a
+ * new daemon route is refused until Studio grows a page of that name and this list is updated.
+ */
+export const STUDIO_PAGE_ROOTS = new Set([
+  "agents", "apps", "build", "everything", "insights", "jobs", "learn", "mcp", "memory", "needs", "plugins", "projects",
+  "repo-detail", "repos", "report", "rules", "runs", "s", "skills", "sources", "steering", "system", "testing", "understand",
+  "watch", "workflows",
+]);
 /**
  * Whether a studio document path is a Studio page. The server decodes the path before it routes (`/%61pi/v1/x` is
- * `/api/v1/x`), so the prefix test runs on the DECODED, dot-resolved, lower-cased path. A path that does not decode,
+ * `/api/v1/x`), so the allowlist test runs on the DECODED, dot-resolved, lower-cased path. A path that does not decode,
  * or that still holds an escape after one decode (double encoding), a backslash or a NUL, is refused outright.
  * This guards DOCUMENT navigation only: subresource GETs on the origin (the page's own API reads) are allowed.
  */
@@ -135,8 +144,8 @@ export function studioPagePath(pathname) {
     if (seg === "..") { stack.pop(); continue; }
     stack.push(seg);
   }
-  const resolved = "/" + stack.join("/").toLowerCase();
-  return !STUDIO_NOT_PAGES.test(resolved);
+  // The root, or a first segment Studio has a page for (case-sensitive routes: the lower-cased form must equal the raw one).
+  return stack.length === 0 || (STUDIO_PAGE_ROOTS.has(stack[0].toLowerCase()) && stack[0] === stack[0].toLowerCase());
 }
 
 /** A launch path as the engine hands it: a plain path, optionally with a query. */

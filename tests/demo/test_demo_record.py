@@ -147,8 +147,8 @@ def test_a_studio_target_gets_the_event_stream_and_nothing_that_writes():
         " post: d(studio, 'POST', O + '/api/v1/runs'), put: d(studio, 'PUT', O + '/api/v1/docs/x'),"
         " del: d(studio, 'DELETE', O + '/api/v1/runs/r'), gate: d(studio, 'POST', O + '/api/v1/runs/r/gates/g/answer'),"
         " query_post: d(studio, 'POST', O + '/api/v1/apps/esc/query'),"
-        " navOther: d(studio, 'GET', O + '/governance/rules', 'app'), plainNavOther: d(plain, 'GET', O + '/governance/rules', 'app'),"
-        " navPost: d(studio, 'POST', O + '/governance/rules', 'app'),"
+        " navOther: d(studio, 'GET', O + '/steering', 'app'), plainNavOther: d(plain, 'GET', O + '/steering', 'app'),"
+        " navPost: d(studio, 'POST', O + '/steering', 'app'),"
         " navApi: d(studio, 'GET', O + '/api/v1/runs', 'app'), navWs: d(studio, 'GET', O + '/ws', 'app'), navEditors: d(studio, 'GET', O + '/api/v1/editors/x/1/entry', 'app'),"
         " navPage: d(studio, 'GET', O + '/s/run%3Aabc', 'app'), apiRead: d(studio, 'GET', O + '/api/v1/runs'), emptyQuery: wsAllowed(studio, 'ws://127.0.0.1:7721/ws?'),"
         " base: studio.launchPath, plainBase: plain.launchPath, unknown }));"
@@ -170,18 +170,22 @@ def test_a_studio_document_path_is_judged_after_the_server_would_decode_it():
         "const O = 'http://127.0.0.1:7721';"
         "const studio = demoPolicy({ appOrigin: O, launchPath: '/jobs', target: { kind: 'loopback_app', studio: true } });"
         "const doc = (p) => decide(studio, { method: 'GET', url: O + p, nav: 'app' }).allow;"
-        "const paths = ['/jobs', '/s/run%3Aabc', '/governance/rules', '/%61pi/v1/runs', '/%6Fauth/cb', '/%2561pi/v1/runs', '/API/v1/runs',"
+        "const paths = ['/jobs', '/s/run%3Aabc', '/steering', '/', '/testing/evals', '/projects/p1/team', '/runs/new', '/apps/ticket-board', '/%61pi/v1/runs', '/%6Fauth/cb', '/%2561pi/v1/runs', '/API/v1/runs',"
         " '/Api/V1/runs', '/jobs/../api/v1/runs', '/%2e%2e/api/v1/runs', '/jobs/%2e%2e/api/v1/runs', '/jobs/..%2fapi/v1/runs',"
-        " '/%77s', '/%45ditors/x', '/./api/v1/runs', '/jobs/%5c..%5capi', '/jobs/%00', '/%zz', '//api/v1/runs', '/healthz', '/interactive/x'];"
+        " '/%77s', '/%45ditors/x', '/./api/v1/runs', '/jobs/%5c..%5capi', '/jobs/%00', '/%zz', '//api/v1/runs', '/healthz', '/interactive/x',"
+        " '/metrics', '/debug', '/docs', '/oauth/callback', '/editors/wicked-apps/1/entry', '/Jobs', '/unknown-page', '/jobs/../metrics'];"
         "console.log(JSON.stringify(Object.fromEntries(paths.map((p) => [p, doc(p)]))));"
     ))
     assert got == {
-        "/jobs": True, "/s/run%3Aabc": True, "/governance/rules": True,
+        "/jobs": True, "/s/run%3Aabc": True, "/steering": True, "/": True, "/testing/evals": True, "/projects/p1/team": True,
+        "/runs/new": True, "/apps/ticket-board": True,
         "/%61pi/v1/runs": False, "/%6Fauth/cb": False, "/%2561pi/v1/runs": False, "/API/v1/runs": False,
         "/Api/V1/runs": False, "/jobs/../api/v1/runs": False, "/%2e%2e/api/v1/runs": False,
         "/jobs/%2e%2e/api/v1/runs": False, "/jobs/..%2fapi/v1/runs": False, "/%77s": False,
         "/%45ditors/x": False, "/./api/v1/runs": False, "/jobs/%5c..%5capi": False, "/jobs/%00": False,
         "/%zz": False, "//api/v1/runs": False, "/healthz": False, "/interactive/x": False,
+        "/metrics": False, "/debug": False, "/docs": False, "/oauth/callback": False, "/editors/wicked-apps/1/entry": False,
+        "/Jobs": False, "/unknown-page": False, "/jobs/../metrics": False,
     }
 
 
