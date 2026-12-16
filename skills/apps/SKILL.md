@@ -159,7 +159,7 @@ tool or an action.
      are allowed);
    - every action is declared, does what its name says, and lands ungranted;
    - nothing outside `apps.json` and `queries/` changed, except `apps.lock.json`, which crew's check
-     writes and commits on the tree you judge (it should pin exactly the queries and actions in the
+     writes (uncommitted, on purpose) in the tree you judge (it should pin exactly the queries and actions in the
      spec); and no value from a data source appears anywhere.
 3. Name the tree you judged on its own line, `TREE: <id>`, with the tree id the check's output gives
    (`apps_check: ok tree=<id>`): its object is not in your checkout, so `git rev-parse HEAD^{tree}` is the run's
