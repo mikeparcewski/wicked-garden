@@ -163,6 +163,29 @@ def test_a_studio_target_gets_the_event_stream_and_nothing_that_writes():
 
 
 @needs_node
+def test_a_studio_document_path_is_judged_after_the_server_would_decode_it():
+    """R-B F1: Fastify decodes `/%61pi/v1/x` to `/api/v1/x`; the guard must see the decoded, dot-resolved path."""
+    got = json.loads(_node(
+        "import { demoPolicy, decide, studioPagePath } from './readonly.mjs';"
+        "const O = 'http://127.0.0.1:7721';"
+        "const studio = demoPolicy({ appOrigin: O, launchPath: '/jobs', target: { kind: 'loopback_app', studio: true } });"
+        "const doc = (p) => decide(studio, { method: 'GET', url: O + p, nav: 'app' }).allow;"
+        "const paths = ['/jobs', '/s/run%3Aabc', '/governance/rules', '/%61pi/v1/runs', '/%6Fauth/cb', '/%2561pi/v1/runs', '/API/v1/runs',"
+        " '/Api/V1/runs', '/jobs/../api/v1/runs', '/%2e%2e/api/v1/runs', '/jobs/%2e%2e/api/v1/runs', '/jobs/..%2fapi/v1/runs',"
+        " '/%77s', '/%45ditors/x', '/./api/v1/runs', '/jobs/%5c..%5capi', '/jobs/%00', '/%zz', '//api/v1/runs', '/healthz', '/interactive/x'];"
+        "console.log(JSON.stringify(Object.fromEntries(paths.map((p) => [p, doc(p)]))));"
+    ))
+    assert got == {
+        "/jobs": True, "/s/run%3Aabc": True, "/governance/rules": True,
+        "/%61pi/v1/runs": False, "/%6Fauth/cb": False, "/%2561pi/v1/runs": False, "/API/v1/runs": False,
+        "/Api/V1/runs": False, "/jobs/../api/v1/runs": False, "/%2e%2e/api/v1/runs": False,
+        "/jobs/%2e%2e/api/v1/runs": False, "/jobs/..%2fapi/v1/runs": False, "/%77s": False,
+        "/%45ditors/x": False, "/./api/v1/runs": False, "/jobs/%5c..%5capi": False, "/jobs/%00": False,
+        "/%zz": False, "//api/v1/runs": False, "/healthz": False, "/interactive/x": False,
+    }
+
+
+@needs_node
 def test_a_studio_target_is_never_model_visible_whatever_the_privacy_value_says():
     env = {"WICKED_DEMO_ROOT": "/tmp/x", "WICKED_DEMO_APP_ORIGIN": "http://127.0.0.1:7721", "WICKED_DEMO_LAUNCH_PATH": "/jobs"}
     got = json.loads(_node(

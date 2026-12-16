@@ -111,14 +111,34 @@ export function sideEffectError(segmentKey, blocked) {
 //   - a document's redirect chain is walked and every hop decided before the browser sees the first one;
 //   - a WebSocket is decided BEFORE it connects: on a crew app, or on crew's own origin when crew flagged it
 //     (`target.studio`: Studio's pages, which need the event stream to render), exactly `/ws`, else none; the page's
-//     frames are dropped. The studio flag opens the socket only: every write stays refused. Web workers are not allowed (their sockets would bypass the socket rule).
+//     frames are dropped. The studio flag opens the socket only: every non-GET request stays refused (some crew GETs do idempotent bookkeeping as the local actor; GETs are allowed). Web workers are not allowed (their sockets would bypass the socket rule).
 // Everything else is aborted and listed; the take fails `side_effect_blocked`. The policy never comes from the
 // storyline: the engine hands in the origin, the launch path and the target crew named at launch.
 
 const POLICY_SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 const MAX_HOPS = 5;
-/** Paths on crew's origin that are daemon handlers, never Studio pages (a studio target may not load them as a document). */
+/** Paths on crew's origin that are daemon handlers, never Studio pages (a studio target may not load them as a DOCUMENT; subresources are not this guard's). */
 const STUDIO_NOT_PAGES = /^\/(?:api|ws|oauth|healthz|editors|interactive)(?:\/|$)/i;
+/**
+ * Whether a studio document path is a Studio page. The server decodes the path before it routes (`/%61pi/v1/x` is
+ * `/api/v1/x`), so the prefix test runs on the DECODED, dot-resolved, lower-cased path. A path that does not decode,
+ * or that still holds an escape after one decode (double encoding), a backslash or a NUL, is refused outright.
+ * This guards DOCUMENT navigation only: subresource GETs on the origin (the page's own API reads) are allowed.
+ */
+export function studioPagePath(pathname) {
+  let decoded;
+  try { decoded = decodeURIComponent(String(pathname)); } catch { return false; }
+  if (/%[0-9a-f]{2}/i.test(decoded) || /[\\\u0000]/.test(decoded)) return false;
+  const stack = [];
+  for (const seg of decoded.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") { stack.pop(); continue; }
+    stack.push(seg);
+  }
+  const resolved = "/" + stack.join("/").toLowerCase();
+  return !STUDIO_NOT_PAGES.test(resolved);
+}
+
 /** A launch path as the engine hands it: a plain path, optionally with a query. */
 export const LAUNCH_PATH_RE = /^\/[A-Za-z0-9._~%/?&=+-]*$/;
 
@@ -147,7 +167,7 @@ export function demoPolicy({ appOrigin, launchPath, target }) {
     if (target.studio === true) {
       t = { kind: "loopback_app", studio: true };
       // Studio is one client-side app: a click moves between its pages without a request, so the frame "leaves" the
-      // launch path. Its pages are all reads (every write is still refused), so the navigation base is the origin root.
+      // launch path. Its pages are all reads (every non-GET request is still refused), so the navigation base is the origin root.
       base = "/";
     }
   } else if (target) {
@@ -179,7 +199,7 @@ export function decide(policy, { method, url, nav = null }) {
   if (u.origin !== policy.appOrigin) return { allow: false, reason: "not the app's origin" };
   if (nav === "app") {
     // Studio's navigation base is the origin root: a document there is a Studio page, never a daemon handler.
-    if (policy.target.studio === true && STUDIO_NOT_PAGES.test(u.pathname)) return { allow: false, reason: "a daemon endpoint, not a Studio page" };
+    if (policy.target.studio === true && !studioPagePath(u.pathname)) return { allow: false, reason: "a daemon endpoint, not a Studio page" };
     if (!underPath(u.pathname, policy.launchPath)) return { allow: false, reason: `the app frame left ${policy.launchPath}` };
     return m === "GET" || m === "HEAD" ? { allow: true, reason: "a page of the app" } : { allow: false, reason: "a form that writes" };
   }
