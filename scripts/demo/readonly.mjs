@@ -117,6 +117,8 @@ export function sideEffectError(segmentKey, blocked) {
 
 const POLICY_SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 const MAX_HOPS = 5;
+/** Paths on crew's origin that are daemon handlers, never Studio pages (a studio target may not load them as a document). */
+const STUDIO_NOT_PAGES = /^\/(?:api|ws|oauth|healthz|editors|interactive)(?:\/|$)/i;
 /** A launch path as the engine hands it: a plain path, optionally with a query. */
 export const LAUNCH_PATH_RE = /^\/[A-Za-z0-9._~%/?&=+-]*$/;
 
@@ -176,6 +178,8 @@ export function decide(policy, { method, url, nav = null }) {
   }
   if (u.origin !== policy.appOrigin) return { allow: false, reason: "not the app's origin" };
   if (nav === "app") {
+    // Studio's navigation base is the origin root: a document there is a Studio page, never a daemon handler.
+    if (policy.target.studio === true && STUDIO_NOT_PAGES.test(u.pathname)) return { allow: false, reason: "a daemon endpoint, not a Studio page" };
     if (!underPath(u.pathname, policy.launchPath)) return { allow: false, reason: `the app frame left ${policy.launchPath}` };
     return m === "GET" || m === "HEAD" ? { allow: true, reason: "a page of the app" } : { allow: false, reason: "a form that writes" };
   }
@@ -195,7 +199,8 @@ export function wsAllowed(policy, wsUrl) {
   try {
     const u = new URL(String(wsUrl));
     const http = u.protocol === "ws:" ? "http:" : u.protocol === "wss:" ? "https:" : null;
-    return http !== null && `${http}//${u.host}` === policy.appOrigin && u.pathname === "/ws" && !u.search;
+    // `/ws?` (an empty query) is not `/ws`: the serialised URL must carry no `?` at all.
+    return http !== null && `${http}//${u.host}` === policy.appOrigin && u.pathname === "/ws" && !u.search && !u.hash && !String(wsUrl).includes("?");
   } catch {
     return false;
   }

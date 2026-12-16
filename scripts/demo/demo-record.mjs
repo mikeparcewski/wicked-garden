@@ -110,7 +110,9 @@ export function readEnv(env = process.env) {
   let target;
   try { target = JSON.parse(env.WICKED_DEMO_TARGET || '{"kind":"loopback_app"}'); } catch { throw new Error("WICKED_DEMO_TARGET is not JSON"); }
   const policy = demoPolicy({ appOrigin: env.WICKED_DEMO_APP_ORIGIN, launchPath: env.WICKED_DEMO_LAUNCH_PATH, target });
-  return { root, policy, liveDataToModels: env.WICKED_DEMO_LIVE_DATA_TO_MODELS !== "0", jail: env.WICKED_DEMO_JAIL || null };
+  // Crew's own pages are never model-visible, whatever the privacy value says (a dropped or odd value must not open them).
+  const liveDataToModels = env.WICKED_DEMO_LIVE_DATA_TO_MODELS !== "0" && policy.target.studio !== true;
+  return { root, policy, liveDataToModels, jail: env.WICKED_DEMO_JAIL || null };
 }
 
 /** One GET of the exact launch URL, following no redirect: `null` when it answered 2xx, else why not. */

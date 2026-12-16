@@ -148,14 +148,34 @@ def test_a_studio_target_gets_the_event_stream_and_nothing_that_writes():
         " del: d(studio, 'DELETE', O + '/api/v1/runs/r'), gate: d(studio, 'POST', O + '/api/v1/runs/r/gates/g/answer'),"
         " query_post: d(studio, 'POST', O + '/api/v1/apps/esc/query'),"
         " navOther: d(studio, 'GET', O + '/governance/rules', 'app'), plainNavOther: d(plain, 'GET', O + '/governance/rules', 'app'),"
-        " navPost: d(studio, 'POST', O + '/governance/rules', 'app'), base: studio.launchPath, plainBase: plain.launchPath, unknown }));"
+        " navPost: d(studio, 'POST', O + '/governance/rules', 'app'),"
+        " navApi: d(studio, 'GET', O + '/api/v1/runs', 'app'), navWs: d(studio, 'GET', O + '/ws', 'app'), navEditors: d(studio, 'GET', O + '/api/v1/editors/x/1/entry', 'app'),"
+        " navPage: d(studio, 'GET', O + '/s/run%3Aabc', 'app'), apiRead: d(studio, 'GET', O + '/api/v1/runs'), emptyQuery: wsAllowed(studio, 'ws://127.0.0.1:7721/ws?'),"
+        " base: studio.launchPath, plainBase: plain.launchPath, unknown }));"
     ))
     assert got == {
         "ws": True, "query": False, "terminals": False, "other": False, "plainWs": False, "oddWs": False,
         "read": True, "post": False, "put": False, "del": False, "gate": False, "query_post": False,
         # Studio is one client-side app: its navigation base is the origin root (reads only); a plain app stays under its path.
-        "navOther": True, "plainNavOther": False, "navPost": False, "base": "/", "plainBase": "/jobs", "unknown": "threw",
+        "navOther": True, "plainNavOther": False, "navPost": False, "navApi": False, "navWs": False, "navEditors": False, "navPage": True,
+        "apiRead": True, "emptyQuery": False, "base": "/", "plainBase": "/jobs", "unknown": "threw",
     }
+
+
+@needs_node
+def test_a_studio_target_is_never_model_visible_whatever_the_privacy_value_says():
+    env = {"WICKED_DEMO_ROOT": "/tmp/x", "WICKED_DEMO_APP_ORIGIN": "http://127.0.0.1:7721", "WICKED_DEMO_LAUNCH_PATH": "/jobs"}
+    got = json.loads(_node(
+        "import { readEnv } from './demo-record.mjs';"
+        f"const base = {json.dumps(env)};"
+        "const live = (e) => readEnv({ ...base, ...e }).liveDataToModels;"
+        "console.log(JSON.stringify({"
+        " studioDropped: live({ WICKED_DEMO_TARGET: '{\"kind\":\"loopback_app\",\"studio\":true}' }),"
+        " studioOdd: live({ WICKED_DEMO_TARGET: '{\"kind\":\"loopback_app\",\"studio\":true}', WICKED_DEMO_LIVE_DATA_TO_MODELS: '1' }),"
+        " studioZero: live({ WICKED_DEMO_TARGET: '{\"kind\":\"loopback_app\",\"studio\":true}', WICKED_DEMO_LIVE_DATA_TO_MODELS: '0' }),"
+        " plain: live({ WICKED_DEMO_TARGET: '{\"kind\":\"loopback_app\"}' }) }));"
+    ))
+    assert got == {"studioDropped": False, "studioOdd": False, "studioZero": False, "plain": True}
 
 
 @needs_node

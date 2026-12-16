@@ -57,7 +57,7 @@ field.
 
 | Step | Fields |
 |---|---|
-| `go` | `path`: a path starting with `/`, under the app's launch path (letters, digits and `._~%/?&=+-`) |
+| `go` | `path`: a path starting with `/`, under the app's launch path (letters, digits and `._~%/?&=+-`); on crew's own pages (a Studio target) any Studio page, never `/api`, `/ws`, `/oauth`, `/healthz`, `/editors` or `/interactive` |
 | `caption` | `kicker`, `title`, `body?`, `readMs?` |
 | `point` / `unpoint` | `target`, `label` / `{}` |
 | `click` | `target` |
