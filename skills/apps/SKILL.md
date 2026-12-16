@@ -146,9 +146,12 @@ code. A later turn fixes exactly that.
 You judge a turn another seat built. You change no file, you need no source tool, and you never call a write
 tool or an action.
 
-1. Read the diff from the run's base to the tree you are on, the whole `apps.json`, every file under
-   `queries/`, `apps.lock.json` at that tree, the check's output and its fixture contact sheet (the pages
-   rendered on generated rows at 1440 and 390 wide).
+1. Read the checked files in your worktree: the whole `apps.json`, every file under `queries/`, `apps.lock.json`,
+   and the diff from the run's base (`git status --short` and `git diff HEAD`; HEAD is the run's base). crew's check puts the files it
+   checked there and leaves them uncommitted on purpose: the engine takes the tree from the files, so never
+   judge HEAD's tree. Read the check's output too. It renders no page, so there is no contact sheet: judge a
+   default, a filter, a KPI or a chart from the spec and the query text, and never fail a change only because a
+   render is not here (rendering is the publish check's job).
 2. Judge these four things:
    - the change does what the message asked, and nothing it did not ask;
    - every query is a read the person would expect, on the tables and columns the message is about, with
@@ -156,10 +159,11 @@ tool or an action.
      are allowed);
    - every action is declared, does what its name says, and lands ungranted;
    - nothing outside `apps.json` and `queries/` changed, except `apps.lock.json`, which crew's check
-     writes and commits on the tree you judge (it should pin exactly the queries and actions in the
+     writes (uncommitted, on purpose) in the tree you judge (it should pin exactly the queries and actions in the
      spec); and no value from a data source appears anywhere.
-3. Name the tree you judged on its own line, `TREE: <id>`, using `git rev-parse HEAD^{tree}` or the tree id
-   the task gives. Then end with the verdict line your task's contract asks for. A finding cites the file and
+3. Name the tree you judged on its own line, `TREE: <id>`, with the tree id the check's output gives
+   (`apps_check: ok tree=<id>`): its object is not in your checkout, so `git rev-parse HEAD^{tree}` is the run's
+   base, not this tree. Then end with the verdict line your task's contract asks for. A finding cites the file and
    the id.
 
 ## QE (the `apps-publish` qe step)
@@ -170,6 +174,10 @@ your own, and you never call a write tool or an action.
 
 1. Read the publish check's evidence: its report, the before and after renders of every page with every
    filter changed, and the generated card of every action.
+   Copy the whole evidence directory the check names (`.wicked/publish-check/<digest>/`, with `out/shot-*.png`)
+   into your QE evidence dir with `cp -R`, not only the report and the manifest: the isolated reviewer reads only
+   that dir, and a screenshot your notes cite that it cannot open makes the review inconclusive. On a redo the
+   evidence dir is emptied first, so copy it again.
 2. Accept only when every one of these holds:
    - every page renders at both widths with no runtime error;
    - every filter changes what it should;
