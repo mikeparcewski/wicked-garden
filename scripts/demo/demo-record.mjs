@@ -323,7 +323,7 @@ export async function runRecord(env = process.env) {
     const probe = readJson(path.join(cfg.root, "probe", "result.json"));
     // A crew app is recorded in its own frame only, so each of its targets is `in: "content"` (§13 A1.2).
     checked = parseStoryline(storyText, chaptersText, {
-      appOrigin: cfg.policy.appOrigin, launchPath: cfg.policy.launchUrl, contentOnly: cfg.policy.target.kind === "crew_app",
+      appOrigin: cfg.policy.appOrigin, launchPath: cfg.policy.target.studio === true ? "/" : cfg.policy.launchUrl, contentOnly: cfg.policy.target.kind === "crew_app",
       noFrame: probe?.overall === "PASS" && probe.recorded_view === "page" && probe.frames === 0,
     });
   } catch (e) {

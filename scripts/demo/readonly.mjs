@@ -131,7 +131,7 @@ export function demoPolicy({ appOrigin, launchPath, target }) {
   const exact = String(launchPath || "/");
   if (!LAUNCH_PATH_RE.test(exact) || exact.startsWith("//")) throw new Error(`the launch path is not a plain path: ${exact}`);
   const pathname = new URL(exact, origin).pathname;
-  const base = pathname.length > 1 ? pathname.replace(/\/+$/, "") || "/" : "/";
+  let base = pathname.length > 1 ? pathname.replace(/\/+$/, "") || "/" : "/";
   let t = { kind: "loopback_app" };
   if (target && target.kind === "crew_app") {
     const id = String(target.id ?? "");
@@ -142,7 +142,12 @@ export function demoPolicy({ appOrigin, launchPath, target }) {
   } else if (target && target.kind === "loopback_app") {
     // crew's own origin (Studio's pages), flagged by crew in launch.json (the engine hands it through verbatim).
     // Only a literal `true` counts: anything else is a plain loopback app, so an old or odd value fails closed.
-    if (target.studio === true) t = { kind: "loopback_app", studio: true };
+    if (target.studio === true) {
+      t = { kind: "loopback_app", studio: true };
+      // Studio is one client-side app: a click moves between its pages without a request, so the frame "leaves" the
+      // launch path. Its pages are all reads (every write is still refused), so the navigation base is the origin root.
+      base = "/";
+    }
   } else if (target) {
     throw new Error(`unknown demo target kind: ${target.kind}`);
   }

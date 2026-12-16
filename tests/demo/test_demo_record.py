@@ -147,12 +147,14 @@ def test_a_studio_target_gets_the_event_stream_and_nothing_that_writes():
         " post: d(studio, 'POST', O + '/api/v1/runs'), put: d(studio, 'PUT', O + '/api/v1/docs/x'),"
         " del: d(studio, 'DELETE', O + '/api/v1/runs/r'), gate: d(studio, 'POST', O + '/api/v1/runs/r/gates/g/answer'),"
         " query_post: d(studio, 'POST', O + '/api/v1/apps/esc/query'),"
-        " navOut: d(studio, 'GET', O + '/settings', 'app'), unknown }));"
+        " navOther: d(studio, 'GET', O + '/governance/rules', 'app'), plainNavOther: d(plain, 'GET', O + '/governance/rules', 'app'),"
+        " navPost: d(studio, 'POST', O + '/governance/rules', 'app'), base: studio.launchPath, plainBase: plain.launchPath, unknown }));"
     ))
     assert got == {
         "ws": True, "query": False, "terminals": False, "other": False, "plainWs": False, "oddWs": False,
         "read": True, "post": False, "put": False, "del": False, "gate": False, "query_post": False,
-        "navOut": False, "unknown": "threw",
+        # Studio is one client-side app: its navigation base is the origin root (reads only); a plain app stays under its path.
+        "navOther": True, "plainNavOther": False, "navPost": False, "base": "/", "plainBase": "/jobs", "unknown": "threw",
     }
 
 
