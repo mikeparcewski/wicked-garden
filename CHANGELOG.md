@@ -2,9 +2,18 @@
 
 ## [Unreleased]
 
+## [12.75.1] — 2026-12-17
+
+Patch release on 12.75.0 for wicked-crew 0.28.1 and wicked-core-ts 0.19.1. First change since 12.75.0: the demo recorder may film Studio's own pages (garden#1724) and the apps skill's review and QE steps ask only for what crew produces (garden#1725). This release moves the Claude Code catalog `ref` to `v12.75.1`.
+
+
 ### Changed
 
 - Demo video: the engine-run recorder can film Studio's own pages. When crew flags the launch URL as its own origin (`WICKED_DEMO_TARGET` `{"kind":"loopback_app","studio":true}`), the page's WebSocket to exactly `<origin>/ws` is allowed so Studio renders its live views, and its pages are one client-side app so the navigation base is the origin root (reads only) (before, it showed "Lost the connection to the wicked-crew daemon"). A studio target may load as a document only Studio's own page routes (an allowlist of first path segments read off the shipped Studio: `/jobs`, `/sources`, `/workflows`, `/s/<job>`, `/projects/<id>` and so on), judged on the decoded, dot-resolved path (percent-encoded, double-encoded, `..` and upper-case variants are refused), so `/api`, `/metrics`, `/docs` and any route the daemon adds later stay refused until Studio has a page of that name; subresource GETs on the origin (the page's own reads) are allowed. The socket stays read-only (page frames are dropped) and every non-GET request, gate answer and second origin is still refused; an unflagged loopback app is unchanged. (Refs wicked-crew#2224)
+
+### Fixed
+
+- The apps skill's review step no longer asks for a fixture contact sheet crew's turn check never renders, and tells the reviewer to judge the checked files in its worktree and name the tree the check's output gives (not `HEAD^{tree}`); its QE step copies the whole publish evidence directory, screenshots included, into the QE evidence dir. (Refs wicked-crew#2236, wicked-crew#2237)
 
 ## [12.75.0] — 2026-12-15
 
