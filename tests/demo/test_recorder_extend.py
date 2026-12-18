@@ -194,3 +194,73 @@ console.log(JSON.stringify({{ frozen: Object.isFrozen(policy), fn: typeof policy
         shutil.rmtree(root, ignore_errors=True)
     assert got == {"frozen": True, "fn": "function", "name": "people.csv", "bytes": 8, "unlisted": "fixture_unlisted",
                    "gate": True, "distinct": True, "plainNoFixtureOf": True, "plainFrozen": True, "targetFrozen": True}
+
+
+@needs_node
+def test_every_proxied_write_waits_past_playwrights_30s_default_for_a_seat_call():
+    """garden#1735: route.fetch defaults to 30 s and a source Ask / chat message is a synchronous seat call (35 s measured), so
+    the take failed with the write row status null. A 35 s stub is too slow for CI: the real armPolicy route handler runs
+    against a fake route whose fetch records its options, and the timeout must be set and longer than the seat call."""
+    from tests.demo.test_scratch_write_path import FAKE
+    got = _scratch_node(FAKE + """
+const { srv, origin } = await daemon('good');
+const p = policyFor(origin);
+const ctx = fakeContext();
+await armPolicy(ctx, p);
+const out = {};
+for (const path of ['/api/v1/sources/s/ask', '/api/v1/chats/c1/messages', '/api/v1/sources/s/query']) {
+  const r = fakeRoute('POST', origin + path);
+  await ctx.routes[0](r);
+  out[path] = { call: r.calls[0], timeout: r.fetches[0]?.timeout };
+}
+console.log(JSON.stringify(out));
+srv.close();
+""")
+    assert len(got) == 3
+    for path, v in got.items():
+        assert v["call"] == "fulfill", path
+        assert isinstance(v["timeout"], int) and v["timeout"] >= 120_000, (path, v)
+
+
+@needs_node
+def test_runprobe_carries_a_scratch_target_from_the_env_to_the_first_attest():
+    """garden#1733 review follow-up (a): the whole env -> policy -> guard path through the real runProbe entry, no browser
+    needed to see it. A daemon that answers the launch URL but cannot attest ends the probe at `scratch_not_attested`
+    (or at `recorder_deps_missing` on a host with no Chromium); never at `engine_refused` (the #1730 defect)."""
+    root = Path(tempfile.mkdtemp())
+    try:
+        (root / "fixtures").mkdir()
+        got = _scratch_node(f"""
+import {{ runProbe }} from './demo-record.mjs';
+import fs from 'node:fs';
+const srv = http.createServer((req, res) => {{ res.setHeader('content-type', 'application/json'); res.end(req.url.startsWith('/api/v1/scratch/attest') ? '{{}}' : '<html></html>'); }});
+await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+const origin = `http://127.0.0.1:${{srv.address().port}}`;
+const target = {{ kind: 'loopback_app', studio: true, scratch: {{ id: ID, pub: pubOf(kp), consent: {{ actor: 'p', at: '2026-12-18T00:00:00Z', repos: [], fixtures: [] }} }} }};
+const root = {json.dumps(str(root))};
+const v = await runProbe({{ WICKED_DEMO_ROOT: root, WICKED_DEMO_JAIL: 'test', WICKED_DEMO_APP_ORIGIN: origin, WICKED_DEMO_LAUNCH_PATH: '/repos', WICKED_DEMO_TARGET: JSON.stringify(target) }});
+const onDisk = JSON.parse(fs.readFileSync(root + '/probe/result.json', 'utf8'));
+console.log(JSON.stringify({{ overall: v.overall, cause: v.cause, disk: onDisk.cause }}));
+srv.close();
+""")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    assert got["overall"] == "INCONCLUSIVE"
+    assert got["cause"] in ("scratch_not_attested", "recorder_deps_missing"), got
+    assert got["disk"] == got["cause"]
+
+
+@needs_node
+def test_the_scratch_and_consent_objects_of_the_policy_are_frozen_all_the_way_down():
+    """garden#1733 review follow-up (b): the gate is the policy's one mutable part."""
+    got = _scratch_node("""
+const p = demoPolicy({ appOrigin: 'http://127.0.0.1:9300', launchPath: '/repos', target: { kind: 'loopback_app', studio: true, scratch: { id: ID, pub: pubOf(kp),
+  consent: { actor: 'p', at: '2026-12-18T00:00:00Z', repos: ['r'], fixtures: [{ name: 'a.csv', sha256: 'ab'.repeat(32), bytes: 3 }] } } } });
+const s = p.target.scratch, c = s.consent;
+const tryWrite = (f) => { try { f(); return false; } catch { return true; } };
+console.log(JSON.stringify({ frozen: [Object.isFrozen(s), Object.isFrozen(c), Object.isFrozen(c.repos), Object.isFrozen(c.fixtures), c.fixtures.length > 0 && Object.isFrozen(c.fixtures[0])],
+  edits: [tryWrite(() => { 'use strict'; s.id = 'x'; }), tryWrite(() => { c.actor = 'x'; }), tryWrite(() => { c.repos.push('y'); }), tryWrite(() => { c.fixtures[0].name = 'z'; })], gateMutable: (() => { p.gate.consented = true; return p.gate.consented; })() }));
+""")
+    assert got["frozen"] == [True] * 5
+    assert got["edits"] == [True] * 4
+    assert got["gateMutable"] is True

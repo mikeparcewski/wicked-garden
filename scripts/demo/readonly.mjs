@@ -121,6 +121,9 @@ export function sideEffectError(segmentKey, blocked) {
 
 const POLICY_SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 const MAX_HOPS = 5;
+// route.fetch has Playwright's default 30 s timeout. A write the recorder proxies can be a synchronous seat or build
+// call (a source Ask, a chat message, a produce) that takes longer than that, so the fetch waits up to two minutes.
+export const ROUTE_FETCH_TIMEOUT_MS = 120_000;
 /**
  * The first path segments of Studio's own client routes (read off the shipped Studio bundle and checked by loading each
  * one on a daemon: every one renders a page, any other first segment renders Studio's "Page not found"). A studio target
@@ -322,7 +325,9 @@ export function demoPolicy({ appOrigin, launchPath, target }) {
         const c = sc.consent;
         const consent = c && typeof c === "object" && typeof c.actor === "string" && typeof c.at === "string" && Array.isArray(c.repos)
           ? { actor: c.actor.slice(0, 200), at: c.at.slice(0, 40), repos: c.repos.filter((x) => typeof x === "string").slice(0, 5).map((x) => x.slice(0, 512)), fixtures: checkedFixtures(c.fixtures) } : null;
-        t = { kind: "loopback_app", studio: true, scratch: { id: String(sc.id), pub: String(sc.pub), consent } };
+        // Frozen all the way down (the gate is the policy's one mutable part): nothing edits the consent after the check.
+        if (consent) { Object.freeze(consent.repos); consent.fixtures.forEach((f) => Object.freeze(f)); Object.freeze(consent.fixtures); Object.freeze(consent); }
+        t = { kind: "loopback_app", studio: true, scratch: Object.freeze({ id: String(sc.id), pub: String(sc.pub), consent }) };
       }
       // Studio is one client-side app: a click moves between its pages without a request, so the frame "leaves" the
       // launch path. Its pages are all reads (every non-GET request is still refused), so the navigation base is the origin root.
@@ -454,7 +459,7 @@ export async function armPolicy(context, policy, { navOf = () => "app", onBlocke
       let url = req.url();
       for (let hop = 0; ; hop++) {
         const nonce = row !== null ? crypto.randomBytes(16).toString("hex") : null;
-        const r = await route.fetch({ url, maxRedirects: 0, ...(nonce !== null ? { headers: { ...req.headers(), "x-wicked-scratch-nonce": nonce } } : {}) });
+        const r = await route.fetch({ url, maxRedirects: 0, timeout: ROUTE_FETCH_TIMEOUT_MS, ...(nonce !== null ? { headers: { ...req.headers(), "x-wicked-scratch-nonce": nonce } } : {}) });
         const status = r.status();
         if (row !== null) {
           row.status = status;
