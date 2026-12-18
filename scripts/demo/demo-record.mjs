@@ -110,10 +110,14 @@ export function readEnv(env = process.env) {
   if (!root || !path.isAbsolute(root)) throw new Error("WICKED_DEMO_ROOT must be an absolute directory");
   let target;
   try { target = JSON.parse(env.WICKED_DEMO_TARGET || '{"kind":"loopback_app"}'); } catch { throw new Error("WICKED_DEMO_TARGET is not JSON"); }
-  const policy = demoPolicy({ appOrigin: env.WICKED_DEMO_APP_ORIGIN, launchPath: env.WICKED_DEMO_LAUNCH_PATH, target });
+  const base = demoPolicy({ appOrigin: env.WICKED_DEMO_APP_ORIGIN, launchPath: env.WICKED_DEMO_LAUNCH_PATH, target });
+  // demoPolicy returns a frozen object: a scratch target gets a new frozen copy that adds fixtureOf (the shallow copy
+  // keeps the one shared mutable `gate`), never an assignment on the frozen original (strict mode throws).
+  const policy = base.target.scratch
+    ? Object.freeze({ ...base, fixtureOf: (name) => readFixture(root, base.target.scratch.consent?.fixtures, name) })
+    : base;
   // Crew's own pages are never model-visible, whatever the privacy value says (a dropped or odd value must not open them).
   const liveDataToModels = env.WICKED_DEMO_LIVE_DATA_TO_MODELS !== "0" && policy.target.studio !== true;
-  if (policy.target.scratch) policy.fixtureOf = (name) => readFixture(root, policy.target.scratch.consent?.fixtures, name);
   return { root, policy, liveDataToModels, jail: env.WICKED_DEMO_JAIL || null };
 }
 

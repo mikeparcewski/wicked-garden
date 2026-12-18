@@ -163,3 +163,34 @@ def test_the_routes_digest_in_the_generated_list_is_the_digest_of_its_entries():
     digest = hashlib.sha256("\n".join(f"{m} {r.replace(chr(92) + '/', '/')}" for m, r in entries).encode()).hexdigest()
     assert digest == pinned
     assert pinned == "5a26c3a4e99e8a32caaa14c53503d2a2bb1656438807d52dec8b822a6be6ea3f"
+
+
+@needs_node
+def test_a_scratch_target_reads_env_into_a_frozen_policy_that_carries_fixtureof():
+    """garden#1730 regression: readEnv assigned `policy.fixtureOf` on demoPolicy's frozen object, so every scratch take died
+    at the probe ("object is not extensible"). The real demoPolicy and readEnv, a real fixture file, no stubs."""
+    root = Path(tempfile.mkdtemp())
+    try:
+        (root / "fixtures").mkdir()
+        data = b"a,b\n1,2\n"
+        (root / "fixtures" / "people.csv").write_bytes(data)
+        sha = hashlib.sha256(data).hexdigest()
+        got = (_scratch_node(f"""
+import {{ readEnv }} from './demo-record.mjs';
+const target = {{ kind: 'loopback_app', studio: true, scratch: {{ id: ID, pub: pubOf(kp), consent: {{ actor: 'p', at: '2026-12-18T00:00:00Z', repos: [], fixtures: [{{ name: 'people.csv', sha256: '{sha}', bytes: {len(data)} }}] }} }} }};
+const env = {{ WICKED_DEMO_ROOT: {json.dumps(str(root))}, WICKED_DEMO_APP_ORIGIN: 'http://127.0.0.1:9300', WICKED_DEMO_LAUNCH_PATH: '/repos', WICKED_DEMO_TARGET: JSON.stringify(target) }};
+const {{ policy }} = readEnv(env);
+const again = readEnv(env).policy;
+let unlisted = null; try {{ policy.fixtureOf('nope.csv'); }} catch (e) {{ unlisted = e.code; }}
+const f = policy.fixtureOf('people.csv');
+// the shared mutable gate must survive the copy: the gate the stage and attestScratch see is the one on the policy
+policy.gate.consented = true;
+const plain = readEnv({{ ...env, WICKED_DEMO_TARGET: '{{"kind":"loopback_app"}}' }}).policy;
+console.log(JSON.stringify({{ frozen: Object.isFrozen(policy), fn: typeof policy.fixtureOf, name: f.name, bytes: f.buffer.length, unlisted,
+  gate: policy.gate && policy.gate.consented === true, distinct: policy.gate !== again.gate, plainNoFixtureOf: plain.fixtureOf === undefined, plainFrozen: Object.isFrozen(plain),
+  targetFrozen: Object.isFrozen(policy.target) }}));
+"""))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    assert got == {"frozen": True, "fn": "function", "name": "people.csv", "bytes": 8, "unlisted": "fixture_unlisted",
+                   "gate": True, "distinct": True, "plainNoFixtureOf": True, "plainFrozen": True, "targetFrozen": True}
