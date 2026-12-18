@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [12.75.3] — 2026-12-18
+
+### Added
+
+- The governed demo recorder can film a data question and a file upload on a throwaway Studio copy: `POST /sources/<n>/{test,check,ask,query}` are on the scratch write list, a new `attach` storyline step gives the page one crew-approved fixture by name (bytes re-hashed when used), and `in: "content"` is no longer refused for an attested scratch target (its deck or video frame is made by the chapter). A normal Studio target is unchanged. (Refs #1728)
+
 ## [12.75.2] — 2026-12-18
 
 Patch release on 12.75.1 for wicked-crew 0.28.3 and wicked-studio 0.24.1. One change: the governed write path for demo recordings on a throwaway Studio daemon (garden#1728). This release moves the Claude Code catalog `ref` to `v12.75.2`.
