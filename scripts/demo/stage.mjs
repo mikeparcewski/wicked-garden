@@ -24,6 +24,7 @@ import { placeLabel } from "./label-place.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { mimeOf } from "./fixtures.mjs";
 
 // Served from the app's own origin (route interception), so the app iframe is same-origin with the stage.
 const STAGE_PATH = "/__demo_stage__";
@@ -749,6 +750,24 @@ export class Stage {
     await this.stage((s, c) => s.ripple(c.x, c.y), { x, y });
     await locator.first().click(deadline === null ? {} : { timeout: left(deadline, 0) });
     await pause(after, deadline);
+  }
+
+  /**
+   * Click `locator` (it opens a file chooser) and give the page ONE approved fixture, as bytes (never a path): the recorder read
+   * and hashed them against launch.json an instant ago (fixtures.mjs). Only an attested, consented scratch daemon takes a file.
+   */
+  async attach(locator, name, { deadline = null } = {}) {
+    const g = this.policy?.gate;
+    if (!g || g.verified !== true || g.consented !== true || typeof this.policy.fixtureOf !== "function") throw new Error("attach: only a verified, consented scratch recording attaches a file");
+    const fx = this.policy.fixtureOf(name); // throws fixture_unlisted / fixture_changed
+    await this.reveal(locator, { deadline });
+    const { x, y } = await this.moveTo(locator, { deadline });
+    due(deadline);
+    await this.stage((s, c) => s.ripple(c.x, c.y), { x, y });
+    const [chooser] = await Promise.all([this.page.waitForEvent("filechooser", { timeout: deadline === null ? 15000 : left(deadline, 0) }), locator.first().click(deadline === null ? {} : { timeout: left(deadline, 0) })]);
+    await chooser.setFiles({ name: fx.name, mimeType: mimeOf(fx.name), buffer: fx.buffer });
+    (this.diagnostics.attached ??= []).push({ name: fx.name, sha256: fx.sha256, t: this.now() });
+    await pause(900, deadline);
   }
 
   async type(locator, text, { delay = 28 } = {}) {

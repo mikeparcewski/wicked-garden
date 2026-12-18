@@ -36,6 +36,7 @@ import { makeSegmentRecorder, stitchParts, SEGMENT_TRIM_START } from "./record.m
 import { ffprobeOf, videoClock } from "./postprocess.mjs";
 import { fetchVideoPalette } from "./palette.mjs";
 import { probePages } from "./probe.mjs";
+import { readFixture } from "./fixtures.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const FINAL = "demo.mp4";
@@ -112,6 +113,7 @@ export function readEnv(env = process.env) {
   const policy = demoPolicy({ appOrigin: env.WICKED_DEMO_APP_ORIGIN, launchPath: env.WICKED_DEMO_LAUNCH_PATH, target });
   // Crew's own pages are never model-visible, whatever the privacy value says (a dropped or odd value must not open them).
   const liveDataToModels = env.WICKED_DEMO_LIVE_DATA_TO_MODELS !== "0" && policy.target.studio !== true;
+  if (policy.target.scratch) policy.fixtureOf = (name) => readFixture(root, policy.target.scratch.consent?.fixtures, name);
   return { root, policy, liveDataToModels, jail: env.WICKED_DEMO_JAIL || null };
 }
 
@@ -193,6 +195,11 @@ export function takeNotes(tl, offset = 0) {
   };
 }
 
+/** Whether `in: "content"` is refused (the probe saw a page app with no frame). Never for an attested scratch target. */
+export function noFrameOf(probe, policy, attested) {
+  if (policy?.target?.scratch && attested === true) return false;
+  return probe?.overall === "PASS" && probe.recorded_view === "page" && probe.frames === 0;
+}
 /** The scratch receipt from the segments' guard.json files: every write and proof so far (also for a take that failed). */
 export function scratchReceipt(policy, dirs) {
   if (!policy.gate) return {};
@@ -205,6 +212,7 @@ export function scratchReceipt(policy, dirs) {
       attested_at: [...new Set(gs.flatMap((g) => g?.diagnostics?.scratch?.attested_at ?? []))],
     },
     writes, ws_frames_sent: sent,
+    attached: gs.flatMap((g) => g?.diagnostics?.attached ?? []),
   };
 }
 
@@ -340,10 +348,15 @@ export async function runRecord(env = process.env) {
     const chaptersText = read("chapters.json");
     storylineSha = crypto.createHash("sha256").update(storyText).digest("hex");
     const probe = readJson(path.join(cfg.root, "probe", "result.json"));
+    // A scratch daemon's frames (a deck, a video cut) are made BY the chapters, so the probe cannot have seen them: the
+    // "no frame on the launch page" refusal is lifted for such a target, and only once the daemon has proven itself now.
+    const attested = cfg.policy.gate ? (await attestScratch(cfg.policy)).ok === true : false;
     // A crew app is recorded in its own frame only, so each of its targets is `in: "content"` (§13 A1.2).
     checked = parseStoryline(storyText, chaptersText, {
       appOrigin: cfg.policy.appOrigin, launchPath: cfg.policy.target.studio === true ? "/" : cfg.policy.launchUrl, contentOnly: cfg.policy.target.kind === "crew_app",
-      noFrame: probe?.overall === "PASS" && probe.recorded_view === "page" && probe.frames === 0,
+      noFrame: noFrameOf(probe, cfg.policy, attested),
+      scratch: attested && !!cfg.policy.target.scratch,
+      fixtures: (cfg.policy.target.scratch?.consent?.fixtures ?? []).map((x) => x.name),
     });
   } catch (e) {
     return done({ overall: "FAIL", cause: "storyline_refused", reason: said(e), storyline_sha: storylineSha, chapters: [] });
