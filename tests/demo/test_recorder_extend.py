@@ -220,3 +220,32 @@ srv.close();
     for path, v in got.items():
         assert v["call"] == "fulfill", path
         assert isinstance(v["timeout"], int) and v["timeout"] >= 120_000, (path, v)
+
+
+@needs_node
+def test_runprobe_carries_a_scratch_target_from_the_env_to_the_first_attest():
+    """garden#1733 review follow-up (a): the whole env -> policy -> guard path through the real runProbe entry, no browser
+    needed to see it. A daemon that answers the launch URL but cannot attest ends the probe at `scratch_not_attested`
+    (or at `recorder_deps_missing` on a host with no Chromium); never at `engine_refused` (the #1730 defect)."""
+    root = Path(tempfile.mkdtemp())
+    try:
+        (root / "fixtures").mkdir()
+        got = _scratch_node(f"""
+import {{ runProbe }} from './demo-record.mjs';
+import fs from 'node:fs';
+const srv = http.createServer((req, res) => {{ res.setHeader('content-type', 'application/json'); res.end(req.url.startsWith('/api/v1/scratch/attest') ? '{{}}' : '<html></html>'); }});
+await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+const origin = `http://127.0.0.1:${{srv.address().port}}`;
+const target = {{ kind: 'loopback_app', studio: true, scratch: {{ id: ID, pub: pubOf(kp), consent: {{ actor: 'p', at: '2026-12-18T00:00:00Z', repos: [], fixtures: [] }} }} }};
+const root = {json.dumps(str(root))};
+const v = await runProbe({{ WICKED_DEMO_ROOT: root, WICKED_DEMO_JAIL: 'test', WICKED_DEMO_APP_ORIGIN: origin, WICKED_DEMO_LAUNCH_PATH: '/repos', WICKED_DEMO_TARGET: JSON.stringify(target) }});
+const onDisk = JSON.parse(fs.readFileSync(root + '/probe/result.json', 'utf8'));
+console.log(JSON.stringify({{ overall: v.overall, cause: v.cause, disk: onDisk.cause }}));
+srv.close();
+""")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    assert got["overall"] == "INCONCLUSIVE"
+    assert got["cause"] in ("scratch_not_attested", "recorder_deps_missing"), got
+    assert got["disk"] == got["cause"]
+
