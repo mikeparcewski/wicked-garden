@@ -193,6 +193,21 @@ export function takeNotes(tl, offset = 0) {
   };
 }
 
+/** The scratch receipt from the segments' guard.json files: every write and proof so far (also for a take that failed). */
+export function scratchReceipt(policy, dirs) {
+  if (!policy.gate) return {};
+  const gs = dirs.map((d) => readJson(path.join(d, "guard.json")));
+  const writes = gs.flatMap((g) => g?.diagnostics?.writes ?? []);
+  const sent = gs.reduce((n, g) => n + (g?.diagnostics?.ws_frames_sent ?? 0), 0);
+  return {
+    scratch: {
+      id: policy.target.scratch.id, origin: policy.appOrigin, consent: policy.target.scratch.consent,
+      attested_at: [...new Set(gs.flatMap((g) => g?.diagnostics?.scratch?.attested_at ?? []))],
+    },
+    writes, ws_frames_sent: sent,
+  };
+}
+
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
 
 /** `{hide_invalid}` from the segments' guards, when any `hide` selector did not parse. */
@@ -253,7 +268,7 @@ export async function runProbe(env = process.env) {
       policy: cfg.policy, structureOnly: redact,
     });
   } catch (e) {
-    return result(cfg.root, { overall: "INCONCLUSIVE", cause: e?.code === "scratch_not_attested" ? "scratch_not_attested" : "app_unreachable", reason: said(e, redact) });
+    return result(cfg.root, { overall: "INCONCLUSIVE", cause: e?.code === "scratch_not_attested" ? "scratch_not_attested" : "app_unreachable", reason: said(e, redact), ...(cfg.policy.gate ? { writes: e?.writes ?? [] } : {}) });
   }
   // A page that answered an error, left the launch path, or tried a request the policy refuses is not a probe the
   // plan should write from (and the recorder would meet the same).
@@ -369,7 +384,7 @@ export async function runRecord(env = process.env) {
       });
       return done({
         overall: REFUSAL_CAUSES.includes(code) ? "INCONCLUSIVE" : "FAIL", cause: code, reason: `chapter ${seg.key}: ${said(e, redact)}`,
-        storyline_sha: storylineSha, chapters: notes, clock: "take", ...hideInvalidOf(story.segments.map((s) => path.join(segDir, s.key))),
+        storyline_sha: storylineSha, chapters: notes, clock: "take", ...scratchReceipt(cfg.policy, story.segments.map((s) => path.join(segDir, s.key))), ...hideInvalidOf(story.segments.map((s) => path.join(segDir, s.key))),
       });
     }
   }
@@ -405,7 +420,7 @@ export async function runRecord(env = process.env) {
       return { ...c, ...takeNotes(readJson(path.join(segDir, c.key, "timeline.json"))), ...(view ? { view } : {}) };
     });
     return done({ overall: "INCONCLUSIVE", cause: "encoder_failed", reason: said(e), storyline_sha: storylineSha, chapters: notes, clock: "take",
-      ...hideInvalidOf(parts.map((p) => p.dir)) });
+      ...scratchReceipt(cfg.policy, parts.map((p) => p.dir)), ...hideInvalidOf(parts.map((p) => p.dir)) });
   }
 
   // The verdict, from what the files say. (A blocked request already failed its chapter above, in record.mjs; the
@@ -427,15 +442,12 @@ export async function runRecord(env = process.env) {
   };
   // The governed write path's receipt: every write the take made to the scratch daemon (method, path, status; no
   // query, no body) and every proof the daemon gave. `blocked` stays the refusals.
-  const writes = guards.flatMap((g) => g?.diagnostics?.writes ?? []);
-  const scratch = cfg.policy.gate ? {
-    id: cfg.policy.target.scratch.id, origin: cfg.policy.appOrigin, consent: cfg.policy.target.scratch.consent,
-    attested_at: [...new Set(guards.flatMap((g) => g?.diagnostics?.scratch?.attested_at ?? []))],
-  } : null;
+  const receipt = scratchReceipt(cfg.policy, parts.map((p) => p.dir));
+  const writes = receipt.writes ?? [];
   return done({
     overall: problems.length ? "FAIL" : "PASS",
     ...(problems.length ? { cause: "chapter_mismatch", reason: problems.join("; ") } : {}),
-    storyline_sha: storylineSha, read_only: blocked.length === 0 && writes.length === 0, ...(scratch ? { scratch, writes } : {}), blocked: redact ? blocked.map(() => "(redacted)") : blocked,
+    storyline_sha: storylineSha, read_only: blocked.length === 0 && writes.length === 0 && diagnostics.ws_frames_sent === 0, ...(receipt.scratch ? { scratch: receipt.scratch, writes } : {}), blocked: redact ? blocked.map(() => "(redacted)") : blocked,
     // By position, never by title (two chapters may share one).
     chapters: chapters.map((c, i) => ({
       ...c, start: ff.chapters[i]?.start ?? null, end: ff.chapters[i]?.end ?? null, ready_at: clock[i]?.ready_at ?? null, checkpoints: clock[i]?.checkpoints ?? [],

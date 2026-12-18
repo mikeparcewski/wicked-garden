@@ -313,7 +313,9 @@ export function makeSegmentRecorder({
     // video, not the moment a later step happened to throw.
     if (err !== null && policy && stage.firstFailureAt !== null) failedAt = stage.firstFailureAt;
     const writeGuard = (failed) => fs.writeFileSync(path.join(localSegDir(seg.key), "guard.json"), JSON.stringify({
-      take, failed, readOnly: stage.readOnly, writableOrigin: stage.writableOrigin,
+      take, failed,
+      // A scratch take is read-only only if it wrote nothing (no HTTP write, no page frame forwarded).
+      readOnly: policy?.gate ? (stage.diagnostics?.writes?.length ?? 0) === 0 && (stage.diagnostics?.ws_frames_sent ?? 0) === 0 : stage.readOnly, writableOrigin: stage.writableOrigin,
       ...(view !== undefined ? { view } : {}), ...(stage.hideInvalid.length ? { hide_invalid: stage.hideInvalid } : {}),
       blocked: redactFailures ? stage.blocked.map(() => "(redacted)") : stage.blocked,
       ...(policy ? { policy: { appOrigin: policy.appOrigin, launchPath: policy.launchPath, target: policy.target.kind }, diagnostics: stage.diagnostics } : {}),

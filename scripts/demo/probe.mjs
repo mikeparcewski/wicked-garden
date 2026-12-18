@@ -100,6 +100,7 @@ export async function probePages({ base, paths, out, viewport = { width: 1600, h
         if (req.isNavigationRequest() && req.frame() !== page.mainFrame() && !/blockedbyclient/i.test(req.failure()?.errorText ?? "")) frameErrors.push(`${req.failure()?.errorText ?? "failed"} ${req.url()}`);
       } catch { /* no frame */ }
     });
+    try {
     for (const p of paths) {
       const url = base.replace(/\/$/, "") + p;
       const response = await page.goto(url, { waitUntil: "domcontentloaded" });
@@ -122,6 +123,11 @@ export async function probePages({ base, paths, out, viewport = { width: 1600, h
       if (policy?.target?.kind === "crew_app") info.filmed = 'only frames[0] (the app\'s own frame) is filmed; the page around it is hidden, so every target is "in": "content"';
       fs.writeFileSync(path.join(out, `${slug}.json`), JSON.stringify(info, null, 2));
       results.push({ path: p, slug, info, blocked: [...blocked], writes: [...writes], status: response?.status() ?? null, finalUrl: page.url(), frameErrors: [...frameErrors], otherPages });
+    }
+    } catch (e) {
+      // What a scratch probe wrote before it failed is still disclosed.
+      if (e && typeof e === "object") e.writes = [...writes];
+      throw e;
     }
   } finally {
     await browser.close().catch(() => {});

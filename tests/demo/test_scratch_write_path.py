@@ -19,7 +19,7 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is no
 PRELUDE = """
 import crypto from 'node:crypto';
 import http from 'node:http';
-import { demoPolicy, decide, attestScratch, attestMessage, scratchWrite, editorEntryPath, armPolicy, wsAllowed } from './readonly.mjs';
+import { demoPolicy, decide, attestScratch, attestMessage, writeProofMessage, scratchWrite, editorEntryPath, armPolicy, wsAllowed } from './readonly.mjs';
 const kp = crypto.generateKeyPairSync('ed25519');
 const other = crypto.generateKeyPairSync('ed25519');
 const pubOf = (k) => k.publicKey.export({ format: 'jwk' }).x;
@@ -130,11 +130,14 @@ console.log(JSON.stringify({
   nestedDemo: d('POST', '/api/v1/projects/p/demo'), demoScript: d('PUT', '/api/v1/runs/r/demo/script'), marker: d('POST', '/api/v1/scratch/x'),
   encoded: d('POST', '/%61pi/v1/auth/tokens'), dotdot: d('POST', '/api/v1/repos/../auth/tokens'), doubleEnc: d('POST', '/api/v1/%2561uth/tokens'),
   notApi: d('POST', '/oauth/cb'), root: d('POST', '/x'), get: d('GET', '/api/v1/auth/tokens'),
+  open: d('POST', '/api/v1/open'), scripts: d('POST', '/api/v1/scripts'), preset: d('PUT', '/api/v1/presets/x'), skillNew: d('POST', '/api/v1/skills'),
+  deliver: d('POST', '/api/v1/runs/r/deliver'), publish: d('POST', '/api/v1/projects/p/product/publish'), voiceModel: d('POST', '/api/v1/voice/model'), localModel: d('PUT', '/api/v1/local-models'),
+  runLaunch: d('POST', '/api/v1/runs'), gate: d('POST', '/api/v1/runs/r/gate'), docs: d('POST', '/api/v1/projects/p/interactive/api/docs'), memory: d('POST', '/api/v1/memory/retire'), unknownFuture: d('POST', '/api/v1/brand-new-thing'),
 }));
 srv.close();
 """)
     allowed = {k for k, v in got.items() if v}
-    assert allowed == {"repo", "settings", "chat", "appQuery", "mcpPreview", "get"}, got
+    assert allowed == {"repo", "settings", "chat", "appQuery", "mcpPreview", "get", "runLaunch", "gate", "docs", "memory"}, got
 
 
 @needs_node
@@ -161,9 +164,17 @@ function fakeContext() {
   c.routeWebSocket = async (_p, fn) => { c.wss.push(fn); };
   return c;
 }
-function fakeRoute(method, url) {
-  const req = { method: () => method, url: () => url, isNavigationRequest: () => false, frame: () => null };
-  const r = { request: () => req, calls: [], abort: async (w) => r.calls.push('abort:' + w), fallback: async () => r.calls.push('fallback'), fulfill: async () => r.calls.push('fulfill'), fetch: async () => ({ status: () => 201, headers: () => ({}) }) };
+// `proof`: how the answer to a write vouches for its origin: 'good' (signed like crew's daemon), 'none' or 'wrong' (another key).
+function fakeRoute(method, url, proof = 'good') {
+  const req = { method: () => method, url: () => url, isNavigationRequest: () => false, frame: () => null, headers: () => ({ 'content-type': 'application/json' }) };
+  const r = { request: () => req, calls: [], fetches: [], abort: async (w) => r.calls.push('abort:' + w), fallback: async () => r.calls.push('fallback'), fulfill: async () => r.calls.push('fulfill'),
+    fetch: async (o) => {
+      r.fetches.push(o);
+      const n = o.headers?.['x-wicked-scratch-nonce'];
+      const headers = {};
+      if (n && proof !== 'none') headers['x-wicked-scratch-proof'] = crypto.sign(null, Buffer.from(writeProofMessage(n, new URL(url).origin, ID)), (proof === 'wrong' ? other : kp).privateKey).toString('base64url');
+      return { status: () => 201, headers: () => headers };
+    } };
   return r;
 }
 """
@@ -244,3 +255,82 @@ await ctx.routes[0](r2);
 console.log(JSON.stringify({ first: r.calls[0], renewed, second: r2.calls[0], verified: p.gate.verified }));
 """)
     assert got == {"first": "fulfill", "renewed": True, "second": "abort:blockedbyclient", "verified": False}
+
+
+@needs_node
+def test_a_write_answered_by_an_origin_that_cannot_vouch_for_itself_never_reaches_the_page():
+    got = _node(FAKE + """
+const { srv, origin } = await daemon('good');
+const p = policyFor(origin);
+const ctx = fakeContext();
+const { blocked } = await armPolicy(ctx, p);
+const out = {};
+for (const proof of ['good', 'none', 'wrong']) {
+  p.gate.verified = true; p.gate.verifiedAt = Date.now();
+  const r = fakeRoute('POST', origin + '/api/v1/chats', proof);
+  await ctx.routes[0](r);
+  out[proof] = { call: r.calls[0], nonceSent: /^[0-9a-f]{32}$/.test(r.fetches[0].headers['x-wicked-scratch-nonce']), verifiedAfter: p.gate.verified };
+}
+out.blocked = blocked.length;
+console.log(JSON.stringify(out));
+srv.close();
+""")
+    assert got["good"] == {"call": "fulfill", "nonceSent": True, "verifiedAfter": True}
+    assert got["none"] == {"call": "abort:blockedbyclient", "nonceSent": True, "verifiedAfter": False}
+    assert got["wrong"] == {"call": "abort:blockedbyclient", "nonceSent": True, "verifiedAfter": False}
+    assert got["blocked"] == 2
+
+
+@needs_node
+def test_a_put_or_delete_is_sent_once_and_answered_from_that_one_response():
+    got = _node(FAKE + """
+const { srv, origin } = await daemon('good');
+const p = policyFor(origin);
+const ctx = fakeContext();
+await armPolicy(ctx, p);
+const out = {};
+for (const m of ['PUT', 'PATCH', 'DELETE', 'POST']) {
+  const r = fakeRoute(m, origin + '/api/v1/chats/c1');
+  await ctx.routes[0](r);
+  out[m] = [r.fetches.length, r.calls.join(',')];
+}
+console.log(JSON.stringify(out));
+srv.close();
+""")
+    assert got == {m: [1, "fulfill"] for m in ("PUT", "PATCH", "DELETE", "POST")}
+
+
+@needs_node
+def test_a_proof_that_goes_stale_stops_the_pages_frames():
+    got = _node(FAKE + """
+const { srv, origin } = await daemon('good');
+const p = policyFor(origin);
+const ctx = fakeContext();
+const { diagnostics } = await armPolicy(ctx, p);
+const sent = [];
+let onMsg = null;
+ctx.wss[0]({ url: () => origin.replace('http', 'ws') + '/ws', close: () => {}, connectToServer: () => ({ send: (m) => sent.push(m) }), onMessage: (f) => { onMsg = f; } });
+onMsg('fresh');
+p.gate.verifiedAt = Date.now() - 120000;               // no renewal landed for two minutes
+onMsg('stale');
+console.log(JSON.stringify({ sent: sent.length, counted: diagnostics.ws_frames_sent, dropped: diagnostics.ws_frames_dropped }));
+srv.close();
+process.exit(0);                                       // the background renewal timer is unref'd, but be explicit
+""")
+    assert got == {"sent": 1, "counted": 1, "dropped": 1}
+
+
+@needs_node
+def test_the_receipt_keeps_every_write_of_a_take_that_failed():
+    got = _node("""
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { scratchReceipt } from './demo-record.mjs';
+const d = fs.mkdtempSync(path.join(os.tmpdir(), 'rcpt-'));
+fs.mkdirSync(path.join(d, 'seg1'));
+fs.writeFileSync(path.join(d, 'seg1', 'guard.json'), JSON.stringify({ failed: true, diagnostics: { writes: [{ t: 'x', method: 'POST', path: '/api/v1/repos', status: 201 }], ws_frames_sent: 3, scratch: { attested_at: ['a', 'b'] } } }));
+const p = policyFor('http://127.0.0.1:9300');
+const r = scratchReceipt(p, [path.join(d, 'seg1'), path.join(d, 'seg2-never-recorded')]);
+const plain = scratchReceipt(demoPolicy({ appOrigin: 'http://127.0.0.1:9300', launchPath: '/', target: { kind: 'loopback_app', studio: true } }), [path.join(d, 'seg1')]);
+console.log(JSON.stringify({ writes: r.writes.map((w) => w.path), sent: r.ws_frames_sent, attested: r.scratch.attested_at, id: r.scratch.id, plain }));
+""")
+    assert got == {"writes": ["/api/v1/repos"], "sent": 3, "attested": ["a", "b"], "id": "launch-0001-abcd", "plain": {}}
