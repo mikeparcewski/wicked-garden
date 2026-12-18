@@ -157,7 +157,7 @@ def test_a_studio_target_gets_the_event_stream_and_nothing_that_writes():
         "ws": True, "query": False, "terminals": False, "other": False, "plainWs": False, "oddWs": False,
         "read": True, "post": False, "put": False, "del": False, "gate": False, "query_post": False,
         # Studio is one client-side app: its navigation base is the origin root (reads only); a plain app stays under its path.
-        "navOther": True, "plainNavOther": False, "navPost": False, "navApi": False, "navWs": False, "navEditors": False, "navPage": True,
+        "navOther": True, "plainNavOther": False, "navPost": False, "navApi": False, "navWs": False, "navEditors": True, "navPage": True,
         "apiRead": True, "emptyQuery": False, "base": "/", "plainBase": "/jobs", "unknown": "threw",
     }
 

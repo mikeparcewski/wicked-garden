@@ -11,6 +11,9 @@
 // frames to exactly that origin (scheme, host and port) pass; everything else stays blocked and listed.
 // With no fixture origin the recording is fully read-only. There is no environment switch.
 
+import crypto from "node:crypto";
+import { SCRATCH_WRITES } from "./scratch-routes.mjs";
+
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const LOOPBACK_HOST = /^(localhost|[a-z0-9-]+\.localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
 
@@ -148,6 +151,140 @@ export function studioPagePath(pathname) {
   return stack.length === 0 || (STUDIO_PAGE_ROOTS.has(stack[0].toLowerCase()) && stack[0] === stack[0].toLowerCase());
 }
 
+/**
+ * The one daemon route a Studio page may load as a DOCUMENT: an editor's entry page (Apps, video, doc editors draw it in an
+ * iframe), `GET /api/v1/editors/<name>/<version>/entry`. A read; tested on the same decoded, dot-resolved path as
+ * {@link studioPagePath}, so `%65ditors` and `..` tricks do not widen it.
+ */
+export function editorEntryPath(pathname) {
+  let decoded;
+  try { decoded = decodeURIComponent(String(pathname)); } catch { return false; }
+  if (/%[0-9a-f]{2}/i.test(decoded) || /[\\\u0000]/.test(decoded) || decoded.includes("//") || /(^|\/)\.\.?(\/|$)/.test(decoded)) return false;
+  return /^\/api\/v1\/editors\/[A-Za-z0-9._-]{1,128}\/[A-Za-z0-9._-]{1,64}\/entry$/.test(decoded);
+}
+
+// ---- the governed write path: a SCRATCH daemon the recording itself started (DESIGN-WRITEPATH.md) ------------------
+//
+// A studio target may carry `scratch: {id, pub}` (crew writes it ONLY for the throwaway daemon it spawned for this
+// launch; `pub` is that daemon's per-launch Ed25519 public key, base64url). Writes to the app origin are then allowed,
+// but only while the origin has PROVEN it is that daemon: a fresh challenge it must sign with the private key only the
+// scratch daemon holds, re-checked before every chapter and whenever the last proof is older than ATTEST_MAX_AGE_MS.
+// Nothing else changes: other origins, workers, popups and the deny list below stay refused.
+export const ATTEST_MAX_AGE_MS = 15_000;
+/** A WRITE is decided on a proof no older than this: a swapped port is caught within a second, not within a chapter. */
+export const ATTEST_WRITE_AGE_MS = 1_000;
+/** The message the scratch daemon signs on the answer to a write: the recorder's nonce, the origin and the launch id. */
+export function writeProofMessage(nonce, origin, id) { return `wicked-scratch-write|${nonce}|${origin}|${id}`; }
+/** Whether a write's answer proves the responder is the scratch daemon (detective: the write has already been answered). */
+export function writeProofOk(policy, nonce, headerValue) {
+  try {
+    const { id, pub } = policy.target.scratch;
+    const key = crypto.createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pub }, format: "jwk" });
+    return typeof headerValue === "string" && crypto.verify(null, Buffer.from(writeProofMessage(nonce, policy.appOrigin, id)), key, Buffer.from(headerValue, "base64url"));
+  } catch { return false; }
+}
+const FORBIDDEN_SCRATCH_PORTS = new Set(["7701", "7702"]);
+/** Refused even on a scratch daemon (credentials, host code execution, recursion). Matched on the decoded, normalised path. */
+export const SCRATCH_DENY = [
+  [/^\/api\/v1\/auth(\/|$)/, "tokens and sign-in"],
+  [/^\/api\/v1\/seats\/[^/]+\/(login|logout|login-callback|container-login|container-logout)$/, "seat sign-in"],
+  [/^\/api\/v1\/local-models\/[^/]+\/secret$/, "a stored secret"],
+  [/^\/api\/v1\/mcp\/(servers|oauth|call|registry|ask)(\/|$)/, "an MCP server (a command), sign-in or call"],
+  [/^\/api\/v1\/terminals(\/|$)/, "a terminal (runs programs)"],
+  [/^\/api\/v1\/system\/(restart|cluster|seat-images)(\/|$)/, "daemon or cluster control"],
+  [/^\/api\/v1\/editors(\/|$)/, "installing or granting an editor (code)"],
+  [/^\/api\/v1\/sources\/web\/install$/, "installing a web source (a container)"],
+  [/^\/api\/v1\/skills\/(publish|[^/]+\/(files|replace)|support)(\/|$)/, "writing skill code"],
+  [/^\/api\/v1\/(projects\/[^/]+\/demo|runs\/[^/]+\/(demo|walkthrough))(\/|$)/, "a recording inside a recording"],
+  [/^\/api\/v1\/scratch(\/|$)/, "the scratch daemon's own marker"],
+  [/^\/oauth(\/|$)/, "sign-in"],
+  [/^\/api\/v1\/runs\/[^/]+\/(deliver|redeliver|tracker-actions)$/, "writing to GitHub, a tracker or another outside system"],
+  [/^\/api\/v1\/projects\/[^/]+\/product\/publish$/, "publishing to an outside tracker"],
+];
+/** The decoded, dot-resolved path of a request URL, or null when it does not normalise (then it is refused). */
+export function normalisedPath(pathname) {
+  let decoded;
+  try { decoded = decodeURIComponent(String(pathname)); } catch { return null; }
+  if (/%[0-9a-f]{2}/i.test(decoded) || /[\\\u0000]/.test(decoded)) return null;
+  const stack = [];
+  for (const seg of decoded.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") { stack.pop(); continue; }
+    stack.push(seg);
+  }
+  return "/" + stack.join("/");
+}
+/**
+ * Whether a write on a verified scratch daemon is allowed: `{allow, reason}`. Only a route on the explicit write list (scratch-routes.mjs: Studio's own
+ * flows) passes, and never one on the deny list; before the person's approval of the plan is on record (`consented`) the only write is the first-run
+ * settings completion the probe's page makes.
+ */
+export function scratchWrite(pathname, method = "POST", consented = true) {
+  const n = normalisedPath(pathname);
+  const m = String(method).toUpperCase();
+  if (n === null) return { allow: false, reason: "a path that does not normalise" };
+  if (!n.startsWith("/api/v1/")) return { allow: false, reason: "not a daemon API path" };
+  for (const [re, why] of SCRATCH_DENY) if (re.test(n)) return { allow: false, reason: `refused even on a scratch daemon: ${why}` };
+  if (!SCRATCH_WRITES.some(([wm, re]) => wm === m && re.test(n))) return { allow: false, reason: "a route a scratch recording does not write to" };
+  if (!consented && !(m === "PUT" && n === "/api/v1/settings")) return { allow: false, reason: "the person's approval of this plan is not on record yet" };
+  return { allow: true, reason: "a write to the scratch daemon" };
+}
+/** The message the scratch daemon signs: bound to the nonce, its own origin and the launch id. */
+export function attestMessage(nonce, origin, id) { return `wicked-scratch|${nonce}|${origin}|${id}`; }
+/**
+ * Ask the origin to prove it is this launch's scratch daemon. Returns `{ok, reason, at}`; sets `policy.gate.verified`.
+ * `fetchImpl` is a test seam.
+ */
+export async function attestScratch(policy, { fetchImpl = fetch, timeoutMs = 5000 } = {}) {
+  const gate = policy.gate;
+  // One proof in flight per daemon: concurrent writes share it instead of racing to flip `verified`.
+  if (gate?.inflight) return gate.inflight;
+  if (gate) gate.inflight = attestOnce(policy, { fetchImpl, timeoutMs }).finally(() => { gate.inflight = null; });
+  return gate ? gate.inflight : attestOnce(policy, { fetchImpl, timeoutMs });
+}
+async function attestOnce(policy, opts) {
+  const r = await attestRaw(policy, opts);
+  // A failed proof withdraws the permission; a proof in flight does not (a write beside a renewal must not fail for it).
+  if (!r.ok && policy.gate) policy.gate.verified = false;
+  return r;
+}
+async function attestRaw(policy, { fetchImpl, timeoutMs }) {
+  const gate = policy.gate;
+  if (!gate) return { ok: false, reason: "no scratch target" };
+  const { id, pub } = policy.target.scratch;
+  const nonce = crypto.randomBytes(16).toString("hex");
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetchImpl(`${policy.appOrigin}/api/v1/scratch/attest?c=${nonce}`, { redirect: "manual", signal: ctl.signal });
+    if (r.status !== 200) return { ok: false, reason: `the origin answered ${r.status} to the attestation` };
+    // Read at most 4 KB of what the origin sends (it is not trusted yet).
+    let text = "";
+    const reader = r.body?.getReader();
+    if (!reader) return { ok: false, reason: "the attestation has no body" };
+    for (let n = 0; ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      n += value.length;
+      if (n > 4096) { await reader.cancel().catch(() => {}); return { ok: false, reason: "the attestation is too large" }; }
+      text += Buffer.from(value).toString("utf8");
+    }
+    const j = JSON.parse(text);
+    if (j.id !== id || j.origin !== policy.appOrigin || j.auth !== "off" || typeof j.sig !== "string") return { ok: false, reason: "the attestation names another launch, origin or auth mode" };
+    const key = crypto.createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pub }, format: "jwk" });
+    if (!crypto.verify(null, Buffer.from(attestMessage(nonce, policy.appOrigin, id)), key, Buffer.from(j.sig, "base64url"))) return { ok: false, reason: "the attestation signature does not verify" };
+    const at = Date.now();
+    gate.verified = true;
+    gate.verifiedAt = at;
+    if (gate.attestedAt.length < 50) gate.attestedAt.push(new Date(at).toISOString());
+    return { ok: true, reason: "attested", at };
+  } catch (e) {
+    return { ok: false, reason: `the attestation failed: ${String(e?.name === "AbortError" ? "timeout" : e?.message ?? e).slice(0, 120)}` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** A launch path as the engine hands it: a plain path, optionally with a query. */
 export const LAUNCH_PATH_RE = /^\/[A-Za-z0-9._~%/?&=+-]*$/;
 
@@ -175,6 +312,17 @@ export function demoPolicy({ appOrigin, launchPath, target }) {
     // Only a literal `true` counts: anything else is a plain loopback app, so an old or odd value fails closed.
     if (target.studio === true) {
       t = { kind: "loopback_app", studio: true };
+      const sc = target.scratch;
+      if (sc !== undefined) {
+        // A throwaway daemon this launch started: a checked id and public key, never on a real daemon's port.
+        if (!sc || typeof sc !== "object" || !/^[A-Za-z0-9-]{8,64}$/.test(String(sc.id)) || !/^[A-Za-z0-9_-]{43}$/.test(String(sc.pub))) throw new Error("the scratch target needs an id and an Ed25519 public key");
+        if (FORBIDDEN_SCRATCH_PORTS.has(new URL(origin).port)) throw new Error("a scratch daemon is never on a real daemon's port");
+        // The person's consent as crew recorded it at launch, echoed into the receipt (checked shapes only).
+        const c = sc.consent;
+        const consent = c && typeof c === "object" && typeof c.actor === "string" && typeof c.at === "string" && Array.isArray(c.repos)
+          ? { actor: c.actor.slice(0, 200), at: c.at.slice(0, 40), repos: c.repos.filter((x) => typeof x === "string").slice(0, 5).map((x) => x.slice(0, 512)) } : null;
+        t = { kind: "loopback_app", studio: true, scratch: { id: String(sc.id), pub: String(sc.pub), consent } };
+      }
       // Studio is one client-side app: a click moves between its pages without a request, so the frame "leaves" the
       // launch path. Its pages are all reads (every non-GET request is still refused), so the navigation base is the origin root.
       base = "/";
@@ -182,7 +330,9 @@ export function demoPolicy({ appOrigin, launchPath, target }) {
   } else if (target) {
     throw new Error(`unknown demo target kind: ${target.kind}`);
   }
-  return Object.freeze({ appOrigin: origin, launchUrl: exact, launchPath: base, target: Object.freeze(t) });
+  // `gate` is the one mutable part: whether the scratch daemon has proven itself lately (never for a plain target).
+  const gate = t.scratch ? { verified: false, verifiedAt: 0, attestedAt: [], inflight: null, consented: false } : null;
+  return Object.freeze({ appOrigin: origin, launchUrl: exact, launchPath: base, target: Object.freeze(t), gate });
 }
 
 /** Whether `pathname` is the policy's launch path or below it (segment boundary). */
@@ -208,7 +358,7 @@ export function decide(policy, { method, url, nav = null }) {
   if (u.origin !== policy.appOrigin) return { allow: false, reason: "not the app's origin" };
   if (nav === "app") {
     // Studio's navigation base is the origin root: a document there is a Studio page, never a daemon handler.
-    if (policy.target.studio === true && !studioPagePath(u.pathname)) return { allow: false, reason: "a daemon endpoint, not a Studio page" };
+    if (policy.target.studio === true && !studioPagePath(u.pathname) && !(m === "GET" && editorEntryPath(u.pathname))) return { allow: false, reason: "a daemon endpoint, not a Studio page" };
     if (!underPath(u.pathname, policy.launchPath)) return { allow: false, reason: `the app frame left ${policy.launchPath}` };
     return m === "GET" || m === "HEAD" ? { allow: true, reason: "a page of the app" } : { allow: false, reason: "a form that writes" };
   }
@@ -216,7 +366,9 @@ export function decide(policy, { method, url, nav = null }) {
   if (m === "POST" && policy.target.kind === "crew_app" && u.pathname === policy.target.queryPath && !u.search) {
     return { allow: true, reason: "the launched app's query (a named read)" };
   }
-  return { allow: false, reason: "a write" };
+  // The governed write path: only a scratch daemon that proved itself (attestScratch) takes writes, minus the deny list.
+  if (policy.gate && policy.gate.verified === true) return { ...scratchWrite(u.pathname, m, policy.gate.consented === true), write: true };
+  return { allow: false, reason: policy.gate ? "a write, and the scratch daemon is not attested" : "a write" };
 }
 
 /**
@@ -252,7 +404,19 @@ export async function armPolicy(context, policy, { navOf = () => "app", onBlocke
   const push = blocked.push.bind(blocked);
   // Every refusal is also reported as it happens (the recorder notes WHEN, for the failure's moment in the video).
   blocked.push = (...items) => { onBlocked(); return push(...items); };
-  const diagnostics = { ws_refused: [], ws_frames_dropped: 0 };
+  const diagnostics = { ws_refused: [], ws_frames_dropped: 0, ws_frames_sent: 0, writes: [] };
+  if (policy.gate) {
+    // The proof comes first: no scratch write is ever decided on an origin that has not signed a fresh challenge.
+    const a = await attestScratch(policy);
+    if (!a.ok) throw Object.assign(new Error(`the scratch daemon did not prove itself: ${a.reason}`), { code: "scratch_not_attested" });
+    diagnostics.scratch = { id: policy.target.scratch.id, origin: policy.appOrigin, attested_at: policy.gate.attestedAt };
+    // Sockets carry the person's frames for as long as the page lives: the proof is renewed in the background and a
+    // failed renewal drops every later frame (a socket never inherits a stale proof).
+    const renew = setInterval(() => { void attestScratch(policy); }, ATTEST_MAX_AGE_MS / 3);
+    renew.unref();
+    context.on("close", () => clearInterval(renew));
+  }
+
   await context.addInitScript({ content: NO_WORKERS_SCRIPT });
   // A worker that started anyway (a frame the init script missed) or a second page is a refusal, never ignored.
   context.on("page", (page) => {
@@ -262,7 +426,16 @@ export async function armPolicy(context, policy, { navOf = () => "app", onBlocke
     const req = route.request();
     let nav = null;
     try { nav = req.isNavigationRequest() ? navOf(req.frame()) : null; } catch { /* a request with no frame */ }
+    // Point-of-use check: a write is decided on a proof no older than ATTEST_MAX_AGE_MS.
+    if (policy.gate && !POLICY_SAFE.has(req.method().toUpperCase()) && Date.now() - policy.gate.verifiedAt > ATTEST_WRITE_AGE_MS) await attestScratch(policy);
     const d = decide(policy, { method: req.method(), url: req.url(), nav });
+    let row = null;
+    if (d.allow && d.write) {
+      // Logged without query or body: the receipt names what was written, never what it carried.
+      row = { t: new Date().toISOString(), method: req.method().toUpperCase(), path: new URL(req.url()).pathname, status: null };
+      diagnostics.writes.push(row);
+      diagnostics.scratch = { ...diagnostics.scratch, attested_at: policy.gate.attestedAt };
+    }
     if (!d.allow) {
       blocked.push(`${req.method()} ${req.url()} (${d.reason})`);
       return route.abort("blockedbyclient");
@@ -279,15 +452,27 @@ export async function armPolicy(context, policy, { navOf = () => "app", onBlocke
     try {
       let url = req.url();
       for (let hop = 0; ; hop++) {
-        const r = await route.fetch({ url, maxRedirects: 0 });
+        const nonce = row !== null ? crypto.randomBytes(16).toString("hex") : null;
+        const r = await route.fetch({ url, maxRedirects: 0, ...(nonce !== null ? { headers: { ...req.headers(), "x-wicked-scratch-nonce": nonce } } : {}) });
         const status = r.status();
+        if (row !== null) {
+          row.status = status;
+          if (!writeProofOk(policy, nonce, r.headers()["x-wicked-scratch-proof"])) {
+            // The write was answered, but not by the scratch daemon: nothing reaches the page, the take fails.
+            policy.gate.verified = false;
+            row.status = null;
+            blocked.push(`${m} ${url} (answered by an origin that did not prove it is the scratch daemon)`);
+            return route.abort("blockedbyclient");
+          }
+        }
         const location = r.headers()["location"];
         if (status < 300 || status >= 400 || !location) {
           // The query POST is answered with what was fetched (a read must not run twice). A document is let
           // through to the browser's own request instead: a document the route fulfilled has no network address
           // in Chromium's eyes, and its loopback requests (its socket) would then be refused as a public page's.
           // A checked redirect chain is followed by the browser the same way.
-          return m === "POST" ? route.fulfill({ response: r }) : route.fallback();
+          // A write (or the query POST) is answered with what was fetched: it must not run twice.
+          return m === "GET" || m === "HEAD" ? route.fallback() : route.fulfill({ response: r });
         }
         if (m !== "GET" && m !== "HEAD") {
           blocked.push(`${m} ${url} (a redirected ${m}: the recorder follows none)`);
@@ -319,7 +504,9 @@ export async function armPolicy(context, policy, { navOf = () => "app", onBlocke
       return;
     }
     ws.connectToServer();
-    // A page-side handler stops the page's frames from being forwarded; the server's still arrive.
+    // A page-side handler stops the page's frames from being forwarded; the server's still arrive. Scratch or not, the page
+    // sends nothing over the socket: crew's `/ws` takes no inbound command, so a forwarded frame would only be an unlogged,
+    // undenied channel (every real action is an HTTP write, listed in the receipt).
     ws.onMessage(() => { diagnostics.ws_frames_dropped += 1; });
   });
   return { blocked, diagnostics };

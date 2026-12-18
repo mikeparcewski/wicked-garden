@@ -272,6 +272,10 @@ and `--stitch` refuse to run (`failed_take`, or `side_effect_blocked` for a bloc
 
 Record one segment first, review its stills with the `review` action, then record the rest.
 
+### A throwaway Studio (writes allowed there only)
+
+When crew's launch names a **scratch daemon** (`target.scratch` in `launch.json`: a Studio crew started just for this recording), the take may write, but only there. Before the probe, before every chapter, and whenever the last proof is 15 s old, the recorder asks the origin to sign a fresh challenge with the per-launch key only that daemon holds; no proof, no writes (`scratch_not_attested`). Even then the deny list holds: sign-in and tokens, seat login, terminals, MCP servers and calls, editor or skill installs, daemon and cluster control, and a recording inside a recording. Every write lands in `record.json` as `writes` (method, path, status; never a query or a body) beside `scratch` (id, origin, proofs); `blocked` still lists refusals and still fails the take. In a storyline, show a write as the person would do it (type, press the button); you cannot name the scratch origin or ask for writes yourself.
+
 ### Restore the app
 
 Reset whatever the recording consumed (run the per-case reset for every segment's `resets`) so the live demo
