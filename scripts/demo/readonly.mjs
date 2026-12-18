@@ -12,6 +12,7 @@
 // With no fixture origin the recording is fully read-only. There is no environment switch.
 
 import crypto from "node:crypto";
+import { SCRATCH_WRITES } from "./scratch-routes.mjs";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const LOOPBACK_HOST = /^(localhost|[a-z0-9-]+\.localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
@@ -200,13 +201,6 @@ export const SCRATCH_DENY = [
   [/^\/api\/v1\/runs\/[^/]+\/(deliver|redeliver|tracker-actions)$/, "writing to GitHub, a tracker or another outside system"],
   [/^\/api\/v1\/projects\/[^/]+\/product\/publish$/, "publishing to an outside tracker"],
 ];
-/**
- * The route families a scratch recording may write to: what Studio's own flows use (chat, repositories, projects, documents
- * and pages, apps, sources, memory, steering, jobs, insights, settings). A write to any other route is refused, so a route
- * added to the daemon tomorrow (or one that opens a file, runs a script or saves a preset) stays refused until this list
- * and crew's copy name it. The deny list above still wins inside these families.
- */
-export const SCRATCH_ALLOW = /^\/api\/v1\/(apps|campaigns|chats|decisions|desk|governance|insights|knowledge|learn|linked-issues|memory|persona|plans|projects|proposals|repos|runs|schedules|settings|sources|standing-orders|testing|watch|deliveries|voice\/dashboard|workflows\/catalog|mcp\/(policies\/preview|approvals|tools))(\/|$)/;
 /** The decoded, dot-resolved path of a request URL, or null when it does not normalise (then it is refused). */
 export function normalisedPath(pathname) {
   let decoded;
@@ -220,13 +214,19 @@ export function normalisedPath(pathname) {
   }
   return "/" + stack.join("/");
 }
-/** Whether a write to `pathname` on a verified scratch daemon is allowed: `{allow, reason}`. */
-export function scratchWrite(pathname) {
+/**
+ * Whether a write on a verified scratch daemon is allowed: `{allow, reason}`. Only a route on the explicit write list (scratch-routes.mjs: Studio's own
+ * flows) passes, and never one on the deny list; before the person's approval of the plan is on record (`consented`) the only write is the first-run
+ * settings completion the probe's page makes.
+ */
+export function scratchWrite(pathname, method = "POST", consented = true) {
   const n = normalisedPath(pathname);
+  const m = String(method).toUpperCase();
   if (n === null) return { allow: false, reason: "a path that does not normalise" };
   if (!n.startsWith("/api/v1/")) return { allow: false, reason: "not a daemon API path" };
   for (const [re, why] of SCRATCH_DENY) if (re.test(n)) return { allow: false, reason: `refused even on a scratch daemon: ${why}` };
-  if (!SCRATCH_ALLOW.test(n)) return { allow: false, reason: "a route a scratch recording does not write to" };
+  if (!SCRATCH_WRITES.some(([wm, re]) => wm === m && re.test(n))) return { allow: false, reason: "a route a scratch recording does not write to" };
+  if (!consented && !(m === "PUT" && n === "/api/v1/settings")) return { allow: false, reason: "the person's approval of this plan is not on record yet" };
   return { allow: true, reason: "a write to the scratch daemon" };
 }
 /** The message the scratch daemon signs: bound to the nonce, its own origin and the launch id. */
@@ -253,8 +253,17 @@ async function attestOnce(policy, { fetchImpl, timeoutMs }) {
   try {
     const r = await fetchImpl(`${policy.appOrigin}/api/v1/scratch/attest?c=${nonce}`, { redirect: "manual", signal: ctl.signal });
     if (r.status !== 200) return { ok: false, reason: `the origin answered ${r.status} to the attestation` };
-    const text = await r.text();
-    if (text.length > 4096) return { ok: false, reason: "the attestation is too large" };
+    // Read at most 4 KB of what the origin sends (it is not trusted yet).
+    let text = "";
+    const reader = r.body?.getReader();
+    if (!reader) return { ok: false, reason: "the attestation has no body" };
+    for (let n = 0; ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      n += value.length;
+      if (n > 4096) { await reader.cancel().catch(() => {}); return { ok: false, reason: "the attestation is too large" }; }
+      text += Buffer.from(value).toString("utf8");
+    }
     const j = JSON.parse(text);
     if (j.id !== id || j.origin !== policy.appOrigin || j.auth !== "off" || typeof j.sig !== "string") return { ok: false, reason: "the attestation names another launch, origin or auth mode" };
     const key = crypto.createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pub }, format: "jwk" });
@@ -317,7 +326,7 @@ export function demoPolicy({ appOrigin, launchPath, target }) {
     throw new Error(`unknown demo target kind: ${target.kind}`);
   }
   // `gate` is the one mutable part: whether the scratch daemon has proven itself lately (never for a plain target).
-  const gate = t.scratch ? { verified: false, verifiedAt: 0, attestedAt: [], inflight: null } : null;
+  const gate = t.scratch ? { verified: false, verifiedAt: 0, attestedAt: [], inflight: null, consented: false } : null;
   return Object.freeze({ appOrigin: origin, launchUrl: exact, launchPath: base, target: Object.freeze(t), gate });
 }
 
@@ -353,7 +362,7 @@ export function decide(policy, { method, url, nav = null }) {
     return { allow: true, reason: "the launched app's query (a named read)" };
   }
   // The governed write path: only a scratch daemon that proved itself (attestScratch) takes writes, minus the deny list.
-  if (policy.gate && policy.gate.verified === true) return { ...scratchWrite(u.pathname), write: true };
+  if (policy.gate && policy.gate.verified === true) return { ...scratchWrite(u.pathname, m, policy.gate.consented === true), write: true };
   return { allow: false, reason: policy.gate ? "a write, and the scratch daemon is not attested" : "a write" };
 }
 
@@ -489,12 +498,11 @@ export async function armPolicy(context, policy, { navOf = () => "app", onBlocke
       ws.close();
       return;
     }
-    const server = ws.connectToServer();
-    // A page-side handler stops the page's frames from being forwarded; the server's still arrive. On a proven scratch
-    // daemon the page's frames are the person's own actions there (a chat turn): forwarded, counted, never logged.
-    ws.onMessage((message) => {
-      if (policy.gate && policy.gate.verified === true && Date.now() - policy.gate.verifiedAt <= 3 * ATTEST_MAX_AGE_MS) { diagnostics.ws_frames_sent += 1; server.send(message); } else diagnostics.ws_frames_dropped += 1;
-    });
+    ws.connectToServer();
+    // A page-side handler stops the page's frames from being forwarded; the server's still arrive. Scratch or not, the page
+    // sends nothing over the socket: crew's `/ws` takes no inbound command, so a forwarded frame would only be an unlogged,
+    // undenied channel (every real action is an HTTP write, listed in the receipt).
+    ws.onMessage(() => { diagnostics.ws_frames_dropped += 1; });
   });
   return { blocked, diagnostics };
 }

@@ -40,8 +40,12 @@ async function daemon(mode = 'good') {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   return { srv, origin: `http://127.0.0.1:${srv.address().port}` };
 }
-const policyFor = (origin, scratch = { id: ID, pub: pubOf(kp) }) =>
-  demoPolicy({ appOrigin: origin, launchPath: '/repos', target: { kind: 'loopback_app', studio: true, scratch } });
+// `consented`: the person's approval of the plan is on record (the engine's approved snapshot); the probe runs before it.
+const policyFor = (origin, scratch = { id: ID, pub: pubOf(kp) }, consented = true) => {
+  const p = demoPolicy({ appOrigin: origin, launchPath: '/repos', target: { kind: 'loopback_app', studio: true, scratch } });
+  if (p.gate) p.gate.consented = consented;
+  return p;
+};
 """
 
 
@@ -133,11 +137,28 @@ console.log(JSON.stringify({
   open: d('POST', '/api/v1/open'), scripts: d('POST', '/api/v1/scripts'), preset: d('PUT', '/api/v1/presets/x'), skillNew: d('POST', '/api/v1/skills'),
   deliver: d('POST', '/api/v1/runs/r/deliver'), publish: d('POST', '/api/v1/projects/p/product/publish'), voiceModel: d('POST', '/api/v1/voice/model'), localModel: d('PUT', '/api/v1/local-models'),
   runLaunch: d('POST', '/api/v1/runs'), gate: d('POST', '/api/v1/runs/r/gate'), docs: d('POST', '/api/v1/projects/p/interactive/api/docs'), memory: d('POST', '/api/v1/memory/retire'), unknownFuture: d('POST', '/api/v1/brand-new-thing'),
+  wrongMethod: d('DELETE', '/api/v1/chats'), schedules: d('POST', '/api/v1/schedules'), campaigns: d('POST', '/api/v1/campaigns'), sourceQuery: d('POST', '/api/v1/sources/s/query'), localModels: d('POST', '/api/v1/local-models/test'), mcpInspect: d('POST', '/api/v1/mcp-inspect/sessions'), appActions: d('POST', '/api/v1/apps/a/actions/x/run'), steeringImport: d('POST', '/api/v1/governance/steering/import'), linked: d('POST', '/api/v1/linked-issues/preview'), seatBase: d('PUT', '/api/v1/repos/r/seat-base'), freeze: d('PUT', '/api/v1/deliveries/freeze'),
 }));
 srv.close();
 """)
     allowed = {k for k, v in got.items() if v}
     assert allowed == {"repo", "settings", "chat", "appQuery", "mcpPreview", "get", "runLaunch", "gate", "docs", "memory"}, got
+
+
+@needs_node
+def test_before_the_person_approves_the_plan_the_only_scratch_write_is_the_first_run_settings():
+    got = _node("""
+const { srv, origin } = await daemon('good');
+const p = policyFor(origin, undefined, false);
+await attestScratch(p);
+const d = (m, u) => decide(p, { method: m, url: origin + u }).allow;
+const before = { settings: d('PUT', '/api/v1/settings'), repo: d('POST', '/api/v1/repos'), chat: d('POST', '/api/v1/chats') };
+p.gate.consented = true;
+const after = { repo: d('POST', '/api/v1/repos') };
+console.log(JSON.stringify({ before, after }));
+srv.close();
+""")
+    assert got == {"before": {"settings": True, "repo": False, "chat": False}, "after": {"repo": True}}
 
 
 @needs_node
@@ -214,7 +235,7 @@ srv.close();
 
 
 @needs_node
-def test_page_frames_reach_a_proven_scratch_daemon_but_are_dropped_on_any_other_target():
+def test_the_pages_frames_are_dropped_on_every_target_scratch_included():
     got = _node(FAKE + """
 const wsRun = async (policy) => {
   const ctx = fakeContext();
@@ -224,7 +245,7 @@ const wsRun = async (policy) => {
   const ws = { url: () => policy.appOrigin.replace('http', 'ws') + '/ws', close: () => {}, connectToServer: () => ({ send: (m) => sent.push(m) }), onMessage: (f) => { onMsg = f; } };
   ctx.wss[0](ws);
   onMsg('hello');
-  return { sent: sent.length, dropped: diagnostics.ws_frames_dropped, counted: diagnostics.ws_frames_sent };
+  return { sent: sent.length, dropped: diagnostics.ws_frames_dropped };
 };
 const { srv, origin } = await daemon('good');
 const scratch = await wsRun(policyFor(origin));
@@ -232,8 +253,8 @@ const studio = await wsRun(demoPolicy({ appOrigin: origin, launchPath: '/jobs', 
 console.log(JSON.stringify({ scratch, studio }));
 srv.close();
 """)
-    assert got["scratch"] == {"sent": 1, "dropped": 0, "counted": 1}
-    assert got["studio"] == {"sent": 0, "dropped": 1, "counted": 0}
+    assert got["scratch"] == {"sent": 0, "dropped": 1}
+    assert got["studio"] == {"sent": 0, "dropped": 1}
 
 
 @needs_node
@@ -289,8 +310,9 @@ const p = policyFor(origin);
 const ctx = fakeContext();
 await armPolicy(ctx, p);
 const out = {};
+const urls = { PUT: '/api/v1/persona', PATCH: '/api/v1/projects/p1', DELETE: '/api/v1/chats/c1', POST: '/api/v1/chats' };
 for (const m of ['PUT', 'PATCH', 'DELETE', 'POST']) {
-  const r = fakeRoute(m, origin + '/api/v1/chats/c1');
+  const r = fakeRoute(m, origin + urls[m]);
   await ctx.routes[0](r);
   out[m] = [r.fetches.length, r.calls.join(',')];
 }
@@ -298,26 +320,6 @@ console.log(JSON.stringify(out));
 srv.close();
 """)
     assert got == {m: [1, "fulfill"] for m in ("PUT", "PATCH", "DELETE", "POST")}
-
-
-@needs_node
-def test_a_proof_that_goes_stale_stops_the_pages_frames():
-    got = _node(FAKE + """
-const { srv, origin } = await daemon('good');
-const p = policyFor(origin);
-const ctx = fakeContext();
-const { diagnostics } = await armPolicy(ctx, p);
-const sent = [];
-let onMsg = null;
-ctx.wss[0]({ url: () => origin.replace('http', 'ws') + '/ws', close: () => {}, connectToServer: () => ({ send: (m) => sent.push(m) }), onMessage: (f) => { onMsg = f; } });
-onMsg('fresh');
-p.gate.verifiedAt = Date.now() - 120000;               // no renewal landed for two minutes
-onMsg('stale');
-console.log(JSON.stringify({ sent: sent.length, counted: diagnostics.ws_frames_sent, dropped: diagnostics.ws_frames_dropped }));
-srv.close();
-process.exit(0);                                       // the background renewal timer is unref'd, but be explicit
-""")
-    assert got == {"sent": 1, "counted": 1, "dropped": 1}
 
 
 @needs_node

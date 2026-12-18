@@ -30,7 +30,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { DEPS_DIR, loadChromium } from "./_playwright.mjs";
-import { demoPolicy } from "./readonly.mjs";
+import { demoPolicy, attestScratch } from "./readonly.mjs";
 import { parseStoryline, compileStoryline } from "./storyline-data.mjs";
 import { makeSegmentRecorder, stitchParts, SEGMENT_TRIM_START } from "./record.mjs";
 import { ffprobeOf, videoClock } from "./postprocess.mjs";
@@ -201,7 +201,7 @@ export function scratchReceipt(policy, dirs) {
   const sent = gs.reduce((n, g) => n + (g?.diagnostics?.ws_frames_sent ?? 0), 0);
   return {
     scratch: {
-      id: policy.target.scratch.id, origin: policy.appOrigin, consent: policy.target.scratch.consent,
+      id: policy.target.scratch.id, origin: policy.appOrigin, consent: policy.target.scratch.consent, auth: "off", actor: "local-owner",
       attested_at: [...new Set(gs.flatMap((g) => g?.diagnostics?.scratch?.attested_at ?? []))],
     },
     writes, ws_frames_sent: sent,
@@ -348,6 +348,9 @@ export async function runRecord(env = process.env) {
   } catch (e) {
     return done({ overall: "FAIL", cause: "storyline_refused", reason: said(e), storyline_sha: storylineSha, chapters: [] });
   }
+  // The person's approval of THIS plan is the engine's approved snapshot (it exists only after a human answered the plan gate and a
+  // seat cannot write it): its digest is what this take runs and what the receipt names. Until then a scratch daemon takes no writes.
+  if (cfg.policy.gate) cfg.policy.gate.consented = storylineSha !== null;
   const down = await appUnreachable(cfg.policy);
   if (down) return done({ overall: "INCONCLUSIVE", cause: "app_unreachable", reason: down, storyline_sha: storylineSha, chapters: [] });
 
@@ -369,6 +372,13 @@ export async function runRecord(env = process.env) {
   for (const seg of story.segments) {
     try {
       await recordSegment(seg);
+      // The proof is asked again when the chapter ends: a daemon that stopped answering after this chapter wrote something fails the take.
+      if (cfg.policy.gate) {
+        const a = await attestScratch(cfg.policy);
+        if (!a.ok && scratchReceipt(cfg.policy, [path.join(segDir, seg.key)]).writes.length > 0) {
+          throw Object.assign(new Error(`attest_lost_after_writes: ${a.reason}`), { code: "attest_lost_after_writes" });
+        }
+      }
       chapters.push({ key: seg.key, title: seg.intro ? "Introduction" : seg.title, status: "ok" });
     } catch (e) {
       const code = e.code ?? "step_failed";
