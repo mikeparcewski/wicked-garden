@@ -242,10 +242,15 @@ export async function attestScratch(policy, { fetchImpl = fetch, timeoutMs = 500
   if (gate) gate.inflight = attestOnce(policy, { fetchImpl, timeoutMs }).finally(() => { gate.inflight = null; });
   return gate ? gate.inflight : attestOnce(policy, { fetchImpl, timeoutMs });
 }
-async function attestOnce(policy, { fetchImpl, timeoutMs }) {
+async function attestOnce(policy, opts) {
+  const r = await attestRaw(policy, opts);
+  // A failed proof withdraws the permission; a proof in flight does not (a write beside a renewal must not fail for it).
+  if (!r.ok && policy.gate) policy.gate.verified = false;
+  return r;
+}
+async function attestRaw(policy, { fetchImpl, timeoutMs }) {
   const gate = policy.gate;
   if (!gate) return { ok: false, reason: "no scratch target" };
-  gate.verified = false;
   const { id, pub } = policy.target.scratch;
   const nonce = crypto.randomBytes(16).toString("hex");
   const ctl = new AbortController();

@@ -336,3 +336,18 @@ const plain = scratchReceipt(demoPolicy({ appOrigin: 'http://127.0.0.1:9300', la
 console.log(JSON.stringify({ writes: r.writes.map((w) => w.path), sent: r.ws_frames_sent, attested: r.scratch.attested_at, id: r.scratch.id, plain }));
 """)
     assert got == {"writes": ["/api/v1/repos"], "sent": 3, "attested": ["a", "b"], "id": "launch-0001-abcd", "plain": {}}
+
+
+@needs_node
+def test_a_renewal_in_flight_does_not_withdraw_the_permission_a_write_beside_it_uses():
+    got = _node("""
+const { srv, origin } = await daemon('good');
+const p = policyFor(origin);
+await attestScratch(p);
+const inflight = attestScratch(p);                 // a renewal starts...
+const during = p.gate.verified;                    // ...and permission is still held while it runs
+await inflight;
+console.log(JSON.stringify({ during, after: p.gate.verified }));
+srv.close();
+""")
+    assert got == {"during": True, "after": True}
