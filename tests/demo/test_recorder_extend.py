@@ -249,3 +249,18 @@ srv.close();
     assert got["cause"] in ("scratch_not_attested", "recorder_deps_missing"), got
     assert got["disk"] == got["cause"]
 
+
+@needs_node
+def test_the_scratch_and_consent_objects_of_the_policy_are_frozen_all_the_way_down():
+    """garden#1733 review follow-up (b): the gate is the policy's one mutable part."""
+    got = _scratch_node("""
+const p = demoPolicy({ appOrigin: 'http://127.0.0.1:9300', launchPath: '/repos', target: { kind: 'loopback_app', studio: true, scratch: { id: ID, pub: pubOf(kp),
+  consent: { actor: 'p', at: '2026-12-18T00:00:00Z', repos: ['r'], fixtures: [{ name: 'a.csv', sha256: 'ab'.repeat(32), bytes: 3 }] } } } });
+const s = p.target.scratch, c = s.consent;
+const tryWrite = (f) => { try { f(); return false; } catch { return true; } };
+console.log(JSON.stringify({ frozen: [Object.isFrozen(s), Object.isFrozen(c), Object.isFrozen(c.repos), Object.isFrozen(c.fixtures), c.fixtures.length > 0 && Object.isFrozen(c.fixtures[0])],
+  edits: [tryWrite(() => { 'use strict'; s.id = 'x'; }), tryWrite(() => { c.actor = 'x'; }), tryWrite(() => { c.repos.push('y'); }), tryWrite(() => { c.fixtures[0].name = 'z'; })], gateMutable: (() => { p.gate.consented = true; return p.gate.consented; })() }));
+""")
+    assert got["frozen"] == [True] * 5
+    assert got["edits"] == [True] * 4
+    assert got["gateMutable"] is True

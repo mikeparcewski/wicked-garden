@@ -325,7 +325,9 @@ export function demoPolicy({ appOrigin, launchPath, target }) {
         const c = sc.consent;
         const consent = c && typeof c === "object" && typeof c.actor === "string" && typeof c.at === "string" && Array.isArray(c.repos)
           ? { actor: c.actor.slice(0, 200), at: c.at.slice(0, 40), repos: c.repos.filter((x) => typeof x === "string").slice(0, 5).map((x) => x.slice(0, 512)), fixtures: checkedFixtures(c.fixtures) } : null;
-        t = { kind: "loopback_app", studio: true, scratch: { id: String(sc.id), pub: String(sc.pub), consent } };
+        // Frozen all the way down (the gate is the policy's one mutable part): nothing edits the consent after the check.
+        if (consent) { Object.freeze(consent.repos); consent.fixtures.forEach((f) => Object.freeze(f)); Object.freeze(consent.fixtures); Object.freeze(consent); }
+        t = { kind: "loopback_app", studio: true, scratch: Object.freeze({ id: String(sc.id), pub: String(sc.pub), consent }) };
       }
       // Studio is one client-side app: a click moves between its pages without a request, so the frame "leaves" the
       // launch path. Its pages are all reads (every non-GET request is still refused), so the navigation base is the origin root.
