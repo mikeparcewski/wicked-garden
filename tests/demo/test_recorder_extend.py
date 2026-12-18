@@ -149,3 +149,17 @@ console.log(JSON.stringify(out));
     assert got["good"] == "ok"
     assert got["shape"] == {"keys": ["buffer", "mimeType", "name"], "isBuffer": True, "type": "object"}
     assert got["logged"] == ["people.csv"]
+
+
+def test_the_routes_digest_in_the_generated_list_is_the_digest_of_its_entries():
+    """scratch-routes.mjs carries ROUTES-SHA256 (crew pins the same value): recompute it from the entries so drift fails here too."""
+    import hashlib
+    import re
+    text = (DEMO / "scratch-routes.mjs").read_text()
+    pinned = re.search(r"ROUTES-SHA256 ([0-9a-f]{64})", text).group(1)
+    entries = re.findall(r'^  \["([A-Z]+)", /(.*)/\],$', text, re.M)
+    assert len(entries) >= 100
+    # The generator hashes `METHOD <python regex>`; the .mjs file writes the same regex with each `/` escaped.
+    digest = hashlib.sha256("\n".join(f"{m} {r.replace(chr(92) + '/', '/')}" for m, r in entries).encode()).hexdigest()
+    assert digest == pinned
+    assert pinned == "5a26c3a4e99e8a32caaa14c53503d2a2bb1656438807d52dec8b822a6be6ea3f"
