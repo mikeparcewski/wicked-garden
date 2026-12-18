@@ -121,6 +121,9 @@ export function sideEffectError(segmentKey, blocked) {
 
 const POLICY_SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 const MAX_HOPS = 5;
+// route.fetch has Playwright's default 30 s timeout. A write the recorder proxies can be a synchronous seat or build
+// call (a source Ask, a chat message, a produce) that takes longer than that, so the fetch waits up to two minutes.
+export const ROUTE_FETCH_TIMEOUT_MS = 120_000;
 /**
  * The first path segments of Studio's own client routes (read off the shipped Studio bundle and checked by loading each
  * one on a daemon: every one renders a page, any other first segment renders Studio's "Page not found"). A studio target
@@ -454,7 +457,7 @@ export async function armPolicy(context, policy, { navOf = () => "app", onBlocke
       let url = req.url();
       for (let hop = 0; ; hop++) {
         const nonce = row !== null ? crypto.randomBytes(16).toString("hex") : null;
-        const r = await route.fetch({ url, maxRedirects: 0, ...(nonce !== null ? { headers: { ...req.headers(), "x-wicked-scratch-nonce": nonce } } : {}) });
+        const r = await route.fetch({ url, maxRedirects: 0, timeout: ROUTE_FETCH_TIMEOUT_MS, ...(nonce !== null ? { headers: { ...req.headers(), "x-wicked-scratch-nonce": nonce } } : {}) });
         const status = r.status();
         if (row !== null) {
           row.status = status;

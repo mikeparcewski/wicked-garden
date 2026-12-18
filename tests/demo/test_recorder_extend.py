@@ -194,3 +194,29 @@ console.log(JSON.stringify({{ frozen: Object.isFrozen(policy), fn: typeof policy
         shutil.rmtree(root, ignore_errors=True)
     assert got == {"frozen": True, "fn": "function", "name": "people.csv", "bytes": 8, "unlisted": "fixture_unlisted",
                    "gate": True, "distinct": True, "plainNoFixtureOf": True, "plainFrozen": True, "targetFrozen": True}
+
+
+@needs_node
+def test_every_proxied_write_waits_past_playwrights_30s_default_for_a_seat_call():
+    """garden#1735: route.fetch defaults to 30 s and a source Ask / chat message is a synchronous seat call (35 s measured), so
+    the take failed with the write row status null. A 35 s stub is too slow for CI: the real armPolicy route handler runs
+    against a fake route whose fetch records its options, and the timeout must be set and longer than the seat call."""
+    from tests.demo.test_scratch_write_path import FAKE
+    got = _scratch_node(FAKE + """
+const { srv, origin } = await daemon('good');
+const p = policyFor(origin);
+const ctx = fakeContext();
+await armPolicy(ctx, p);
+const out = {};
+for (const path of ['/api/v1/sources/s/ask', '/api/v1/chats/c1/messages', '/api/v1/sources/s/query']) {
+  const r = fakeRoute('POST', origin + path);
+  await ctx.routes[0](r);
+  out[path] = { call: r.calls[0], timeout: r.fetches[0]?.timeout };
+}
+console.log(JSON.stringify(out));
+srv.close();
+""")
+    assert len(got) == 3
+    for path, v in got.items():
+        assert v["call"] == "fulfill", path
+        assert isinstance(v["timeout"], int) and v["timeout"] >= 120_000, (path, v)
