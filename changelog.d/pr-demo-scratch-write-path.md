@@ -1,0 +1,2 @@
+category: added
+The demo recorder can record real Studio interaction on a throwaway Studio daemon that crew started for the recording: writes are allowed only to that origin after it signs a fresh challenge, a deny list keeps sign-in, terminals and code installs refused, every write is listed in `record.json` (`writes`), and an editor's entry page loads as a document on any Studio take. Refs mikeparcewski/wicked-garden#1724
