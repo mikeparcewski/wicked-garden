@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [12.75.4] — 2026-12-18
+
+### Fixed
+
+- A demo recording on a throwaway Studio copy no longer fails at the probe with "Cannot add property fixtureOf, object is not extensible" (a defect in 12.75.3). (Refs #1730)
+
 ## [12.75.3] — 2026-12-18
 
 ### Added
