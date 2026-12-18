@@ -274,7 +274,11 @@ export function demoPolicy({ appOrigin, launchPath, target }) {
         // A throwaway daemon this launch started: a checked id and public key, never on a real daemon's port.
         if (!sc || typeof sc !== "object" || !/^[A-Za-z0-9-]{8,64}$/.test(String(sc.id)) || !/^[A-Za-z0-9_-]{43}$/.test(String(sc.pub))) throw new Error("the scratch target needs an id and an Ed25519 public key");
         if (FORBIDDEN_SCRATCH_PORTS.has(new URL(origin).port)) throw new Error("a scratch daemon is never on a real daemon's port");
-        t = { kind: "loopback_app", studio: true, scratch: { id: String(sc.id), pub: String(sc.pub) } };
+        // The person's consent as crew recorded it at launch, echoed into the receipt (checked shapes only).
+        const c = sc.consent;
+        const consent = c && typeof c === "object" && typeof c.actor === "string" && typeof c.at === "string" && Array.isArray(c.repos)
+          ? { actor: c.actor.slice(0, 200), at: c.at.slice(0, 40), repos: c.repos.filter((x) => typeof x === "string").slice(0, 5).map((x) => x.slice(0, 512)) } : null;
+        t = { kind: "loopback_app", studio: true, scratch: { id: String(sc.id), pub: String(sc.pub), consent } };
       }
       // Studio is one client-side app: a click moves between its pages without a request, so the frame "leaves" the
       // launch path. Its pages are all reads (every non-GET request is still refused), so the navigation base is the origin root.

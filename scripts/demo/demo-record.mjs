@@ -429,7 +429,7 @@ export async function runRecord(env = process.env) {
   // query, no body) and every proof the daemon gave. `blocked` stays the refusals.
   const writes = guards.flatMap((g) => g?.diagnostics?.writes ?? []);
   const scratch = cfg.policy.gate ? {
-    id: cfg.policy.target.scratch.id, origin: cfg.policy.appOrigin,
+    id: cfg.policy.target.scratch.id, origin: cfg.policy.appOrigin, consent: cfg.policy.target.scratch.consent,
     attested_at: [...new Set(guards.flatMap((g) => g?.diagnostics?.scratch?.attested_at ?? []))],
   } : null;
   return done({

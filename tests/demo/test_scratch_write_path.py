@@ -73,6 +73,15 @@ console.log(JSON.stringify({
 
 
 @needs_node
+def test_the_consent_crew_recorded_is_kept_in_checked_shape_for_the_receipt():
+    got = _node("""
+const mk = (consent) => demoPolicy({ appOrigin: 'http://127.0.0.1:9300', launchPath: '/', target: { kind: 'loopback_app', studio: true, scratch: { id: ID, pub: pubOf(kp), consent } } }).target.scratch.consent;
+console.log(JSON.stringify({ good: mk({ actor: 'priya', at: '2026-12-18T00:00:00Z', repos: ['a', 3, 'b'] }), odd: mk('yes'), missing: mk(undefined) }));
+""")
+    assert got == {"good": {"actor": "priya", "at": "2026-12-18T00:00:00Z", "repos": ["a", "b"]}, "odd": None, "missing": None}
+
+
+@needs_node
 def test_writes_are_refused_until_the_origin_proves_it_is_the_launched_daemon():
     got = _node("""
 const out = {};
