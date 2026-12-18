@@ -43,7 +43,7 @@ export const FINAL = "demo.mp4";
 /** Causes that are refusals (the host could not record: the engine offers a retry). Every other non-PASS cause is a
  *  verdict on the storyline's take (send-back to the plan). The engine keeps its own copy of this list. */
 export const REFUSAL_CAUSES = Object.freeze([
-  "unjailed_host", "recorder_deps_missing", "engine_refused", "app_unreachable", "encoder_failed", "capture_stalled",
+  "unjailed_host", "recorder_deps_missing", "engine_refused", "app_unreachable", "encoder_failed", "capture_stalled", "scratch_not_attested",
 ]);
 
 const INSTALL = {
@@ -253,7 +253,7 @@ export async function runProbe(env = process.env) {
       policy: cfg.policy, structureOnly: redact,
     });
   } catch (e) {
-    return result(cfg.root, { overall: "INCONCLUSIVE", cause: "app_unreachable", reason: said(e, redact) });
+    return result(cfg.root, { overall: "INCONCLUSIVE", cause: e?.code === "scratch_not_attested" ? "scratch_not_attested" : "app_unreachable", reason: said(e, redact) });
   }
   // A page that answered an error, left the launch path, or tried a request the policy refuses is not a probe the
   // plan should write from (and the recorder would meet the same).
@@ -270,6 +270,8 @@ export async function runProbe(env = process.env) {
   if (problems.length) return result(cfg.root, { overall: "INCONCLUSIVE", cause: "app_unreachable", reason: problems.join("; ") });
   return result(cfg.root, {
     overall: "PASS", launch_path: cfg.policy.launchUrl, structure_only: redact, page: `${r.slug}.json`,
+    // The probe may have written to a scratch daemon (first-run settings): disclosed like the take's writes.
+    ...(cfg.policy.gate ? { writes: r.writes ?? [] } : {}),
     // What the recorder will film (§13 A1.2): a crew app's own frame only, so the storyline targets it alone.
     ...(cfg.policy.target.kind === "crew_app" ? {
       recorded_view: "app_frame",
@@ -421,11 +423,19 @@ export async function runRecord(env = process.env) {
   const diagnostics = {
     ws_refused: [...new Set(guards.flatMap((g) => g?.diagnostics?.ws_refused ?? []))],
     ws_frames_dropped: guards.reduce((n, g) => n + (g?.diagnostics?.ws_frames_dropped ?? 0), 0),
+    ws_frames_sent: guards.reduce((n, g) => n + (g?.diagnostics?.ws_frames_sent ?? 0), 0),
   };
+  // The governed write path's receipt: every write the take made to the scratch daemon (method, path, status; no
+  // query, no body) and every proof the daemon gave. `blocked` stays the refusals.
+  const writes = guards.flatMap((g) => g?.diagnostics?.writes ?? []);
+  const scratch = cfg.policy.gate ? {
+    id: cfg.policy.target.scratch.id, origin: cfg.policy.appOrigin,
+    attested_at: [...new Set(guards.flatMap((g) => g?.diagnostics?.scratch?.attested_at ?? []))],
+  } : null;
   return done({
     overall: problems.length ? "FAIL" : "PASS",
     ...(problems.length ? { cause: "chapter_mismatch", reason: problems.join("; ") } : {}),
-    storyline_sha: storylineSha, read_only: blocked.length === 0, blocked: redact ? blocked.map(() => "(redacted)") : blocked,
+    storyline_sha: storylineSha, read_only: blocked.length === 0 && writes.length === 0, ...(scratch ? { scratch, writes } : {}), blocked: redact ? blocked.map(() => "(redacted)") : blocked,
     // By position, never by title (two chapters may share one).
     chapters: chapters.map((c, i) => ({
       ...c, start: ff.chapters[i]?.start ?? null, end: ff.chapters[i]?.end ?? null, ready_at: clock[i]?.ready_at ?? null, checkpoints: clock[i]?.checkpoints ?? [],
