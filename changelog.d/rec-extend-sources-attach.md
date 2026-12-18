@@ -1,0 +1,2 @@
+category: added
+The governed demo recorder can film a data question and a file upload on a throwaway Studio copy: `POST /sources/<n>/{test,check,ask,query}` are on the scratch write list, a new `attach` storyline step gives the page one crew-approved fixture by name (bytes re-hashed when used), and `in: "content"` is no longer refused for an attested scratch target (its deck or video frame is made by the chapter). A normal Studio target is unchanged. (Refs #1728)

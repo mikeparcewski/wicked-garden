@@ -66,6 +66,7 @@ field.
 | `card` | `title`, `body?`, `ms` (shows, holds, removes itself) |
 | `waitVisible` | `target` |
 | `waitForPath` | `path`: waits until the app is at that path or below it (under the launch path) |
+| `attach` | `target`, `file`: clicks the target (it opens a file chooser) and gives the page ONE approved fixture by NAME. Only on a throwaway-Studio recording, and only a name crew listed in `launch.json` at launch (copied from a repository copy; the plan gate shows the list). The bytes are re-hashed against that list when used; a path, an unlisted name or a changed file refuses the step. Never optional. |
 | `fast` | `label`, `factor` (2-16), `until: {target}` or `until: {path}` — a time-lapse over a real wait (up to 120 s) |
 | `time` | `label` (letters, digits, spaces, `._-`), `steps` — measures them into the chapter's timings (not nested) |
 

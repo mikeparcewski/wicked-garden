@@ -40,6 +40,7 @@ const TARGET_KINDS = ["role", "text", "section", "button", "testId", "css"];
 // The probe found no frame inside this page app, so `in: "content"` would wait for one that never loads (#1463).
 const NO_FRAME = '"in": "content" targets a frame inside the page, and the probe found none on this page (recorded_view "page", no frames): drop "in" and target the page itself';
 
+import { FIXTURE_NAME_RE } from "./fixtures.mjs";
 import { LAUNCH_PATH_RE, underPath as underBase } from "./readonly.mjs";
 
 class StorylineError extends Error {
@@ -145,6 +146,7 @@ const STEP_FIELDS = {
   point: ["target", "label"],
   unpoint: [],
   click: ["target"],
+  attach: ["target", "file"],
   type: ["target", "text"],
   hold: ["ms"],
   card: ["title", "body", "ms"],
@@ -181,6 +183,14 @@ function stepBody(verb, s, w, nav, depth, where) {
     case "point": return { verb, target: target(a.target, `${w}.target`, nav), label: str(a.label, `${w}.label`, { max: 120 }) };
     case "unpoint": return { verb };
     case "click": return { verb, target: target(a.target, `${w}.target`, nav) };
+    case "attach": {
+      // Only a scratch target with an approved fixture list takes a file, and only one of ITS names (never a path).
+      if (!nav?.scratch) refuse(w, "attaches a file only on a throwaway Studio recording");
+      const file = str(a.file, `${w}.file`, { max: 64 });
+      if (!FIXTURE_NAME_RE.test(file)) refuse(`${w}.file`, "must be a fixture name (letters, digits, . _ -), never a path");
+      if (!nav.fixtures?.includes(file)) refuse(`${w}.file`, `is not on the approved fixture list (${(nav.fixtures ?? []).join(", ") || "none"})`);
+      return { verb, target: target(a.target, `${w}.target`, nav), file };
+    }
     case "type": return { verb, target: target(a.target, `${w}.target`, nav), text: str(a.text, `${w}.text`) };
     case "hold": return { verb, ms: int(a.ms, `${w}.ms`, 0, LIMITS.ms) };
     case "card": return { verb, title: str(a.title, `${w}.title`, { max: 200 }), body: str(a.body, `${w}.body`, { optional: true }),
@@ -216,7 +226,7 @@ export function fixedSeconds(steps) {
     switch (s.verb) {
       case "go": return t + 3;
       case "caption": return t + (s.readMs ?? 9000) / 1000 + 0.5;
-      case "point": case "click": return t + 3;
+      case "point": case "click": case "attach": return t + 3;
       case "type": return t + 3 + (s.text.length * 0.03);
       case "hold": return t + s.ms / 1000;
       case "card": return t + s.ms / 1000 + 1;
@@ -234,7 +244,7 @@ export function fixedSeconds(steps) {
  *
  * @param {unknown} raw         the parsed storyline.json
  * @param {unknown} chapters    the parsed chapters.json (the approved plan)
- * @param {{appOrigin: string, launchPath: string, contentOnly?: boolean, noFrame?: boolean}} nav  from the engine, never from the storyline
+ * @param {{appOrigin: string, launchPath: string, contentOnly?: boolean, noFrame?: boolean, scratch?: boolean, fixtures?: string[]}} nav  from the engine, never from the storyline
  */
 export function checkStoryline(raw, chapters, nav) {
   try {
@@ -408,6 +418,7 @@ async function runStep(ctx, s, deadline = null) {
   switch (s.verb) {
     case "go": await ctx.go(s.path); await ctx.checkpoint("go"); break;
     case "caption": await ctx.caption(esc(s.kicker), esc(s.title), esc(s.body ?? ""), s.readMs); break;
+    case "attach": await ctx.attach(locate(ctx, s.target), s.file, bound); await ctx.checkpoint("attach"); break;
     case "point": await ctx.point(locate(ctx, s.target), s.label, bound); break; // a text sink: plain
     case "unpoint": await ctx.unpoint(); break;
     case "click": await ctx.click(locate(ctx, s.target), bound); await ctx.checkpoint("click"); break;

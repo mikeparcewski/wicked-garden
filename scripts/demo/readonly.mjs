@@ -13,6 +13,7 @@
 
 import crypto from "node:crypto";
 import { SCRATCH_WRITES } from "./scratch-routes.mjs";
+import { checkedFixtures } from "./fixtures.mjs";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const LOOPBACK_HOST = /^(localhost|[a-z0-9-]+\.localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
@@ -320,7 +321,7 @@ export function demoPolicy({ appOrigin, launchPath, target }) {
         // The person's consent as crew recorded it at launch, echoed into the receipt (checked shapes only).
         const c = sc.consent;
         const consent = c && typeof c === "object" && typeof c.actor === "string" && typeof c.at === "string" && Array.isArray(c.repos)
-          ? { actor: c.actor.slice(0, 200), at: c.at.slice(0, 40), repos: c.repos.filter((x) => typeof x === "string").slice(0, 5).map((x) => x.slice(0, 512)) } : null;
+          ? { actor: c.actor.slice(0, 200), at: c.at.slice(0, 40), repos: c.repos.filter((x) => typeof x === "string").slice(0, 5).map((x) => x.slice(0, 512)), fixtures: checkedFixtures(c.fixtures) } : null;
         t = { kind: "loopback_app", studio: true, scratch: { id: String(sc.id), pub: String(sc.pub), consent } };
       }
       // Studio is one client-side app: a click moves between its pages without a request, so the frame "leaves" the

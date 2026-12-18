@@ -82,7 +82,7 @@ def test_the_consent_crew_recorded_is_kept_in_checked_shape_for_the_receipt():
 const mk = (consent) => demoPolicy({ appOrigin: 'http://127.0.0.1:9300', launchPath: '/', target: { kind: 'loopback_app', studio: true, scratch: { id: ID, pub: pubOf(kp), consent } } }).target.scratch.consent;
 console.log(JSON.stringify({ good: mk({ actor: 'priya', at: '2026-12-18T00:00:00Z', repos: ['a', 3, 'b'] }), odd: mk('yes'), missing: mk(undefined) }));
 """)
-    assert got == {"good": {"actor": "priya", "at": "2026-12-18T00:00:00Z", "repos": ["a", "b"]}, "odd": None, "missing": None}
+    assert got == {"good": {"actor": "priya", "at": "2026-12-18T00:00:00Z", "repos": ["a", "b"], "fixtures": []}, "odd": None, "missing": None}
 
 
 @needs_node
@@ -137,7 +137,7 @@ console.log(JSON.stringify({
   open: d('POST', '/api/v1/open'), scripts: d('POST', '/api/v1/scripts'), preset: d('PUT', '/api/v1/presets/x'), skillNew: d('POST', '/api/v1/skills'),
   deliver: d('POST', '/api/v1/runs/r/deliver'), publish: d('POST', '/api/v1/projects/p/product/publish'), voiceModel: d('POST', '/api/v1/voice/model'), localModel: d('PUT', '/api/v1/local-models'),
   runLaunch: d('POST', '/api/v1/runs'), gate: d('POST', '/api/v1/runs/r/gate'), docs: d('POST', '/api/v1/projects/p/interactive/api/docs'), memory: d('POST', '/api/v1/memory/retire'), unknownFuture: d('POST', '/api/v1/brand-new-thing'),
-  wrongMethod: d('DELETE', '/api/v1/chats'), schedules: d('POST', '/api/v1/schedules'), campaigns: d('POST', '/api/v1/campaigns'), sourceQuery: d('POST', '/api/v1/sources/s/query'), localModels: d('POST', '/api/v1/local-models/test'), mcpInspect: d('POST', '/api/v1/mcp-inspect/sessions'), appActions: d('POST', '/api/v1/apps/a/actions/x/run'), steeringImport: d('POST', '/api/v1/governance/steering/import'), linked: d('POST', '/api/v1/linked-issues/preview'), seatBase: d('PUT', '/api/v1/repos/r/seat-base'), freeze: d('PUT', '/api/v1/deliveries/freeze'),
+  wrongMethod: d('DELETE', '/api/v1/chats'), schedules: d('POST', '/api/v1/schedules'), campaigns: d('POST', '/api/v1/campaigns'), sourceDescribe: d('POST', '/api/v1/sources/s/describe'), localModels: d('POST', '/api/v1/local-models/test'), mcpInspect: d('POST', '/api/v1/mcp-inspect/sessions'), appActions: d('POST', '/api/v1/apps/a/actions/x/run'), steeringImport: d('POST', '/api/v1/governance/steering/import'), linked: d('POST', '/api/v1/linked-issues/preview'), seatBase: d('PUT', '/api/v1/repos/r/seat-base'), freeze: d('PUT', '/api/v1/deliveries/freeze'),
 }));
 srv.close();
 """)

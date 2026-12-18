@@ -44,6 +44,7 @@ export function makeCtx(stage, timings) {
     point: (locator, label, opts) => stage.point(locator, label, opts),
     unpoint: () => stage.unpoint(),
     click: (locator, opts) => stage.click(locator, opts),
+    attach: (locator, name, opts) => stage.attach(locator, name, opts),
     type: (locator, text, opts) => stage.type(locator, text, opts),
     fast: (label, factor, fn) => stage.fast(label, factor, fn),
     card: (html, ms) => stage.card(html, ms),
