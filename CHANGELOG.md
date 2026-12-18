@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [12.75.2] — 2026-12-18
+
+Patch release on 12.75.1 for wicked-crew 0.28.3 and wicked-studio 0.24.1. One change: the governed write path for demo recordings on a throwaway Studio daemon (garden#1728). This release moves the Claude Code catalog `ref` to `v12.75.2`.
+
+### Added
+
+- The demo recorder can record real Studio interaction on a throwaway Studio daemon that crew started for the recording: writes are allowed only to that origin after it signs a fresh challenge, a deny list keeps sign-in, terminals and code installs refused, every write is listed in `record.json` (`writes`), and an editor's entry page loads as a document on any Studio take. Refs mikeparcewski/wicked-garden#1724
+
 ## [12.75.1] — 2026-12-17
 
 Patch release on 12.75.0 for wicked-crew 0.28.1 and wicked-core-ts 0.19.1. First change since 12.75.0: the demo recorder may film Studio's own pages (garden#1724) and the apps skill's review and QE steps ask only for what crew produces (garden#1725). This release moves the Claude Code catalog `ref` to `v12.75.1`.
