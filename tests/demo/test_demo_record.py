@@ -739,3 +739,14 @@ def test_a_page_that_swaps_its_sheets_while_it_starts_still_records(app, tmp_pat
     v = _run("record", tmp_path, origin, [{"waitVisible": {"target": {"text": "rows saved", "in": "content"}}}, {"hold": {"ms": 600}}],
              launch="/apps/esc4", target='{"kind":"crew_app","id":"esc4"}', ready=CREW_READY)
     assert v["overall"] == "PASS" and v["view"] == "app_frame", v
+
+
+@needs_node
+def test_take_minutes_is_a_whole_number_from_20_to_150_or_the_storyline_is_refused():
+    base, chapters = _story([{"hold": {"ms": 300}}])
+    for ok in (20, 90, 150):
+        assert _check({**base, "take_minutes": ok}, chapters).get("ok"), ok
+    assert _check(base, chapters).get("ok")
+    for bad in (19, 151, 90.5, "90", None, -1):
+        got = _check({**base, "take_minutes": bad}, chapters)
+        assert got.get("code") == "storyline_refused" and got["where"] == "storyline.take_minutes", (bad, got)

@@ -17,7 +17,7 @@ export const KEY_MAX = 48;
 export const KEY_RE = new RegExp(`^[a-z0-9][a-z0-9-]{0,${KEY_MAX - 1}}$`);
 export const LIMITS = Object.freeze({
   chapters: 12, steps: 60, ms: 30_000, text: 500, fileBytes: 64 * 1024, factorMin: 2, factorMax: 16, nth: 50,
-  introMinMs: 1500, hide: 12,
+  introMinMs: 1500, hide: 12, takeMinutesMin: 20, takeMinutesMax: 150,
   // The most a take may spend on its own fixed timing (holds, captions, cards and each step's own motion), well
   // under the engine's 20-minute deadline: a storyline that could never finish is refused here (a verdict on the
   // storyline). Waits on the app are bounded by their timeouts and by that deadline (a slow app is the host's).
@@ -258,7 +258,9 @@ export function checkStoryline(raw, chapters, nav) {
 
 function checkStorylineInner(raw, chapters, nav) {
   const s = obj(raw, "storyline");
-  only(s, ["title", "ready", "intro", "segments", "closing", "brand", "hide"], "storyline");
+  only(s, ["title", "ready", "intro", "segments", "closing", "brand", "hide", "take_minutes"], "storyline");
+  // How long the engine lets this take run (read by wicked-core from the approved plan; refused outside 20-150, never shortened).
+  int(s.take_minutes, "storyline.take_minutes", LIMITS.takeMinutesMin, LIMITS.takeMinutesMax, { optional: true });
   const out = {
     title: str(s.title, "storyline.title", { max: 200, oneLine: true }),
     ready: target(s.ready, "storyline.ready", nav),
