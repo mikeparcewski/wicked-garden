@@ -129,7 +129,7 @@ export const ROUTE_FETCH_TIMEOUT_MS = 120_000;
  * five hung hops cannot hold a page ten minutes), or 0 when it is spent.
  */
 export function hopTimeoutMs(startedAt, now = performance.now(), budget = ROUTE_FETCH_TIMEOUT_MS) {
-  return Math.max(0, budget - (now - startedAt));
+  return Math.max(0, Math.ceil(budget - (now - startedAt)));
 }
 /**
  * The first path segments of Studio's own client routes (read off the shipped Studio bundle and checked by loading each
