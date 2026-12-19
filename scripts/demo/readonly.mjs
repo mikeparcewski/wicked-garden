@@ -124,6 +124,10 @@ const MAX_HOPS = 5;
 // route.fetch has Playwright's default 30 s timeout. A write the recorder proxies can be a synchronous seat or build
 // call (a source Ask, a chat message, a produce) that takes longer than that, so the fetch waits up to two minutes.
 export const ROUTE_FETCH_TIMEOUT_MS = 120_000;
+/** The blocked-request line for a redirect chain that has no time left. */
+export function chainBudgetSpent(method, url) {
+  return `${method} ${url} (no time left: the redirect chain's ${ROUTE_FETCH_TIMEOUT_MS / 1000} s budget is spent)`;
+}
 /**
  * The timeout for one hop of a redirect chain: what is left of the chain's one overall budget (not a fresh 120 s per hop, so
  * five hung hops cannot hold a page ten minutes), or 0 when it is spent.
@@ -468,7 +472,7 @@ export async function armPolicy(context, policy, { navOf = () => "app", onBlocke
       for (let hop = 0; ; hop++) {
         const budget = hopTimeoutMs(chainStart);
         if (budget === 0) {
-          blocked.push(`${m} ${url} (the redirect chain used its ${ROUTE_FETCH_TIMEOUT_MS / 1000} s)`);
+          blocked.push(chainBudgetSpent(m, url));
           return route.abort("timedout");
         }
         const nonce = row !== null ? crypto.randomBytes(16).toString("hex") : null;

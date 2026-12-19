@@ -770,3 +770,9 @@ def test_a_redirect_chain_shares_one_timeout_budget():
         "console.log(JSON.stringify([hopTimeoutMs(1000, 1000), hopTimeoutMs(1000, 91000), hopTimeoutMs(1000, 1000 + ROUTE_FETCH_TIMEOUT_MS), hopTimeoutMs(1000, 999999)]));"
     ))
     assert got == [120000, 30000, 0, 0]
+    # The abort a spent budget makes: hopTimeoutMs 0 is what the route handler checks, and its line names the budget.
+    line = json.loads(_node(
+        "import { chainBudgetSpent } from './readonly.mjs';"
+        "console.log(JSON.stringify(chainBudgetSpent('GET', 'http://127.0.0.1:1/a')));"
+    ))
+    assert line == "GET http://127.0.0.1:1/a (no time left: the redirect chain's 120 s budget is spent)"
