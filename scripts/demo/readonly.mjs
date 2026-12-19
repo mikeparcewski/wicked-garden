@@ -128,7 +128,7 @@ export const ROUTE_FETCH_TIMEOUT_MS = 120_000;
  * The timeout for one hop of a redirect chain: what is left of the chain's one overall budget (not a fresh 120 s per hop, so
  * five hung hops cannot hold a page ten minutes), or 0 when it is spent.
  */
-export function hopTimeoutMs(startedAt, now = Date.now(), budget = ROUTE_FETCH_TIMEOUT_MS) {
+export function hopTimeoutMs(startedAt, now = performance.now(), budget = ROUTE_FETCH_TIMEOUT_MS) {
   return Math.max(0, budget - (now - startedAt));
 }
 /**
@@ -464,7 +464,7 @@ export async function armPolicy(context, policy, { navOf = () => "app", onBlocke
     // without asking again, so the chain is walked here and every hop decided before the browser sees any of it.
     try {
       let url = req.url();
-      const chainStart = Date.now();
+      const chainStart = performance.now(); // monotonic: a clock correction must not stretch the budget
       for (let hop = 0; ; hop++) {
         const budget = hopTimeoutMs(chainStart);
         if (budget === 0) {
