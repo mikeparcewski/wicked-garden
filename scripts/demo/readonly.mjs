@@ -199,7 +199,7 @@ export const SCRATCH_DENY = [
   [/^\/api\/v1\/editors(\/|$)/, "installing or granting an editor (code)"],
   [/^\/api\/v1\/sources\/web\/install$/, "installing a web source (a container)"],
   [/^\/api\/v1\/skills\/(publish|[^/]+\/(files|replace)|support)(\/|$)/, "writing skill code"],
-  [/^\/api\/v1\/(projects\/[^/]+\/demo|runs\/[^/]+\/(demo|walkthrough))(\/|$)/, "a recording inside a recording"],
+  [/^\/api\/v1\/(projects\/[^/]+\/demo|runs\/[^/]+\/(demo(?!\/(export|script)$)|walkthrough))(\/|$)/, "a recording inside a recording"],
   [/^\/api\/v1\/scratch(\/|$)/, "the scratch daemon's own marker"],
   [/^\/oauth(\/|$)/, "sign-in"],
   [/^\/api\/v1\/runs\/[^/]+\/(deliver|redeliver|tracker-actions)$/, "writing to GitHub, a tracker or another outside system"],
