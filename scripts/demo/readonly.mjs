@@ -196,7 +196,7 @@ export const SCRATCH_DENY = [
   [/^\/api\/v1\/mcp\/(servers\/(?!preview$).+|oauth|call|registry|ask)(\/|$)/, "an MCP server (a command), sign-in or call (only the REST fixture source's preview and save are taken)"],
   [/^\/api\/v1\/terminals(\/|$)/, "a terminal (runs programs)"],
   [/^\/api\/v1\/system\/(restart|cluster|seat-images)(\/|$)/, "daemon or cluster control"],
-  [/^\/api\/v1\/editors(\/|$)/, "installing or granting an editor (code)"],
+  [/^\/api\/v1\/editors\/[^/]+\/(grants|[^/]+\/entry-grant)$/, "granting an editor a permission (code)"],
   [/^\/api\/v1\/sources\/web\/install$/, "installing a web source (a container)"],
   [/^\/api\/v1\/skills\/(publish|[^/]+\/(files|replace)|support)(\/|$)/, "writing skill code"],
   [/^\/api\/v1\/(projects\/[^/]+\/demo|runs\/[^/]+\/(demo(?!\/(export|script)$)|walkthrough))(\/|$)/, "a recording inside a recording"],

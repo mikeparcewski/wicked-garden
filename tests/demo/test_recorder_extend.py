@@ -162,7 +162,7 @@ def test_the_routes_digest_in_the_generated_list_is_the_digest_of_its_entries():
     # The generator hashes `METHOD <python regex>`; the .mjs file writes the same regex with each `/` escaped.
     digest = hashlib.sha256("\n".join(f"{m} {r.replace(chr(92) + '/', '/')}" for m, r in entries).encode()).hexdigest()
     assert digest == pinned
-    assert pinned == "ef016419336f34cdc24cc50d94ad51300b1ef7d011e65443c57479f9d9308f65"
+    assert pinned == "a187156288bdbfff086f5a4d23c0293a77cd1575f3a6ab0f61395f86a5c4b3e5"
 
 
 @needs_node
