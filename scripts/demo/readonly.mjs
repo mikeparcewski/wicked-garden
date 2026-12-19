@@ -125,6 +125,13 @@ const MAX_HOPS = 5;
 // call (a source Ask, a chat message, a produce) that takes longer than that, so the fetch waits up to two minutes.
 export const ROUTE_FETCH_TIMEOUT_MS = 120_000;
 /**
+ * The timeout for one hop of a redirect chain: what is left of the chain's one overall budget (not a fresh 120 s per hop, so
+ * five hung hops cannot hold a page ten minutes), or 0 when it is spent.
+ */
+export function hopTimeoutMs(startedAt, now = Date.now(), budget = ROUTE_FETCH_TIMEOUT_MS) {
+  return Math.max(0, budget - (now - startedAt));
+}
+/**
  * The first path segments of Studio's own client routes (read off the shipped Studio bundle and checked by loading each
  * one on a daemon: every one renders a page, any other first segment renders Studio's "Page not found"). A studio target
  * may load only these as a DOCUMENT; the daemon's own handlers (`/api`, `/ws`, anything else) are never in the list, so a
@@ -132,7 +139,7 @@ export const ROUTE_FETCH_TIMEOUT_MS = 120_000;
  */
 export const STUDIO_PAGE_ROOTS = new Set([
   "agents", "apps", "build", "everything", "insights", "jobs", "learn", "mcp", "memory", "needs", "plugins", "projects",
-  "repo-detail", "repos", "report", "rules", "runs", "s", "skills", "sources", "steering", "system", "testing", "understand",
+  "repo-detail", "repos", "report", "rules", "runs", "s", "skills", "sources", "steering", "system", "testing", "theme", "understand",
   "watch", "workflows",
 ]);
 /**
@@ -457,9 +464,15 @@ export async function armPolicy(context, policy, { navOf = () => "app", onBlocke
     // without asking again, so the chain is walked here and every hop decided before the browser sees any of it.
     try {
       let url = req.url();
+      const chainStart = Date.now();
       for (let hop = 0; ; hop++) {
+        const budget = hopTimeoutMs(chainStart);
+        if (budget === 0) {
+          blocked.push(`${m} ${url} (the redirect chain used its ${ROUTE_FETCH_TIMEOUT_MS / 1000} s)`);
+          return route.abort("timedout");
+        }
         const nonce = row !== null ? crypto.randomBytes(16).toString("hex") : null;
-        const r = await route.fetch({ url, maxRedirects: 0, timeout: ROUTE_FETCH_TIMEOUT_MS, ...(nonce !== null ? { headers: { ...req.headers(), "x-wicked-scratch-nonce": nonce } } : {}) });
+        const r = await route.fetch({ url, maxRedirects: 0, timeout: budget, ...(nonce !== null ? { headers: { ...req.headers(), "x-wicked-scratch-nonce": nonce } } : {}) });
         const status = r.status();
         if (row !== null) {
           row.status = status;

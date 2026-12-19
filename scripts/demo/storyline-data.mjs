@@ -126,16 +126,16 @@ function target(t, where, nav) {
   }
   out.nth = int(t.nth, `${where}.nth`, 0, LIMITS.nth, { optional: true });
   if (t.in !== undefined) {
-    if (t.in !== "content") refuse(`${where}.in`, 'must be "content" (the app\'s own frame inside the page) or absent');
-    out.in = "content";
+    if (t.in !== "content" && t.in !== "document") refuse(`${where}.in`, 'must be "content" (the app\'s own frame inside the page), "document" (the document frame an editor draws inside that frame) or absent');
+    out.in = t.in;
   }
-  if (nav?.noFrame && out.in === "content") {
+  if (nav?.noFrame && (out.in === "content" || out.in === "document")) {
     refuse(`${where}.in`, NO_FRAME);
   }
   // A crew app's take shows only the app's own frame (§13 A1.2): studio's page around it is hidden, so a target
   // there could never be seen.
-  if (nav?.contentOnly && out.in !== "content") {
-    refuse(`${where}.in`, 'must be "content": a crew app is recorded in its own frame only, and studio\'s page around it is hidden');
+  if (nav?.contentOnly && out.in !== "content" && out.in !== "document") {
+    refuse(`${where}.in`, 'must be "content" or "document": a crew app is recorded in its own frame only, and studio\'s page around it is hidden');
   }
   return out;
 }
@@ -360,14 +360,23 @@ function sectionIn(base, title) {
   return innermost(heading).or(innermost(base.getByText(title, { exact: true }))).first();
 }
 
-/** A Playwright locator for a checked target: in the app frame, or (`in: "content"`) the first frame inside it. */
+/**
+ * The base a target is looked up in: the app frame; `in: "content"` the first frame inside it; `in: "document"` the editor's
+ * document frame (a srcdoc frame, test id `page-frame`) nested inside that content frame, where an editor's document text lives.
+ */
+export function frameBase(ctx, t) {
+  if (t.in === "document") return ctx.app.frameLocator("iframe").first().frameLocator('iframe[data-testid="page-frame"]').first();
+  return t.in === "content" ? ctx.app.frameLocator("iframe").first() : ctx.app;
+}
+
+/** A Playwright locator for a checked target (see {@link frameBase} for where it looks). */
 export function locate(ctx, t) {
-  const app = t.in === "content" ? ctx.app.frameLocator("iframe").first() : ctx.app;
+  const app = frameBase(ctx, t);
   let loc;
   switch (t.kind) {
     case "role": loc = app.getByRole(t.value, t.name !== undefined ? { name: t.name, exact: t.exact ?? false } : {}); break;
     case "text": loc = app.getByText(t.value, { exact: t.exact ?? false }); break;
-    case "section": loc = t.in === "content" ? sectionIn(app, t.value) : ctx.section(t.value); break;
+    case "section": loc = t.in !== undefined ? sectionIn(app, t.value) : ctx.section(t.value); break;
     case "button": loc = app.locator("button").filter({ hasText: t.value }); break;
     case "testId": loc = app.getByTestId(t.value); break;
     case "css": loc = app.locator(t.value); break;
@@ -391,7 +400,7 @@ function cardHtml(title, body) {
 /** A step, as a failure or a skip names it: its place in the storyline, its verb and its target. */
 export function describeStep(s) {
   const t = s.target ?? s.until?.target;
-  const what = t ? ` ${t.kind} ${JSON.stringify(t.value)}${t.name !== undefined ? ` ${JSON.stringify(t.name)}` : ""}${t.in ? " in content" : ""}` : "";
+  const what = t ? ` ${t.kind} ${JSON.stringify(t.value)}${t.name !== undefined ? ` ${JSON.stringify(t.name)}` : ""}${t.in ? ` in ${t.in}` : ""}` : "";
   return `${s.at ?? "a step"} (${s.verb}${what})`;
 }
 
