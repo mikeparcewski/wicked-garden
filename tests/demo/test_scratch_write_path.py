@@ -131,7 +131,7 @@ console.log(JSON.stringify({
   seatLogout: d('POST', '/api/v1/seats/claude/logout'), terminal: d('POST', '/api/v1/terminals'),
   mcpServer: d('POST', '/api/v1/mcp/servers'), mcpCall: d('POST', '/api/v1/mcp/call'), restart: d('POST', '/api/v1/system/restart'),
   cluster: d('POST', '/api/v1/system/cluster/install'), editorInstall: d('POST', '/api/v1/editors'), editorEnable: d('POST', '/api/v1/editors/e/enabled'), editorRemove: d('DELETE', '/api/v1/editors/e'), editorGrants: d('POST', '/api/v1/editors/e/grants'), editorEntryGrant: d('POST', '/api/v1/editors/e/1/entry-grant'), webInstall: d('POST', '/api/v1/sources/web/install'),
-  nestedDemo: d('POST', '/api/v1/projects/p/demo'), demoScript: d('PUT', '/api/v1/runs/r/demo/script'), marker: d('POST', '/api/v1/scratch/x'),
+  nestedDemo: d('POST', '/api/v1/projects/p/demo'), demoFile: d('POST', '/api/v1/projects/p/demo/file'), demoScript: d('PUT', '/api/v1/runs/r/demo/script'), marker: d('POST', '/api/v1/scratch/x'),
   encoded: d('POST', '/%61pi/v1/auth/tokens'), dotdot: d('POST', '/api/v1/repos/../auth/tokens'), doubleEnc: d('POST', '/api/v1/%2561uth/tokens'),
   notApi: d('POST', '/oauth/cb'), root: d('POST', '/x'), get: d('GET', '/api/v1/auth/tokens'),
   open: d('POST', '/api/v1/open'), scripts: d('POST', '/api/v1/scripts'), preset: d('PUT', '/api/v1/presets/x'), skillNew: d('POST', '/api/v1/skills'),
@@ -142,7 +142,7 @@ console.log(JSON.stringify({
 srv.close();
 """)
     allowed = {k for k, v in got.items() if v}
-    assert allowed == {"repo", "settings", "chat", "appQuery", "mcpPreview", "get", "runLaunch", "gate", "docs", "memory", "campaigns", "schedulePut", "scheduleRun", "learnRun", "evals", "scheduleDel", "learnDel", "campCancel", "campResume", "srcPreview", "srcSave", "mcpServer", "demoExport", "demoScript", "editorInstall", "editorEnable", "editorRemove"}, got
+    assert allowed == {"repo", "settings", "chat", "appQuery", "mcpPreview", "get", "runLaunch", "gate", "docs", "memory", "campaigns", "schedulePut", "scheduleRun", "learnRun", "evals", "scheduleDel", "learnDel", "campCancel", "campResume", "srcPreview", "srcSave", "mcpServer", "demoExport", "demoScript", "editorInstall", "editorEnable", "editorRemove", "nestedDemo"}, got
 
 
 @needs_node
