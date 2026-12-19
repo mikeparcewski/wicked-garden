@@ -739,3 +739,40 @@ def test_a_page_that_swaps_its_sheets_while_it_starts_still_records(app, tmp_pat
     v = _run("record", tmp_path, origin, [{"waitVisible": {"target": {"text": "rows saved", "in": "content"}}}, {"hold": {"ms": 600}}],
              launch="/apps/esc4", target='{"kind":"crew_app","id":"esc4"}', ready=CREW_READY)
     assert v["overall"] == "PASS" and v["view"] == "app_frame", v
+
+
+@needs_node
+def test_the_theme_page_is_a_studio_page_and_the_document_frame_is_a_target_scope():
+    """c-rec-fix (b): `go /theme` is a Studio page; `in: "document"` names the editor's nested srcdoc frame."""
+    got = json.loads(_node(
+        "import { studioPagePath } from './readonly.mjs';"
+        "console.log(JSON.stringify({ theme: studioPagePath('/theme'), themeUp: studioPagePath('/Theme'), other: studioPagePath('/themes-x') }));"
+    ))
+    assert got == {"theme": True, "themeUp": False, "other": False}
+    ok = _check(*_story([{"click": {"target": {"text": "Heading", "in": "document"}}}]))
+    assert ok["ok"], ok
+    assert _check(*_story([{"click": {"target": {"text": "x", "in": "deep"}}}])).get("code") == "storyline_refused"
+    assert _check(*_story([{"click": {"target": {"text": "x", "in": "document"}}}]), no_frame=True).get("code") == "storyline_refused"
+    calls = json.loads(_node(
+        "import { frameBase } from './storyline-data.mjs';"
+        "const mk = (log) => ({ frameLocator: (s) => { log.push(s); return { first: () => mk(log) }; } });"
+        "const run = (t) => { const log = []; frameBase({ app: mk(log) }, t); return log; };"
+        "console.log(JSON.stringify({ doc: run({ in: 'document' }), content: run({ in: 'content' }), none: run({}) }));"
+    ))
+    assert calls == {"doc": ["iframe", 'iframe[data-testid="page-frame"]'], "content": ["iframe"], "none": []}
+
+
+@needs_node
+def test_a_redirect_chain_shares_one_timeout_budget():
+    """garden 12.75.5 follow-up N1: five hung hops must not take five times the route.fetch timeout."""
+    got = json.loads(_node(
+        "import { hopTimeoutMs, ROUTE_FETCH_TIMEOUT_MS } from './readonly.mjs';"
+        "console.log(JSON.stringify([hopTimeoutMs(1000, 1000), hopTimeoutMs(1000, 91000), hopTimeoutMs(1000, 1000 + ROUTE_FETCH_TIMEOUT_MS), hopTimeoutMs(1000, 999999)]));"
+    ))
+    assert got == [120000, 30000, 0, 0]
+    # The abort a spent budget makes: hopTimeoutMs 0 is what the route handler checks, and its line names the budget.
+    line = json.loads(_node(
+        "import { chainBudgetSpent } from './readonly.mjs';"
+        "console.log(JSON.stringify(chainBudgetSpent('GET', 'http://127.0.0.1:1/a')));"
+    ))
+    assert line == "GET http://127.0.0.1:1/a (no time left: the redirect chain's 120 s budget is spent)"
