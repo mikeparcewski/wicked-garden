@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [12.75.6] — 2026-12-19
+
+### Fixed
+
+- Recording a demo: a storyline can target text inside an editor's document frame (`"in": "document"`), `go /theme` is a Studio page the recorder allows, and a redirect chain shares one timeout budget instead of five. (Refs #1738, #1739)
+
 ## [12.75.5] — 2026-12-18
 
 ### Fixed
