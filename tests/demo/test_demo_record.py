@@ -770,3 +770,22 @@ def test_take_minutes_text_is_checked_as_written_so_it_matches_the_engine():
     for bad in ("0", "19", "151", "20.0", "1.5e2", "9e1", "90.5", '"90"', "null", "-20"):
         got = parse(bad)
         assert got.get("code") == "storyline_refused" and got["where"] == "storyline.take_minutes", (bad, got)
+
+
+@needs_node
+def test_take_minutes_is_read_from_the_text_not_from_the_node_21_only_reviver_source():
+    """garden#1741 R-B P2: the reviver's source text exists only on Node 21+ (engines says >=20): the scanner must give the same answer anywhere."""
+    src = (DEMO / "storyline-data.mjs").read_text()
+    assert "context.source" not in src and "ctx?.source" not in src
+    texts = [
+        '{"take_minutes": 90}', '{"take_minutes":20.0,"a":1}', '{"a":{"take_minutes":999},"take_minutes":1.5e2}',
+        '{"a":"x \\" take_minutes\\":5","take_minutes" : 150 }', '{"a":{"take_minutes":999}}', '{"take_minutes":"90"}', '{"take_minutes":null}', '{"take_minutes":9e1}',
+    ]
+    for tx in texts:
+        json.loads(tx)  # every case is valid JSON
+    got = json.loads(_node(
+        "import { topLevelValueLexeme as f } from './storyline-data.mjs';"
+        f"const texts = {json.dumps(texts)};"
+        "console.log(JSON.stringify(texts.map((s) => f(s, 'take_minutes'))));"
+    ))
+    assert got == ["90", "20.0", "1.5e2", "150", None, '"90"', "null", "9e1"]

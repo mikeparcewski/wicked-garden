@@ -341,6 +341,45 @@ function checkStorylineInner(raw, chapters, nav) {
   return out;
 }
 
+/**
+ * The raw text of the value of a TOP-LEVEL key of a JSON object (the token as written, e.g. `20.0`, `"90"`, `null`), or null when
+ * the key is absent. A small string-aware scanner: a key named the same inside a nested object or inside a string is not the
+ * top-level one. `text` has already parsed as JSON, so only its shape is walked, not validated.
+ */
+export function topLevelValueLexeme(text, key) {
+  let i = 0, depth = 0;
+  const n = text.length;
+  const readString = () => {
+    let j = i + 1;
+    while (j < n && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+    const lit = text.slice(i, j + 1); i = j + 1;
+    return lit;
+  };
+  while (i < n) {
+    const c = text[i];
+    if (c === '"') {
+      const lit = readString();
+      if (depth === 1) {
+        let k = i; while (k < n && /\s/.test(text[k])) k++;
+        if (text[k] === ":") {
+          let name; try { name = JSON.parse(lit); } catch { name = null; }
+          if (name === key) {
+            k++; while (k < n && /\s/.test(text[k])) k++;
+            if (text[k] === '"') { i = k; return readString(); }
+            let e = k; while (e < n && !/[\s,}\]]/.test(text[e])) e++;
+            return text.slice(k, e);
+          }
+        }
+      }
+      continue;
+    }
+    if (c === "{" || c === "[") depth++;
+    else if (c === "}" || c === "]") depth--;
+    i++;
+  }
+  return null;
+}
+
 /** Parse and check the two files' bytes (each at most LIMITS.fileBytes). */
 export function parseStoryline(storylineText, chaptersText, nav) {
   for (const [name, text] of [["storyline.json", storylineText], ["chapters.json", chaptersText]]) {
@@ -349,15 +388,13 @@ export function parseStoryline(storylineText, chaptersText, nav) {
   }
   let raw, chapters;
   // wicked-core reads take_minutes as a whole JSON integer (serde as_u64): `20.0` and `1.5e2` parse to whole numbers here
-  // but core refuses them at launch, so the lexeme is checked as written (JSON.parse's reviver sees the source text).
-  let badTake = false;
-  try {
-    raw = JSON.parse(storylineText, function (key, value, ctx) {
-      if (key === "take_minutes" && typeof value === "number" && !/^(?:0|[1-9][0-9]*)$/.test(ctx?.source ?? "")) badTake = true;
-      return value;
-    });
-  } catch (e) { refuse("storyline.json", `is not JSON (${e.message})`); }
-  if (badTake) refuse("storyline.take_minutes", `must be a whole JSON integer from ${LIMITS.takeMinutesMin} to ${LIMITS.takeMinutesMax} (20.0 and 1e2 are refused: the engine reads whole integers only)`);
+  // but core refuses them at launch, so the number is read as WRITTEN, from the text itself. (Not from the reviver of JSON.parse:
+  // its source-text argument exists only on Node 21+, and this repo supports Node 20.)
+  try { raw = JSON.parse(storylineText); } catch (e) { refuse("storyline.json", `is not JSON (${e.message})`); }
+  const takeLexeme = topLevelValueLexeme(storylineText, "take_minutes");
+  if (takeLexeme !== null && /^[-+0-9.]/.test(takeLexeme) && !/^(?:0|[1-9][0-9]*)$/.test(takeLexeme)) {
+    refuse("storyline.take_minutes", `must be a whole JSON integer from ${LIMITS.takeMinutesMin} to ${LIMITS.takeMinutesMax} (20.0 and 1e2 are refused: the engine reads whole integers only)`);
+  }
   try { chapters = JSON.parse(chaptersText); } catch (e) { refuse("chapters.json", `is not JSON (${e.message})`); }
   return checkStoryline(raw, chapters, nav);
 }
