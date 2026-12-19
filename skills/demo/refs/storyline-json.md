@@ -83,6 +83,10 @@ Add `"in": "content"` only when the probe's `result.json` says `"recorded_view":
 On a page with no frames, it is refused, naming the field: drop `"in"` and target the page itself. This rule also
 applies to `hide` entries.
 
+`take_minutes` (optional whole number, 20 to 150, default 20) is how long the engine lets the take run. Use it only for a
+real run that takes 30 to 120 minutes (film it with `fast` waits, 120 s each); the fixed-timing cap below still applies. A value
+outside 20 to 150 is refused, never shortened.
+
 Limits: 12 chapters, 60 steps a chapter, 30 s for any `ms` (an intro at least 1.5 s), keys at most 48 characters
 (`^[a-z0-9][a-z0-9-]*$`, not `intro`), plain text only (no HTML), 64 KB a file. Every wait gives up after 30 s
 (`fast`: 120 s). A storyline whose own fixed timing passes 12 minutes is refused: its holds, captions, cards and

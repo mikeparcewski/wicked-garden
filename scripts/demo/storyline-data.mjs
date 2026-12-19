@@ -17,10 +17,11 @@ export const KEY_MAX = 48;
 export const KEY_RE = new RegExp(`^[a-z0-9][a-z0-9-]{0,${KEY_MAX - 1}}$`);
 export const LIMITS = Object.freeze({
   chapters: 12, steps: 60, ms: 30_000, text: 500, fileBytes: 64 * 1024, factorMin: 2, factorMax: 16, nth: 50,
-  introMinMs: 1500, hide: 12,
+  introMinMs: 1500, hide: 12, takeMinutesMin: 20, takeMinutesMax: 150,
   // The most a take may spend on its own fixed timing (holds, captions, cards and each step's own motion), well
-  // under the engine's 20-minute deadline: a storyline that could never finish is refused here (a verdict on the
-  // storyline). Waits on the app are bounded by their timeouts and by that deadline (a slow app is the host's).
+  // under the engine's default 20-minute deadline (`take_minutes` lengthens it, 20 to 150): a storyline that could never
+  // finish is refused here (a verdict on the storyline). Waits on the app are bounded by their timeouts and by that
+  // deadline (a slow app is the host's).
   fixedSeconds: 12 * 60,
 });
 /** How long one wait may take (seconds): `waitVisible`, `waitForPath`, `ready`, a `go`'s load; `fast` waits longer. */
@@ -258,7 +259,9 @@ export function checkStoryline(raw, chapters, nav) {
 
 function checkStorylineInner(raw, chapters, nav) {
   const s = obj(raw, "storyline");
-  only(s, ["title", "ready", "intro", "segments", "closing", "brand", "hide"], "storyline");
+  only(s, ["title", "ready", "intro", "segments", "closing", "brand", "hide", "take_minutes"], "storyline");
+  // How long the engine lets this take run (read by wicked-core from the approved plan; refused outside 20-150, never shortened).
+  int(s.take_minutes, "storyline.take_minutes", LIMITS.takeMinutesMin, LIMITS.takeMinutesMax, { optional: true });
   const out = {
     title: str(s.title, "storyline.title", { max: 200, oneLine: true }),
     ready: target(s.ready, "storyline.ready", nav),
@@ -345,7 +348,16 @@ export function parseStoryline(storylineText, chaptersText, nav) {
     if (Buffer.byteLength(text, "utf8") > LIMITS.fileBytes) refuse(name, `is larger than ${LIMITS.fileBytes} bytes`);
   }
   let raw, chapters;
-  try { raw = JSON.parse(storylineText); } catch (e) { refuse("storyline.json", `is not JSON (${e.message})`); }
+  // wicked-core reads take_minutes as a whole JSON integer (serde as_u64): `20.0` and `1.5e2` parse to whole numbers here
+  // but core refuses them at launch, so the lexeme is checked as written (JSON.parse's reviver sees the source text).
+  let badTake = false;
+  try {
+    raw = JSON.parse(storylineText, function (key, value, ctx) {
+      if (key === "take_minutes" && typeof value === "number" && !/^(?:0|[1-9][0-9]*)$/.test(ctx?.source ?? "")) badTake = true;
+      return value;
+    });
+  } catch (e) { refuse("storyline.json", `is not JSON (${e.message})`); }
+  if (badTake) refuse("storyline.take_minutes", `must be a whole JSON integer from ${LIMITS.takeMinutesMin} to ${LIMITS.takeMinutesMax} (20.0 and 1e2 are refused: the engine reads whole integers only)`);
   try { chapters = JSON.parse(chaptersText); } catch (e) { refuse("chapters.json", `is not JSON (${e.message})`); }
   return checkStoryline(raw, chapters, nav);
 }

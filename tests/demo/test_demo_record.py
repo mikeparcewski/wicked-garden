@@ -739,3 +739,34 @@ def test_a_page_that_swaps_its_sheets_while_it_starts_still_records(app, tmp_pat
     v = _run("record", tmp_path, origin, [{"waitVisible": {"target": {"text": "rows saved", "in": "content"}}}, {"hold": {"ms": 600}}],
              launch="/apps/esc4", target='{"kind":"crew_app","id":"esc4"}', ready=CREW_READY)
     assert v["overall"] == "PASS" and v["view"] == "app_frame", v
+
+
+@needs_node
+def test_take_minutes_is_a_whole_number_from_20_to_150_or_the_storyline_is_refused():
+    base, chapters = _story([{"hold": {"ms": 300}}])
+    for ok in (20, 90, 150):
+        assert _check({**base, "take_minutes": ok}, chapters).get("ok"), ok
+    assert _check(base, chapters).get("ok")
+    for bad in (19, 151, 90.5, "90", None, -1):
+        got = _check({**base, "take_minutes": bad}, chapters)
+        assert got.get("code") == "storyline_refused" and got["where"] == "storyline.take_minutes", (bad, got)
+
+
+@needs_node
+def test_take_minutes_text_is_checked_as_written_so_it_matches_the_engine():
+    """wicked-core refuses 20.0 and 1.5e2 (whole JSON integers only); parseStoryline must too, or an approved plan fails at launch."""
+    base, chapters = _story([{"hold": {"ms": 300}}])
+
+    def parse(lexeme):
+        text = json.dumps(base)[:-1] + (', "take_minutes": ' + lexeme + "}" if lexeme is not None else "}")
+        return json.loads(_node(
+            "import { parseStoryline } from './storyline-data.mjs';"
+            f"const t = {json.dumps(text)}, c = {json.dumps(json.dumps(chapters))};"
+            "try { parseStoryline(t, c, { appOrigin: 'http://127.0.0.1:7721', launchPath: '/app' }); console.log(JSON.stringify({ ok: true })); }"
+            "catch (e) { console.log(JSON.stringify({ code: e.code, where: e.where })); }"
+        ))
+    for ok in (None, "20", "21", "149", "150"):
+        assert parse(ok).get("ok"), ok
+    for bad in ("0", "19", "151", "20.0", "1.5e2", "9e1", "90.5", '"90"', "null", "-20"):
+        got = parse(bad)
+        assert got.get("code") == "storyline_refused" and got["where"] == "storyline.take_minutes", (bad, got)
