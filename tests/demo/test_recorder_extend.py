@@ -38,8 +38,9 @@ srv.close();
     for r in SOURCE_ROUTES:
         assert got[r] == [True, False, False, False], r
     assert got["siblings"] == [False] * 5
-    # the sixth is a GET (a read: always allowed); every other one is refused
-    assert got["others"] == [False, False, False, False, False, True, False, False, False]
+    # the sixth is a GET (a read: always allowed); the third and fourth are the REST fixture source's save and preview (taken on a
+    # verified consented scratch daemon; crew checks the body); every other one is refused
+    assert got["others"] == [False, False, True, True, False, True, False, False, False]
 
 
 def test_noframe_lint_is_lifted_only_for_an_attested_scratch_target():
