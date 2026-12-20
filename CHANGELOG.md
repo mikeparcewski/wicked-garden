@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [12.75.7] — 2026-12-20
+
+### Changed
+
+- A demo recording on a throwaway copy may add a REST data source that points at the throwaway daemon's own read-only fixture (preview and save only; no credential, no write tool, no other connector kind). Needs the matching crew daemon.
+
 ## [12.75.6] — 2026-12-19
 
 ### Changed
