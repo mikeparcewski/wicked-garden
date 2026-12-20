@@ -124,6 +124,17 @@ const MAX_HOPS = 5;
 // route.fetch has Playwright's default 30 s timeout. A write the recorder proxies can be a synchronous seat or build
 // call (a source Ask, a chat message, a produce) that takes longer than that, so the fetch waits up to two minutes.
 export const ROUTE_FETCH_TIMEOUT_MS = 120_000;
+/** The blocked-request line for a redirect chain that has no time left. */
+export function chainBudgetSpent(method, url) {
+  return `${method} ${url} (no time left: the redirect chain's ${ROUTE_FETCH_TIMEOUT_MS / 1000} s budget is spent)`;
+}
+/**
+ * The timeout for one hop of a redirect chain: what is left of the chain's one overall budget (not a fresh 120 s per hop, so
+ * five hung hops cannot hold a page ten minutes), or 0 when it is spent.
+ */
+export function hopTimeoutMs(startedAt, now = performance.now(), budget = ROUTE_FETCH_TIMEOUT_MS) {
+  return Math.max(0, Math.ceil(budget - (now - startedAt)));
+}
 /**
  * The first path segments of Studio's own client routes (read off the shipped Studio bundle and checked by loading each
  * one on a daemon: every one renders a page, any other first segment renders Studio's "Page not found"). A studio target
@@ -132,7 +143,7 @@ export const ROUTE_FETCH_TIMEOUT_MS = 120_000;
  */
 export const STUDIO_PAGE_ROOTS = new Set([
   "agents", "apps", "build", "everything", "insights", "jobs", "learn", "mcp", "memory", "needs", "plugins", "projects",
-  "repo-detail", "repos", "report", "rules", "runs", "s", "skills", "sources", "steering", "system", "testing", "understand",
+  "repo-detail", "repos", "report", "rules", "runs", "s", "skills", "sources", "steering", "system", "testing", "theme", "understand",
   "watch", "workflows",
 ]);
 /**
@@ -457,9 +468,15 @@ export async function armPolicy(context, policy, { navOf = () => "app", onBlocke
     // without asking again, so the chain is walked here and every hop decided before the browser sees any of it.
     try {
       let url = req.url();
+      const chainStart = performance.now(); // monotonic: a clock correction must not stretch the budget
       for (let hop = 0; ; hop++) {
+        const budget = hopTimeoutMs(chainStart);
+        if (budget === 0) {
+          blocked.push(chainBudgetSpent(m, url));
+          return route.abort("timedout");
+        }
         const nonce = row !== null ? crypto.randomBytes(16).toString("hex") : null;
-        const r = await route.fetch({ url, maxRedirects: 0, timeout: ROUTE_FETCH_TIMEOUT_MS, ...(nonce !== null ? { headers: { ...req.headers(), "x-wicked-scratch-nonce": nonce } } : {}) });
+        const r = await route.fetch({ url, maxRedirects: 0, timeout: budget, ...(nonce !== null ? { headers: { ...req.headers(), "x-wicked-scratch-nonce": nonce } } : {}) });
         const status = r.status();
         if (row !== null) {
           row.status = status;
