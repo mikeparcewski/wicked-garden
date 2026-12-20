@@ -204,7 +204,7 @@ export const SCRATCH_DENY = [
   [/^\/api\/v1\/auth(\/|$)/, "tokens and sign-in"],
   [/^\/api\/v1\/seats\/[^/]+\/(login|logout|login-callback|container-login|container-logout)$/, "seat sign-in"],
   [/^\/api\/v1\/local-models\/[^/]+\/secret$/, "a stored secret"],
-  [/^\/api\/v1\/mcp\/(servers|oauth|call|registry|ask)(\/|$)/, "an MCP server (a command), sign-in or call"],
+  [/^\/api\/v1\/mcp\/(servers\/(?!preview$).+|oauth|call|registry|ask)(\/|$)/, "an MCP server (a command), sign-in or call (only the REST fixture source's preview and save are taken)"],
   [/^\/api\/v1\/terminals(\/|$)/, "a terminal (runs programs)"],
   [/^\/api\/v1\/system\/(restart|cluster|seat-images)(\/|$)/, "daemon or cluster control"],
   [/^\/api\/v1\/editors(\/|$)/, "installing or granting an editor (code)"],
