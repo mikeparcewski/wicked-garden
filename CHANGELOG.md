@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [12.75.7] — 2026-12-20
+
+### Changed
+
+- A demo recording on a throwaway copy may add a REST data source that points at the throwaway daemon's own read-only fixture (preview and save only; no credential, no write tool, no other connector kind). Needs the matching crew daemon.
+
+- A demo recording on a throwaway copy may start one read-only demo of that copy itself (its own address only; a recorder inside a recorder stays refused), so the video review and export steps can be filmed. Needs the matching crew daemon.
+
+- A demo recording on a throwaway copy may now edit the script of, and export a GIF or poster from, a demo run the copy already holds; starting a new demo run (a recorder inside a recording) stays refused. Needs the matching crew daemon.
+
+- A demo recording on a throwaway copy may install an editor pack that crew placed for it (and enable or remove it); per-editor and entry grants stay refused. Needs the matching crew daemon.
+
 ## [12.75.6] — 2026-12-19
 
 ### Changed
