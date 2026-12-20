@@ -80,8 +80,15 @@ A `target` is one of `{"role": "button", "name": "Save"}`, `{"text": "..."}`, `{
 `{"button": "<visible text>"}`, `{"testId": "..."}`, `{"css": "..."}`, with optional `"nth": 0` and `"exact": true`.
 Add `"in": "content"` only when the probe's `result.json` says `"recorded_view": "app_frame"` or `"frames"` above 0
 (the page summary lists those frames, and what they show, under `frames`).
-On a page with no frames, it is refused, naming the field: drop `"in"` and target the page itself. This rule also
-applies to `hide` entries.
+On a page with no frames, it is refused for an ordinary target, naming the field: drop `"in"` and target the page itself.
+A throwaway-copy (scratch) target is the exception: the probe cannot see its frames, so `"in": "content"` is allowed there.
+This rule also applies to `hide` entries.
+An editor draws its document in a frame nested inside the content frame. Target text in that document with
+`"in": "document"` (not for `hide`).
+
+A plan is a real-input storyline, not captions over a read-only preview: every chapter that shows a feature clicks,
+fills or waits on it, for example
+`{"click": {"target": {"button": "Save"}}}` then `{"waitVisible": {"target": {"text": "Saved"}}}`.
 
 Limits: 12 chapters, 60 steps a chapter, 30 s for any `ms` (an intro at least 1.5 s), keys at most 48 characters
 (`^[a-z0-9][a-z0-9-]*$`, not `intro`), plain text only (no HTML), 64 KB a file. Every wait gives up after 30 s
