@@ -27,6 +27,12 @@ def test_every_hook_and_what_it_loads_is_checked():
             "scripts/platform/prereq_doctor.py", "scripts/_estate_client.py"} <= found
 
 
+def test_the_scripts_the_setup_action_runs_are_checked():
+    found = {p.relative_to(ROOT).as_posix() for p in MODULES}
+    assert {"scripts/_run.py", "scripts/platform/prereq_doctor.py", "scripts/setup/onboarding.py",
+            "scripts/setup/detect_state.py", "scripts/setup/workspace.py", "scripts/statusline.py"} <= found
+
+
 def test_a_module_that_does_not_load_is_reported(tmp_path):
     good, syntax, load = tmp_path / "good.py", tmp_path / "syntax.py", tmp_path / "load.py"
     good.write_text("import json\n", encoding="utf-8")

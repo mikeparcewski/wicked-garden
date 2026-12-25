@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The hooks must load on the oldest Python the README promises (3.9, stock macOS python3).
+"""The hooks, and the setup they send a person to, must load on the oldest Python the README promises
+(3.9, stock macOS python3).
 
 A hook that cannot load there exits with an error on stderr and does nothing, and the session goes on
 without it (garden#1723).
@@ -7,8 +8,8 @@ Run this WITH that interpreter:
 
     python3.9 scripts/ci/hooks_python_floor.py
 
-It finds every hook script and the modules of ours that the hooks' import statements name (at any depth,
-inside functions too) or that they name as a script to run, then compiles and imports each one in its own
+It finds every hook script, every script the setup action's text names, and the modules of ours that
+their import statements name (at any depth, inside functions too) or that they name as a script to run, then compiles and imports each one in its own
 process. Importing runs no function body: a newer library call inside one is not caught here. Exit 0 all
 load, 1 at least one does not, 2 the interpreter is not the floor (so a bumped version in the
 workflow cannot turn this into a check of nothing).
@@ -17,6 +18,7 @@ workflow cannot turn this into a check of nothing).
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -25,6 +27,7 @@ FLOOR = (3, 9)
 ROOT = Path(__file__).resolve().parents[2]
 HOOKS = ROOT / "hooks" / "scripts"
 SCRIPTS = ROOT / "scripts"
+SETUP = ROOT / "skills" / "core" / "refs" / "setup.md"
 
 _LOAD = """
 import importlib.util, sys
@@ -71,7 +74,8 @@ def _names(path: Path) -> set[str]:
 def hook_modules() -> list[Path]:
     index = _index()
     seen: set[Path] = set()
-    todo = sorted(HOOKS.rglob("*.py"))
+    named = {ROOT / rel for rel in re.findall(r"\bscripts/[\w/]+\.py\b", SETUP.read_text(encoding="utf-8"))}
+    todo = sorted({*HOOKS.rglob("*.py"), *named})
     while todo:
         path = todo.pop()
         if path in seen:
@@ -103,7 +107,7 @@ def main() -> int:
         if why:
             failed += 1
             print(f"{path.relative_to(ROOT)}: {why}")
-    print(f"{len(paths) - failed} of {len(paths)} hook modules load on Python {FLOOR[0]}.{FLOOR[1]}")
+    print(f"{len(paths) - failed} of {len(paths)} hook and setup modules load on Python {FLOOR[0]}.{FLOOR[1]}")
     return 1 if failed else 0
 
 

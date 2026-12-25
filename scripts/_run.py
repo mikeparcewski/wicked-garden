@@ -24,6 +24,8 @@ Examples:
   wicked-garden run scripts/_run.py scripts/crew/phase_manager.py status my-project
 """
 
+from __future__ import annotations
+
 import json
 import os
 import subprocess
