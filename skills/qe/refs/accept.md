@@ -496,6 +496,12 @@ In an engine-started review, get `{QE_PACKAGE_JSON}` with
 `wicked-garden path package.json` from your current directory.
 
 ```javascript
+// 0. Read the package file first: when it cannot be read this stops here, before a verdict
+//    exists that no manifest could be built for.
+import { readFileSync } from 'node:fs';
+const packageJson = engineReview ? String.raw`{QE_PACKAGE_JSON}` : 'package.json';
+const pkgVersion = JSON.parse(readFileSync(packageJson, 'utf8')).version;
+
 // 1. Finalize run (triggers wicked.test.run.completed emit)
 //
 // Preserve the reviewer's full taxonomy — do NOT collapse everything-not-PASS
@@ -567,9 +573,6 @@ const verdictRecord = store.create('verdicts', {
 
 // 3. Materialize the public manifest at the contract path
 const { buildManifest, emitBusEvent } = ledger;   // the same resolved wicked-ledger as step 0
-import { readFileSync } from 'node:fs';
-const packageJson = engineReview ? String.raw`{QE_PACKAGE_JSON}` : 'package.json';
-const pkgVersion = JSON.parse(readFileSync(packageJson, 'utf8')).version;
 const runAfter = store.get('runs', run.id);
 const { manifest } = buildManifest({
   runRecord:      runAfter,

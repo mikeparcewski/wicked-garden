@@ -89,9 +89,8 @@ def test_accept_keeps_evidence_under_the_ledger_root() -> None:
     assert "${WICKED_DIR}/evidence" not in text, "a cwd-relative evidence dir targets the worktree"
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not on PATH")
-def test_engine_reviewer_opens_the_pinned_ledger_from_an_unrelated_directory(tmp_path: Path) -> None:
-    """#1689: the review seat cannot cd into the walkthrough directory."""
+def _engine_review(tmp_path: Path, package_json: Path) -> tuple[subprocess.CompletedProcess, Path, Path]:
+    """Run accept.md's own step 0 and step 6 as an engine review; answers (result, ledger, evidence)."""
     pkg = tmp_path / "ledger package"
     pkg.mkdir()
     (pkg / "package.json").write_text(json.dumps({"main": "index.mjs"}))
@@ -124,7 +123,7 @@ export const emitBusEvent = () => {};
     setup = setup.split("// Ensure project + scenario exist", 1)[0]
     setup = setup.replace("{WT_LIB}", str(ROOT / "scripts" / "qe" / "lib"))
     record = text.split("### 6. Write Verdict", 1)[1].split("```javascript\n", 1)[1].split("```", 1)[0]
-    record = record.replace("{QE_PACKAGE_JSON}", str(ROOT / "package.json"))
+    record = record.replace("{QE_PACKAGE_JSON}", str(package_json))
     resume = f"""
 const EVIDENCE_DIR = {json.dumps(str(evidence))};
 const run = store.get('runs', 'run-1');
@@ -145,6 +144,25 @@ const reviewerResponse = {{}};
         text=True,
         timeout=15,
     )
+    return result, run_ledger, evidence
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not on PATH")
+@pytest.mark.parametrize("package", ["missing", "not json"])
+def test_a_bad_package_file_stops_before_any_verdict(tmp_path: Path, package: str) -> None:
+    """#1703: a verdict row was written first, so a bad package file left it with no manifest."""
+    path = tmp_path / "package.json"
+    if package == "not json":
+        path.write_text("{ broken")
+    result, run_ledger, evidence = _engine_review(tmp_path, path)
+    assert result.returncode != 0
+    assert not (run_ledger / "verdicts.json").exists() and not (evidence / "manifest.json").exists()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not on PATH")
+def test_engine_reviewer_opens_the_pinned_ledger_from_an_unrelated_directory(tmp_path: Path) -> None:
+    """#1689: the review seat cannot cd into the walkthrough directory."""
+    result, run_ledger, evidence = _engine_review(tmp_path, ROOT / "package.json")
     assert result.returncode == 0, result.stderr
     verdict = json.loads((run_ledger / "verdicts.json").read_text())
     assert (verdict["verdict"], verdict["review_session"], verdict["crew_run_id"]) == (
