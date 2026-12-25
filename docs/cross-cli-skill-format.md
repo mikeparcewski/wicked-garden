@@ -68,8 +68,8 @@ a cloud integration.
      `Lab: West` does not fit because of the colon.
    - The link has at most 300 characters and a public host name, with no
      sign-in details, port, spaces, backslash or `#` part. The only query it
-     may have is a single `?topic=` with unaccented letters `A` to `Z`, digits,
-     `_` or `-`.
+     may have is a single `?topic=` with one or more of `A-Z`, `a-z`, `0-9`,
+     `_` and `-`, without accents.
 2. Write a short read-only guide for that provider. Cover access requirements,
    new and existing targets, one way to narrow down a failure, and who must
    approve a change. Request only redacted status. Include the source link.

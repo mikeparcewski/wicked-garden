@@ -19,7 +19,9 @@ the observed status, any blockers and one next step. Describe future actions
 as plans. A chat reply cannot approve them.
 These steps require Studio and Crew builds with runtime setup in Seats. The
 check is called **Check context** or, with the usual Mac setup, **Check with
-Mac config**. If neither control is there, use this guide for
+Mac config**. Look in **Seats → Runtime** with local Kubernetes selected and
+wait for the settings to load. If reading them fails, use **Refresh status**.
+If neither control is there after that, use this guide for
 planning only. Report the missing controls and stop before setup.
 
 
