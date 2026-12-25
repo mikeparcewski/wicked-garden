@@ -6,7 +6,7 @@
 // steps over the recorder's ctx verbs, checked here and compiled into the `story` object makeSegmentRecorder takes.
 // storyline.mjs stays for recording by hand outside crew.
 //
-//   storyline.json  {title, ready, intro?, hide?, segments:[{key, title, blurb?, tags?, steps:[...]}], closing?}
+//   storyline.json  {title, ready, skin?, intro?, hide?, segments:[{key, title, blurb?, tags?, steps:[...]}], closing?}
 //   chapters.json   [{key, title, ...}]  — the approved chapter plan; its keys must equal the segments' keys
 //
 // Every string is plain text (escaped at every sink). Every navigation path resolves against the app origin and
@@ -41,6 +41,7 @@ const TARGET_KINDS = ["role", "text", "section", "button", "testId", "css"];
 const NO_FRAME = '"in": "content" targets a frame inside the page, and the probe found none on this page (recorded_view "page", no frames): drop "in" and target the page itself';
 
 import { FIXTURE_NAME_RE } from "./fixtures.mjs";
+import { LABS_SKIN } from "./palette.mjs";
 import { LAUNCH_PATH_RE, underPath as underBase } from "./readonly.mjs";
 
 class StorylineError extends Error {
@@ -258,12 +259,17 @@ export function checkStoryline(raw, chapters, nav) {
 
 function checkStorylineInner(raw, chapters, nav) {
   const s = obj(raw, "storyline");
-  only(s, ["title", "ready", "intro", "segments", "closing", "brand", "hide"], "storyline");
+  only(s, ["title", "ready", "intro", "segments", "closing", "brand", "hide", "skin"], "storyline");
   const out = {
     title: str(s.title, "storyline.title", { max: 200, oneLine: true }),
     ready: target(s.ready, "storyline.ready", nav),
     hide: [],
   };
+  // A closed name selects assets shipped with the recorder. A story cannot supply files or markup.
+  if (s.skin !== undefined) {
+    if (s.skin !== LABS_SKIN) refuse("storyline.skin", 'must be "wicked-labs" or absent');
+    out.skin = s.skin;
+  }
   if (s.hide !== undefined) {
     if (!Array.isArray(s.hide) || s.hide.length > LIMITS.hide) refuse("storyline.hide", `must be a list of at most ${LIMITS.hide} entries`);
     out.hide = s.hide.map((h, i) => {
@@ -521,6 +527,7 @@ export function compileStoryline(checked, { launchPath }) {
   }
   return {
     title: checked.title,
+    ...(checked.skin !== undefined ? { skin: checked.skin } : {}),
     // The exact path (and query) the person launched: a server may serve `/app/` and redirect `/app`.
     startPath: launchPath,
     brand: checked.brand ? { name: checked.brand.name, accent: checked.brand.accent } : undefined,

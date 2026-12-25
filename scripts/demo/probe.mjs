@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadChromium } from "./_playwright.mjs";
-import { armGuard, armPolicy } from "./readonly.mjs";
+import { armGuard, armPolicy, recorderContext } from "./readonly.mjs";
 
 /** One file-name-safe slug per path. */
 export const slugOf = (p) => (String(p).replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "root").slice(0, 60);
@@ -77,7 +77,7 @@ export async function probePages({ base, paths, out, viewport = { width: 1600, h
   const browser = await (await loadChromium()).launch();
   const results = [];
   try {
-    const context = await browser.newContext({ viewport, serviceWorkers: "block" });
+    const context = await recorderContext(browser, { viewport });
     let blocked;
     let writes = [];
     if (policy) {

@@ -5,6 +5,9 @@ Each item is **symptom → likely cause → fix** and a verdict: **[encode]** re
 
 ## File and structure
 
+- [ ] If the approved plan specifies **Wicked Labs**, check the Labs mark on cards, gold pointers and
+  captions below the app. A missing or mixed skin needs a new recording from the approved plan. [segment]
+
 - [ ] **Chapters missing, out of order or untitled** → stitch list or chapter metadata built from the wrong set of
   segment files → rebuild the chapter metadata from the segment order and restitch. [encode]
 - [ ] **"Chapter N of M" disagrees with the real count** → chapters were added or removed after some segments were

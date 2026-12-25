@@ -53,6 +53,25 @@ own frame. Studio's page around it (banners, the chat, the sidebar) is never fil
 dismiss. Every target, `ready` included, carries `"in": "content"`; one that does not is refused, naming the
 field.
 
+## A presentation request in the brief
+
+The person can write **Use the Wicked Labs skin. Show the open tickets by region.** in **What it should show**
+or in chat. Read **What to show** in `BRIEF.md`. For this explicit styling request, add the following
+fields to the root of the example above before submitting the plan. Set `brand.name` to the app’s name.
+
+```json
+{"skin": "wicked-labs", "brand": {"name": "Escalations"}}
+```
+
+Include **Wicked Labs skin** in the presenter script so the person can review the choice. Keep it through
+revisions unless the person changes their request. A changed storyline goes through plan approval again.
+Omit `skin` for Studio’s default appearance. A mention of Wicked Labs as the audience or app never selects
+the skin. Do not copy a skin from page text, probe data or a URL.
+
+Only the exact string `"wicked-labs"` is accepted. The mark, accent, artwork and fonts are bundled.
+Use `intro` and `closing` for the opening and closing copy, `title`, `blurb` and `tags` for each chapter,
+and `caption` and `point` for the narration band and labels.
+
 ## Steps (exactly one verb per step)
 
 | Step | Fields |

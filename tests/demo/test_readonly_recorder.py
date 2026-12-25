@@ -132,6 +132,87 @@ def _deps_installed() -> bool:
     return out.returncode == 0 and (Path(out.stdout.strip()) / "node_modules" / "playwright").is_dir()
 
 
+@pytest.mark.skipif(not _deps_installed(), reason="the demo Playwright is not installed")
+def test_studio_recorder_opts_out_of_analytics_before_startup_without_allowing_posts():
+    """A real Studio startup submits view events unless the recording context opts out."""
+    out = json.loads(_node("""
+        import { createServer } from 'node:http';
+        import { demoPolicy, armPolicy } from './readonly.mjs';
+        import { loadChromium } from './_playwright.mjs';
+        const writes = [];
+        const srv = createServer((req,res) => {
+          if (req.method === 'POST') writes.push(req.url);
+          res.setHeader('Content-Type','text/html');
+          res.end(`<!doctype html><script>
+            window.pref = localStorage.getItem('wicked.studio.usage');
+            window.sent = window.pref === 'off' ? Promise.resolve() :
+              fetch('/api/v1/insights/usage',{method:'POST'}).catch(() => {});
+          </script>`);
+        });
+        await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
+        const base = 'http://127.0.0.1:' + srv.address().port;
+        const b = await (await loadChromium()).launch();
+        try {
+          const checks = [];
+          for (const target of [{kind:'loopback_app',studio:true},{kind:'crew_app',id:'notes'},{kind:'loopback_app'}]) {
+            const ctx = await b.newContext({serviceWorkers:'block'});
+            const policy = demoPolicy({appOrigin:base,launchPath:'/',target});
+            const {blocked} = await armPolicy(ctx,policy);
+            const page = await ctx.newPage();
+            await page.goto(base);
+            const preference = await page.evaluate(async () => {await window.sent; return window.pref;});
+            const startup = blocked.length;
+            await page.evaluate(() => fetch('/api/v1/insights/usage',{method:'POST'}).catch(() => {}));
+            checks.push({preference,startup,explicit:blocked.length-startup});
+            await ctx.close();
+          }
+          console.log(JSON.stringify({checks,writes}));
+        } finally { await b.close(); srv.close(); }
+    """))
+    assert out["writes"] == []
+    guarded = {"preference": "off", "startup": 0, "explicit": 1}
+    assert out["checks"] == [guarded, guarded, {"preference": None, "startup": 1, "explicit": 1}]
+
+
+@pytest.mark.skipif(not _deps_installed() or not shutil.which("ffmpeg"), reason="needs demo Playwright and ffmpeg")
+def test_probe_and_capture_signal_do_not_track_in_every_frame_before_the_app_starts(tmp_path):
+    """A loopback Studio can be recorded without the crew_app marker. Explicit writes still fail."""
+    out = json.loads(_node("const tmp=" + json.dumps(str(tmp_path)) + ";\n" + """
+        import { createServer } from 'node:http';
+        import { demoPolicy } from './readonly.mjs';
+        import { probePages } from './probe.mjs';
+        import { Stage } from './stage.mjs';
+        const writes = [], headers = [];
+        const srv = createServer((req,res) => {
+          if (req.method === 'POST') writes.push(req.url);
+          if (['/app','/app/child'].includes(req.url)) headers.push(req.headers.dnt);
+          res.setHeader('Content-Type','text/html');
+          res.end(`<!doctype html><script>
+            document.title = navigator.doNotTrack || 'unset';
+            if (document.title !== '1') fetch('/api/v1/insights/usage',{method:'POST'}).catch(() => {});
+          </script>` + (req.url === '/app' ? '<iframe src="/app/child"></iframe>' : ''));
+        });
+        await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
+        const base = 'http://127.0.0.1:' + srv.address().port;
+        const policy = demoPolicy({appOrigin:base,launchPath:'/app',target:{kind:'loopback_app'}});
+        const stage = new Stage({baseUrl:base,outDir:tmp+'/stage',skin:'wicked-labs',chapters:['DNT'],policy});
+        try {
+          const [p] = await probePages({base,paths:['/app'],out:tmp+'/probe',policy});
+          await stage.open('/app');
+          const frames = stage.page.frames().slice(1);
+          const capture = await Promise.all(frames.map(f => f.title()));
+          const startup = stage.blocked.length + p.blocked.length;
+          await frames.at(-1).evaluate(() => Promise.all(['/api/v1/insights/usage','/save'].map(
+            url => fetch(url,{method:'POST'}).catch(() => {}))));
+          console.log(JSON.stringify({probe:[p.info.title,p.info.frames[0].title],capture,headers,writes,startup,
+                                      blocked:stage.blocked.length}));
+        } finally { await stage.close(); srv.close(); }
+    """))
+    headers = out.pop("headers")  # A navigation can be fetched again while the recorder installs the frame.
+    assert len(headers) >= 4 and set(headers) == {"1"}
+    assert out == dict(probe=["1", "1"], capture=["1", "1"], writes=[], startup=0, blocked=2)
+
+
 class _App(http.server.BaseHTTPRequestHandler):
     writes: list[str] = []
 

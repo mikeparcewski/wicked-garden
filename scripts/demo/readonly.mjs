@@ -19,6 +19,23 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const LOOPBACK_HOST = /^(localhost|[a-z0-9-]+\.localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
 
 /**
+ * Opt the ephemeral browser out of usage collection before either a probe or a take navigates.
+ * Studio can run inside the stage or a nested app frame. The init script runs in each new document
+ * before the app's own scripts. Neither this signal nor the header grants any request permission.
+ */
+export async function recorderContext(browser, options = {}) {
+  const context = await browser.newContext({
+    ...options,
+    serviceWorkers: "block",
+    extraHTTPHeaders: { ...options.extraHTTPHeaders, DNT: "1" },
+  });
+  await context.addInitScript(() => {
+    if (navigator.doNotTrack !== "1") Object.defineProperty(navigator, "doNotTrack", { value: "1", configurable: true });
+  });
+  return context;
+}
+
+/**
  * The fixture origin a recording may write to, normalised to `scheme://host[:port]`; null when none is given.
  * Throws unless it is an http(s) URL on a loopback host: the door is for an app started on this machine.
  */
@@ -435,6 +452,15 @@ export async function armPolicy(context, policy, { navOf = () => "app", onBlocke
   }
 
   await context.addInitScript({ content: NO_WORKERS_SCRIPT });
+  // Studio emits usage events on first paint. Opt out in this disposable recording context
+  // before the UI loads. Keep the request guard unchanged, including for analytics posts.
+  if (policy.target.studio === true || policy.target.kind === "crew_app") {
+    await context.addInitScript((origin) => {
+      if (window !== window.top || location.origin !== origin) return;
+      try { localStorage.setItem("wicked.studio.usage", "off"); }
+      catch { /* Studio also skips usage when browser storage is unavailable. */ }
+    }, policy.appOrigin);
+  }
   // A worker that started anyway (a frame the init script missed) or a second page is a refusal, never ignored.
   context.on("page", (page) => {
     page.on("worker", (w) => blocked.push(`a web worker started (${w.url()}): workers are not allowed while recording`));
