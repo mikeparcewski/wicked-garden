@@ -71,9 +71,10 @@ PROHIBITION_RE = re.compile(
     re.IGNORECASE,
 )
 # The fence's read allowlist: wicked-core `ESTATE_READ_VERBS` (src/gate_hook.rs; `hotspots`,
-# `lineage`, `traverse` joined in wicked-core#729) + `clusters` without --annotate. Anything else —
-# including mixed read/write `supports`, `nodes`, and `--help` (no verb) — is denied
-# fail-closed, so a governed rung must not coach it.
+# `lineage`, `traverse` joined in wicked-core#729) + `clusters` without --annotate. The fence also
+# allows `supports owners` and `supports edge` and denies `supports retract`. This check does not
+# read modes, so it refuses `supports` as a whole. Anything else, such as `nodes` or `--help`
+# (no verb), is denied fail-closed, so a governed rung must not coach it.
 ESTATE_READ_VERBS = frozenset({
     "query", "blast-radius", "rank", "hotspots", "stats", "source", "semantic", "cross-graph",
     "subscribe", "lineage", "traverse", "rules-inventory", "rules-recall", "clusters",

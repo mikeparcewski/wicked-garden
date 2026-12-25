@@ -1,2 +1,2 @@
 category: changed
-Repository learning now submits only the proposal types the user asked for, within the stated limit, and reports zero when nothing qualifies. Governed runs may use the read-only rules queries.
+The repository learning guide now tells the worker to submit only the proposal types the user asked for, within the stated limit, and to report zero when nothing qualifies.
