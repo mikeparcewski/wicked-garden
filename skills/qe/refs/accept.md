@@ -76,7 +76,12 @@ the conflict without executing it or modifying evidence.
 
 1. **`--phase evidence [--resume <dir>]`**: you are the executor seat. Run
    steps 0–4 only, write no verdict, and save a copy of the scenario to
-   `{EVIDENCE_DIR}/scenario.md`. The writer and the executor may run inline
+   `{EVIDENCE_DIR}/scenario.md` before the executor starts. The reviewer judges against that copy,
+   so before your reply check it both ways: it states what every declared case asserts, and a step
+   you ran produced evidence for each of its criteria (a criterion about the repository's tests
+   needs a captured run of them). Close a gap by adding the criterion from the run's acceptance
+   list, or by running the missing step; never by removing a claim.
+   The writer and the executor may run inline
    when the seat has no separate worker: they produce artifacts, not a
    verdict. Then put the line `QE-EVIDENCE: {EVIDENCE_DIR}` in your reply,
    before your `VERDICT:` line, and continue the unit. That `VERDICT:` line is

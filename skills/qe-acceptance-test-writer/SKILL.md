@@ -169,6 +169,10 @@ your step claims. For any other HTTP server it writes the case itself. Either wa
   such a file. Plan for at most 8 files and 16 KiB of case text in total. Where compatible, group
   tool checks as separate named `test()` blocks in one file so they share setup across checks.
   Keep each assertion tied to its scenario criterion.
+- The scenario states what every case asserts, tool by tool. When a case checks an acceptance
+  criterion of the run that the scenario leaves out, list that criterion under Specification Notes
+  as `SCENARIO GAP: {criterion}`, so the executor adds it before the case is declared. Drop an
+  assertion that no criterion asks for.
 - The executor measures the files before declaring them and runs `node --check` on each case.
   These preflight checks need no listener.
 
@@ -195,3 +199,8 @@ Before returning the test plan:
 3. **No self-grading**: No step both produces and evaluates its own evidence
 4. **Specificity**: No assertion says "looks correct" — all are concrete
 5. **Independence**: A reviewer with only the test plan and evidence directory can evaluate results
+6. **Every criterion has evidence a step produces**: for each criterion, a step's action really
+   produces the artifact its assertion reads. A criterion about the repository's own tests ("the
+   suite passes", "test X is no longer skipped") needs a step that runs the repository's test
+   command and captures its output; `node --check`, `git rev-parse` or a sentence in the plan is
+   not a test run. Add the missing step. Never drop or reword a criterion to make the map complete.
