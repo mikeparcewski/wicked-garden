@@ -62,38 +62,42 @@ keep the filename in `data-source` only.
 
 ## Calculated counts
 
-For a whole count computed from stated inputs, show the work. Put one equation in its own
-visible paragraph, with one citation to the record containing all operands.
+Put one visible calculation in its own paragraph and cite the lines that supply the figures.
+For example, if line 4 reads “The workshop has 12 places and 9 signups.”, write
 
 ~~~
-<p data-source="stock.md:4-5" data-calculation="count">Books left: (3 − 1) × 8 = 16 books</p>
+<p data-source="workshop.md:4" data-calculation="count">Places left: 12 − 9 = 3 places</p>
 ~~~
 
-The cited lines could read “We have three crates of eight books each. One crate ships today.”
-Pass the source folder with `--repo` for this check. Without a readable repo the standalone
-scan cannot verify the operands or the arithmetic. The cited span must share a relevant word. It verifies each
-operand against a separate occurrence on those lines and recomputes the answer from the
-visible equation. The reviewer checks that the arithmetic models the request correctly.
-If a summary also shows the result, cite a record line that states the count and check
-that the summary agrees with the equation. A summary without that citation still fails.
+Pass the source folder with `--repo`. Without a readable repo the standalone scan cannot
+verify this calculation. With a repo it checks the citation and recomputes the equation
+readers see. Keep the full equation visible on screen and in print.
 
-Use a short label, a colon, a calculation in digits and an equals sign followed by the result
-and optionally a single count noun. The equation can use addition, subtraction, multiplication
-and parentheses. Inputs may be written as digits or English words from zero through nineteen
-in the record. Thousands may use groups of three digits with commas. Prefer a number followed
-by the thing counted, such as “12 places and 9 signups”. Start the phrase with a count or
-use a clear cue such as “has” or “reserve”. Finish the noun phrase clearly. “Seat 4” names
-a seat and “one book club” counts a club. Neither supplies the intended number of seats or
-books. A matching recorded equation also works on its own line or in a Markdown table cell
-with outer pipes. Keep the whole equation together, including the result. Write
-counts between 1,900 and 2,099 with commas to distinguish them from years in prose.
-The checker recognizes a limited set of English forms. For other wording, cite the result
-directly. Keep the full equation visible on screen and in print.
+- **If the record states all the figures, including the answer**, the ordinary figure check
+  applies and the arithmetic must also be correct. The record may include an equation such
+  as “Books left: (3 − 1) × 8 = 16 books”. A number can appear in an unrelated detail or
+  be used twice in a calculation. The figure check alone cannot establish which number
+  counts what. Check the units, each use of a figure and the choice of operation yourself.
+- **To derive an answer absent from the record**, cite exactly one complete sentence like
+  the workshop example, ending in a period. Use two named counts in order, joined by
+  “and”, a comma or “, and”. Soft line wraps are fine. For example, “Eight books and
+  four books.” supplies the inputs to “Books: 8 + 4 = 12 books”. The record may use
+  digits or English numbers from zero through nineteen. Use the same count noun, or
+  subtract signups, registrations or people from places or seats. Name the thing counted
+  in the answer or label. Use one addition or subtraction. This narrow form allows
+  simple statements such as “We have …” or “The workshop has …”. It cannot infer inputs
+  from arbitrary prose, identifiers, lists or separate sentences.
+- **If the form is unsupported**, cite a record that states all the figures, or give the
+  result as an ordinary claim citing a line that states it. A summary needs its own
+  direct citation for the answer and must agree with the calculation.
 
-All values, including intermediate results, must be whole numbers from zero
-to 999,999,999. Keep the result in that one paragraph. Other blocks still need direct evidence
-for their figures. For rates, measurements, money, rounding or more complex calculations,
-cite a record stating the actual figure.
+Use a short label, a colon, a calculation in digits, an equals sign and the answer,
+optionally followed by one count noun. Use multiplication, parentheses or multiple
+operations only when all figures including the answer are cited.
+All values including intermediate results must be whole numbers from zero to 999,999,999
+without leading zeros. Commas may group thousands. Write counts from 1,900 to 2,099
+with commas in the input sentence to distinguish them from years. For rates, money,
+measurements and rounding, cite the actual figure directly.
 
 ## URLs and domains
 

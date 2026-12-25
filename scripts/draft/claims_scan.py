@@ -59,7 +59,7 @@ THE CITATION RULE (#1184) — what text a ``data-source="path:N"`` is verified a
   split, so unicode variants like ``≥`` and ``>=`` produce the same tokens. A verified range is
   a weaker assertion than a verified line, and the summary says how many there were
   (``cited_ranges``). For an explicit ``data-calculation="count"`` the cited span must supply
-  each operand of the visible equation. The scan recomputes its result before accepting it.
+  the figures or a complete supported count sentence. The scan also checks the arithmetic.
 
 CLI:
     claims_scan.py <file.html> [--repo <dir> …] [--json]
@@ -73,7 +73,6 @@ import json
 import os
 import re
 import sys
-from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, Inexact, localcontext
 from pathlib import Path
@@ -397,48 +396,70 @@ def _whole_file(source: str, repos: list[str], cache: dict[str, str | None]) -> 
 _COUNT_WORDS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen "
                 "fourteen fifteen sixteen seventeen eighteen nineteen").split()
 _THOUSANDS = r"[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}"
-_COUNT_TOKEN = re.compile(
-    r"(?<![\w.,:/#%$£€+\-−–—])(?:" + _THOUSANDS +
-    r"|0|[1-9][0-9]{0,8}|(?ai:" + "|".join(_COUNT_WORDS) +
-    r"))(?![\w/%:+\-−–—]|[.,]\d)")
 _QUANTITY = re.compile(
     rf"\s*(?:{_UNIT_PATTERN}|per\s+cent|dozen|hundred|trillion|dollars?|euros?|pounds?|cents?|"
     r"kg|km|m|mm|cm|g|oz|lb|litres?|liters?|grams?|miles?|meters?|metres?|months?|years?|quarters?|"
     r"decades?|a\.?m\.?|p\.?m\.?|usd|eur|gbp|dozens|hundreds|thousands|millions|billions|trillions|"
     r"half|halves|thirds?|fourths?|fifths?)(?!\w)", re.I)
-_COUNT_PREFIX = re.compile(
-    r"(?:\b(?:minus|negative|plus|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
-    r"(?:hundred|thousand|million|billion|trillion)(?: and)?)|[−+\-$£€])\s*$", re.I)
 _COUNT_EQUATION = re.compile(
     r"(?P<label>[^\d:=+*/%$£€]{1,150}):\s*(?P<expr>[0-9+*×() −\-]{3,96})=\s*"
     r"(?P<answer>0|[1-9][0-9]{0,8})(?P<noun> [A-Za-z]{2,32})?[.!]?")
 
 
 _GROUPED_COUNT = re.compile(r"(?<![\w.,])" + _THOUSANDS + r"(?!\w|[.,]\d)")
-_COUNT_NOUN = re.compile(r"\s+(?:(?:additional|extra|more|open|closed)\s+)?([A-Za-z]{2,})(?![\w-])", re.I)
-_COUNT_GROUP = re.compile(
-    r"\b([a-z]{2,}) (?:of|with|holds?|contains?|seats?) "
-    r"(?:[0-9]+|" + "|".join(_COUNT_WORDS) + r") ([a-z]{2,})\b")
-_OCCUPANTS = frozenset("people visitors guests attendees participants".split())
-_CAPACITY = _OCCUPANTS | {"places", "seats"}
-# A bare digit after a label may name a room, page or date. Require a positive
-# introduction as well as a noun. In particular "Bus 4 seats 8 people" is ambiguous.
-_COUNT_INTRO = re.compile(
-    r"(?:^|[,;:!?(]|\b(?:and|of|with|has|have|had|holds?|contains?|are|were|"
-    r"booked|reserved?|add(?:ed)?|removed?|sold|buy|bought|ordered|"
-    r"received|start(?:s|ed)? at))\s*$", re.I)
-_UNCERTAIN_COUNT = re.compile(
-    r"(?:\b(?:not|no|never|without|except|instead of|between|either|up to|at most|at least)|n['’]t)\b[^,;:!?]*$", re.I)
-_MORE_COUNT = re.compile(r" more(?:$|[.,;!]| makes?\b| brings?\b)", re.I)
-_COUNT_STATUS = re.compile(
-    r" (?:available|booked|reserved|taken|filled|open|left|free|remaining|sold|signed up)(?=$|[.,;!?])", re.I)
-# Require a clear end to the noun phrase. An unrecognised following word can turn
-# "one book" into "one book club", or "seats" into a modifier of "numbers".
-_COUNT_AFTER = re.compile(
-    r"(?:$|\s*[,.;:!?)]| (?:and|or|of|with|at|on|in|for|from|to|by|as|are|is|were|was|"
-    r"have|has|had|left|open|free|available|booked|reserved|taken|filled|remaining|remains?|"
-    r"sold|signed up|each|makes?|brings?|holds?|contains?|seats?|ships?|today|now|total|"
-    r"removed|added|upstairs|downstairs)(?![\w-]))", re.I)
+_COUNT_NUMBER = rf"(?:{_THOUSANDS}|0|[1-9][0-9]{{0,8}}|{'|'.join(_COUNT_WORDS)})"
+_COUNT_STATE = r"(?: (?:available|booked|reserved|taken|filled|left|free|remaining|sold|removed|added))?"
+_COUNT_SENTENCE = re.compile(
+    r"(?:(?:the|a|an|our) (?P<subject>[a-z]+(?: [a-z]+){0,3}) (?:has|have|holds|contains) |"
+    r"(?:we|they) have |there are )?"
+    rf"(?P<a>{_COUNT_NUMBER}) (?P<first>[a-z]{{2,32}})(?P<before>{_COUNT_STATE})"
+    rf"(?: and |, |, and )(?P<b>{_COUNT_NUMBER}) (?P<second>[a-z]{{2,32}})(?P<after>{_COUNT_STATE})\.",
+    re.I | re.ASCII)
+_COUNT_PEOPLE = frozenset(
+    "people visitors guests attendees participants signups registrations reservations bookings".split())
+
+
+def _count_pair(cited: str, expr: str, claim: re.Match) -> bool:
+    """For an unstated result, require one whole sentence with exactly two named counts.
+    Join soft wraps before matching. Never mine a clause, a table cell or a list of IDs."""
+    equation = re.fullmatch(r"([0-9]+) *([-+]) *([0-9]+)", expr)
+    if not equation or re.search(r"\n\s*\n", cited):
+        return False
+    sentence = _COUNT_SENTENCE.fullmatch(" ".join(cited.split()))
+    if not sentence:
+        return False
+    subject = (sentence["subject"] or "").lower().split()
+    if any(w in _COUNT_WORDS or w in {
+        "no", "not", "never", "without", "except", "either", "neither", "only",
+        "if", "may", "might", "could", "would", "should", "unless", "or",
+    } for w in subject):
+        return False
+
+    def number(token: str) -> int:
+        value = token.lower().replace(",", "")
+        return int(value) if value.isdigit() else _COUNT_WORDS.index(value)
+
+    a, b = sentence["a"], sentence["b"]
+    if any(re.fullmatch(r"(?:19|20)[0-9]{2}", token) for token in (a, b)):
+        return False  # write a four-digit count like 2,019 to distinguish it from a year
+    x, op, y = equation.groups()
+    if (int(x), int(y)) != (number(a), number(b)):
+        return False
+    first, second = sentence["first"].lower(), sentence["second"].lower()
+    if _QUANTITY.fullmatch(first) or _QUANTITY.fullmatch(second):
+        return False
+    names = set(re.findall(r"[a-z]{2,}", (claim["noun"] or claim["label"]).lower())) - STOPWORDS
+    if claim["answer"] == "1" and claim["noun"]:
+        names.add(_count_plural(claim["noun"].strip().lower()))
+    if int(x) == 1:
+        first = _count_plural(first)
+    if int(y) == 1:
+        second = _count_plural(second)
+    if first not in names:
+        return False
+    if op == "-" and first in {"places", "seats"} and second in _COUNT_PEOPLE:
+        return True
+    return first == second and (op == "-" or sentence["before"].lower() == sentence["after"].lower())
 
 
 def _count_plural(noun: str) -> str:
@@ -449,108 +470,9 @@ def _count_plural(noun: str) -> str:
     return noun + ("es" if noun.endswith(("s", "x", "z", "ch", "sh")) else "s")
 
 
-def _count_lines(cited: str) -> list[str]:
-    """Keep whole Markdown cells separate. Only unwrap balanced inline marks."""
-    lines = []
-    for row in cited.splitlines():
-        row = row.strip()
-        cells = row[1:-1].split("|") if row.startswith("|") and row.endswith("|") else [row]
-        for cell in cells:
-            cell = cell.strip()
-            for mark in ("`", "**", "__"):
-                if cell.startswith(mark) and cell.endswith(mark):
-                    cell = cell[len(mark):-len(mark)].strip()
-            # Keep "Jan. 9" and "No. 4" together.
-            lines.extend(" ".join(s.split()) for s in re.split(r"(?<=[.!?])\s+(?=[A-Z])", cell))
-    return lines
-
-
 def _ungroup_counts(text: str) -> str:
     """Allow complete groups of thousands, never fragments of a decimal or a malformed group."""
     return _GROUPED_COUNT.sub(lambda m: m[0].replace(",", ""), text)
-
-
-def _count_inputs(cited: str, expr: str, match: re.Match) -> Counter:
-    """An input needs a count noun, a linked 'and N more', or the same recorded calculation.
-    A reference number, date, time, measurement or isolated digit is not evidence of a count."""
-    # Treat a dash as a bullet only in a list, never on an isolated value.
-    lines = _count_lines(cited)
-    if len(lines) > 1 and all(line.startswith(("- ", "* ")) for line in lines):
-        lines = [line[2:] for line in lines]
-    names = set(re.findall(r"[a-z]{2,}", (match["noun"] or match["label"]).lower())) - STOPWORDS
-    if match["answer"] == "1" and match["noun"]:
-        names.add(_count_plural(match["noun"].strip().lower()))
-    # A capacity calculation may count both the places and the people using them.
-    if names & _CAPACITY and ("-" in expr or "*" in expr):
-        names.update(_CAPACITY)
-        if "-" in expr:
-            names.update(("signups", "registrations", "reservations", "bookings"))
-    if "*" in expr:
-        # In "three crates of eight books", crates are countable too. Another cited
-        # line can remove a crate. An arbitrary nearby number does not gain that role.
-        for line in lines:
-            for group in _COUNT_GROUP.finditer(_ungroup_counts(line.lower())):
-                if group[2] in names:
-                    names.add(group[1])
-    available = Counter()
-    for line in lines:
-        # Only a matching binary expression supplies bare digits. In prose a sign still
-        # belongs to the number. The right-hand side never supplies another operand.
-        recorded = _COUNT_EQUATION.fullmatch(_ungroup_counts(line))
-        if recorded:
-            source_expr = recorded["expr"].replace("×", "*").replace("−", "-")
-            if (source_expr.replace(" ", "") == expr.replace(" ", "")
-                    and recorded["answer"] == match["answer"]
-                    and (not recorded["noun"] or recorded["noun"].strip().lower() in names)
-                    and not _QUANTITY.match(recorded["noun"] or "")):
-                available.update(map(int, re.findall(r"[0-9]+", source_expr)))
-            continue
-
-        previous = None
-        label, colon, _ = line.partition(":")
-        topic = bool(colon and names.intersection(label.lower().split()))
-        for token in _COUNT_TOKEN.finditer(line):
-            before = line[max(0, token.start() - 48):token.start()]
-            link = (line[previous:token.start()].strip().lower()
-                    if previous is not None and token.start() - previous <= 8 else "")
-            # "three crates of eight books" supplies both numbers. "zero of four"
-            # does not. A removal can quote the starting inventory after "from".
-            if before.lower().endswith(" of ") and link != "of":
-                continue
-            removal = link == "from" and line[:8].lower().startswith(("remove ", "removed "))
-            # "seat 4" names an item. Treat seat/seats as a verb only after a
-            # counted group, as in "eight tables seat six visitors".
-            seating = link in ("seat", "seats")
-            addition = "+" in expr and link == "to" and line[:6].lower().startswith(("add ", "added "))
-            plus = "+" in expr and link in ("plus", ", plus")
-            if not (removal or seating or addition or plus or _COUNT_INTRO.search(before)):
-                continue
-            if ((not plus and _COUNT_PREFIX.search(before)) or _UNCERTAIN_COUNT.search(before)
-                    or _QUANTITY.match(line, token.end())):
-                continue
-            noun = _COUNT_NOUN.match(line, token.end())
-            if not noun:
-                continue
-            if seating and noun[1].lower() not in _OCCUPANTS:
-                continue
-            word = token[0].lower()
-            if re.fullmatch(r"(?:19|20)[0-9]{2}", word):
-                continue  # write an actual count as 2,019 or cite the recorded equation
-            digits = word.replace(",", "")
-            value = int(digits) if digits.isdigit() else _COUNT_WORDS.index(word)
-            name = noun[1].lower()
-            linked_more = link == "and" and _MORE_COUNT.match(line, token.end())
-            singular = value == 1 and _count_plural(name) in names
-            status = topic and _COUNT_STATUS.match(line, token.end())
-            named = (name in names or singular) and _COUNT_AFTER.match(line, noun.end())
-            if not (named or linked_more or status):
-                continue
-            if name == "seats" and _COUNT_TOKEN.match(line, noun.end() + 1):
-                continue
-            topic = True
-            available[value] += 1
-            previous = noun.end()
-    return available
 
 
 def _hidden_count_nodes(doc: Document) -> set[int]:
@@ -573,13 +495,9 @@ def _check_count(text: str, cited: str) -> str:
     if not match or _QUANTITY.match(match["noun"] or ""):
         return "show one count as a label, colon and whole-number equation, e.g. Books: 4 + 2 = 6"
     expr = match["expr"].strip().replace("×", "*").replace("−", "-")
-    available = _count_inputs(cited, expr, match)
 
     def compute(node: ast.AST) -> int:
         if isinstance(node, ast.Constant) and type(node.value) is int:
-            if available[node.value] < 1:
-                raise ValueError(f"the cited lines do not supply the count {node.value}")
-            available[node.value] -= 1
             return node.value
         if not isinstance(node, ast.BinOp) or type(node.op) not in (ast.Add, ast.Sub, ast.Mult):
             raise ValueError("use only addition, subtraction and multiplication of whole counts")
@@ -600,7 +518,19 @@ def _check_count(text: str, cited: str) -> str:
         return "the visible equation is malformed"
     except ValueError as exc:
         return str(exc)
-    return "" if answer == int(match["answer"]) else f"the visible calculation yields {answer}, not {match['answer']}"
+    if answer != int(match["answer"]):
+        return f"the visible calculation yields {answer}, not {match['answer']}"
+
+    # Preserve ordinary figure matching when all the values are already cited.
+    # Check the raw digits too: structure filtering can omit numbers from a label.
+    values = {value for _, (value, _) in _figures(cited)}
+    required = set(re.findall(r"[0-9]+", expr)) | {match["answer"]}
+    if required <= values and not _missing_figures(_claim_figures(text), cited):
+        return ""
+    if _count_pair(cited, expr, match):
+        return ""
+    return ("cite a line that states the result and all inputs, or for a single addition or "
+            "subtraction cite one complete sentence naming both counts")
 
 
 def _check_cite_off(source: str, claim_text: str, repos: list[str],
@@ -615,7 +545,7 @@ def _check_cite_off(source: str, claim_text: str, repos: list[str],
       ""              — verified clean: a content word is shared, no same-width span elsewhere
                         in the file matches the claim better, and every figure the claim states
                         is on the cited span (#1551), or for a marked count, its
-                        inputs are present and its arithmetic holds.
+                        figures are cited or the two inputs match one whole sentence, and the arithmetic holds.
       _UNVERIFIABLE   — file unreadable, empty token set, or not found; caller treats as cite-off.
       non-empty str   — cite-off detail message; caller reports a finding.
     """

@@ -127,14 +127,13 @@ A `Kind:` line with no row here: follow the floors alone and say so in `notes.js
   if they don't.
 - Cite private conversation records only in `data-source`. Give readers a meaningful label
   such as “Host instructions” and keep internal filenames and IDs out of the text and notes.
-- **Show a computed count as a visible equation.** Use `data-calculation="count"` with a
-  single `data-source` line or range carrying every input. For example, when the source
-  says there are three crates of eight books and two books sold, write
-  `<p data-source="stock.md:4" data-calculation="count">Books left: 3 × 8 − 2 = 22 books</p>`.
-  Give the checker the record folder with `--repo`. Confirm the meaning of each input.
-  A summary may repeat the result
-  if it agrees with the equation and cites a source line confirming the same count.
-  See `refs/claims.md` for the supported arithmetic.
+- **Show a computed count as a visible equation.** If the source says “The workshop has
+  12 places and 9 signups.”, write
+  `<p data-source="workshop.md:4" data-calculation="count">Places left: 12 − 9 = 3 places</p>`.
+  Pass the source folder with `--repo`. For one sum or difference you may cite one complete
+  sentence naming both inputs. Otherwise cite all figures including the answer. Check the
+  operation and each input. A summary must agree and cite a line that states the answer.
+  See `refs/claims.md` for the supported forms.
 - **A URL claim must say what the source says.** `ws.wickedagile.com` documented as a
   static product site is a "Product site", never a "live instance". Quote the source
   line before you characterise a link.

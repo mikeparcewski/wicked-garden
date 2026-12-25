@@ -214,8 +214,8 @@ _BROCHURE_README = (
 
 
 def test_summary_and_equation_can_both_show_a_checked_count(tmp_path):
-    (tmp_path / "notes.md").write_text("Eight tables seat six visitors each. Two tables are unavailable.\n"
-                                       "The hosts reserve three seats.\n")
+    (tmp_path / "notes.md").write_text("8 tables seat 6 visitors each. 2 tables are unavailable.\n"
+                                       "The hosts reserve 3 seats, leaving room for 33 visitors.\n")
     (tmp_path / "welcome.md").write_text("We can welcome 33 visitors.\n")
     summary = '<p data-source="welcome.md:1">33 visitors</p>'
     equation = ('<p data-source="notes.md:1-2" data-calculation="count">'
@@ -227,12 +227,9 @@ def test_summary_and_equation_can_both_show_a_checked_count(tmp_path):
 
 
 @pytest.mark.parametrize("source, claim", [
-    ("Eight tables seat six people each. Reserve three places for the hosts.\n"
-     "Two tables are now unavailable.", "Visitors after reserving places for hosts: (8 − 2) × 6 − 3 = 33 visitors."),
-    ("A shipment has 24 boxes.\nRemove 3 boxes with 2 damaged items each.",
-     "Boxes remaining: 24 - 3 = 21"),
-    ("One crate holds 5 books. Another has twelve books.\nAdd 3 books.",
-     "Books across both crates: 5 + 12 + 3 = 20 books"),
+    ("The workshop has 12 places\nand 9 signups.", "Places left: 12 - 9 = 3 places"),
+    ("Eight books and\nfour books.", "Books: 8 + 4 = 12 books"),
+    ("Our hall has 12 seats and\none booking.", "Seats: 12 - 1 = 11 seats"),
 ])
 def test_checked_count_proves_a_visible_result_from_cited_inputs(tmp_path, source, claim):
     (tmp_path / "plan.md").write_text(source)
@@ -274,7 +271,7 @@ def test_derived_count_requires_the_whole_visible_equation_and_all_inputs(tmp_pa
 @pytest.mark.parametrize("operand", [
     "4%", "4 ms", "4.5", "-4", "−4", "4 million", "four hundred", "twenty-four",
     "four percent", "minus four", "four days", "04", "fourth", "ABC-4", "v4",
-    "four per cent", "4 kg", "4.2.1", "four dozen", "one hundred and four", "4–12", "4:00", "4,008",
+    "four per cent", "4 kg", "4.2.1", "four dozen", "one hundred and four", "4–11", "4:00", "4,008",
 ])
 def test_derived_count_cannot_turn_a_quantity_or_identifier_into_an_operand(tmp_path, operand):
     (tmp_path / "plan.md").write_text(f"8 seats and {operand} left.")
@@ -283,6 +280,17 @@ def test_derived_count_cannot_turn_a_quantity_or_identifier_into_an_operand(tmp_
 
 
 @pytest.mark.parametrize("source,claim", [
+    ("12 places and 9 signups leave 3 places", "Places left: 12 - 9 = 3 places"),
+    ("8 seats plus 4 seats make 12 seats", "Seats: 8 + 4 = 12 seats"),
+    ("The workshop has twelve places and nine signups.", "Places left: 12 - 9 = 3 places"),
+    ("We have eight books and one book.", "Books: 8 + 1 = 9 books"),
+    ("An upstairs room holds eight seats, and four seats.", "Seats: 8 + 4 = 12 seats"),
+    ("Our reading room contains 2,019 books and 8 books.", "Books: 2,019 + 8 = 2,027 books"),
+    ("Eight seats and four seats.", "Seats: 8 + 4 = 12 seats"),
+    ("There are 12 places and 9 signups.", "Places: 12 − 9 = 3"),
+    ("We have 12 seats and 9 seats reserved.", "Seats: 12 - 9 = 3 seats"),
+    ("Books left: (3 − 1) × 8 = 16 books", "Books left: (3 - 1) * 8 = 16 books"),
+    ("8 seats and 4 seats.", "Seats: 8 + 4 = <b style=\"display:inline\">1</b>2 seats"),
     ("The workshop has 12 places and 11 signups. There is 1 place left.", "Places left: 12 - 11 = 1 place"),
     ("12 seats, 11 bookings.", "Seats left: 12 - 11 = 1 seat"),
     ("Five boxes and four boxes sold.", "Boxes left: 5 - 4 = 1 box"),
@@ -290,36 +298,18 @@ def test_derived_count_cannot_turn_a_quantity_or_identifier_into_an_operand(tmp_
     ("| `Places left: 12 - 9 = 3 places` | pass |", "Places left: 12 - 9 = 3 places"),
     ("| verified | **Seats: 14 - 6 = 8 seats** |", "Seats: 14 - 6 = 8 seats"),
     ("8 books and 1 book.", "Books: 8 + 1 = 9 books"),
-    ("Add 3 books to 5 books", "Books: 3 + 5 = 8 books"),
-    ("8 seats, plus 4 seats", "Seats: 8 + 4 = 12 seats"),
-    ("Four vans seat eight people each.", "People: 4 × 8 = 32 people"),
     ("Places left: 12 - 9 = 3 places", "Places left: 12 - 9 = 3 places"),
     ("1,200 seats and 4 more make 1,204 seats", "Seats: 1200 + 4 = 1204 seats"),
     ("1,200 seats and 4 more make 1,204 seats", "Seats: 1,200 + 4 = 1,204 seats"),
-    ("4 books and 2 more books", "Books: 4 + 2 = 6 books"),
-    ("We have three crates of eight books each. One crate ships today.", "Books left: (3 − 1) × 8 = 16 books"),
-    ("There are 12 places and 9 signups", "Places left: 12 - 9 = 3 places"),
-    ("8 seats and 4 more", "Seats: 8 + 4 = 12 seats"),
-    ("8 seats upstairs\n4 seats downstairs", "Seats: 8 + 4 = 12 seats"),
-    ("Eight seats and four seats", "Seats: 8 + 4 = 12 seats"),
-    ("Six tables with eight seats", "Seats: 6 × 8 = 48 seats"),
     ("Seats: 14 available; 6 booked; 8 left.", "Seats: 14 - 6 = 8 seats"),
     ("14 seats, 6 reserved, 8 seats free.", "Seats: 14 - 6 = 8 seats"),
     ("We start at 12 seats and add 8 seats, for a total of 20 seats.", "Seats: 12 + 8 = 20 seats"),
     ("Seats: 14 - 6 = 8 seats. Thanks.", "Seats: 14 - 6 = 8 seats"),
     ("12 places, 9 signed up, 3 left.", "Places left: 12 - 9 = 3 places"),
-    ("2,019 seats and 8 more seats.", "Seats: 2019 + 8 = 2027 seats"),
+    ("Boxes: 5 × 3 = 15 boxes", "Boxes: 5 × 3 = 15 boxes"),
     ("Seats: 2019 + 8 = 2027 seats", "Seats: 2019 + 8 = 2027 seats"),
-    ("Remove 3 boxes from 9 boxes", "Boxes: 9 - 3 = 6 boxes"),
-    ("Room A has 8 seats and room B has 4 seats", "Seats: 8 + 4 = 12 seats"),
-    ("8 seats, 4 seats and 2 seats", "Seats: 8 + 4 + 2 = 14 seats"),
-    ("- 8 seats\n- 4 seats", "Seats: 8 + 4 = 12 seats"),
-    ("There are 8 seats; we added 4 seats", "Seats: 8 + 4 = 12 seats"),
-    ("Eight open issues and two closed issues", "Issues: 8 + 2 = 10 issues"),
     ("Places left: 12 − 9 = 3 places", "Places left: 12 - 9 = 3 places"),
     ("The workshop has 12 places and 9 signups.", "Places left: 12 - 9 = 3 places"),
-    ("We have three crates of eight books and two books sold.", "Books left: 3 × 8 − 2 = 22 books"),
-    ("8 seats and 4 more seats.", "Seats: 8 + 4 = <b style=\"display:inline\">1</b>2 seats"),
 ])
 def test_count_accepts_recorded_equations_and_named_inputs(tmp_path, source, claim):
     (tmp_path / "plan.md").write_text(source, encoding="utf-8")
@@ -329,21 +319,99 @@ def test_count_accepts_recorded_equations_and_named_inputs(tmp_path, source, cla
 
 
 @pytest.mark.parametrize("source,claim", [
+    ("8 books and 1 book club in 9 schools.", "Books: 8 + 1 = 9 books"),
+    ("8 books, book 4 sold.", "Books: 8 - 4 = 4 books"),
+    ("8 seats at 4 PM in a room with 12 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats and 4% left. 12 seats in all.", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats and 16 people.", "Seats: 8 + 8 = 16 seats"),
+    ("| `Places left: 12 - 9 = 3 places` | 21 |", "Places left: 12 + 9 = 21 places"),
+    ("8 seats and 4–12 left.", "Seats: 8 + 4 = 12"),
+])
+def test_a_recorded_total_keeps_the_ordinary_figure_rule(tmp_path, source, claim):
+    # Every figure is present. Neither form establishes what those numbers mean.
+    (tmp_path / "plan.md").write_text(source, encoding="utf-8")
+    for marker in ('', ' data-calculation="count"'):
+        html = f'<p data-source="plan.md:1"{marker}>{claim}</p>'
+        assert _kinds(html, [str(tmp_path)]) == []
+
+
+@pytest.mark.parametrize("source, claim", [
+    ("Eight tables seat six people each. Reserve three places for the hosts.\n"
+     "Two tables are now unavailable.", "Visitors after reserving places for hosts: (8 − 2) × 6 − 3 = 33 visitors."),
+    ("A shipment has 24 boxes.\nRemove 3 boxes with 2 damaged items each.",
+     "Boxes remaining: 24 - 3 = 21"),
+    ("One crate holds 5 books. Another has twelve books.\nAdd 3 books.",
+     "Books across both crates: 5 + 12 + 3 = 20 books"),
+    ("Add 3 books to 5 books", "Books: 3 + 5 = 8 books"),
+    ("8 seats, plus 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("Four vans seat eight people each.", "People: 4 × 8 = 32 people"),
+    ("4 books and 2 more books", "Books: 4 + 2 = 6 books"),
+    ("We have three crates of eight books each. One crate ships today.", "Books left: (3 − 1) × 8 = 16 books"),
+    ("There are 12 places and 9 signups", "Places left: 12 - 9 = 3 places"),
+    ("8 seats and 4 more", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats upstairs\n4 seats downstairs", "Seats: 8 + 4 = 12 seats"),
+    ("Eight seats and four seats", "Seats: 8 + 4 = 12 seats"),
+    ("Six tables with eight seats", "Seats: 6 × 8 = 48 seats"),
+    ("2,019 seats and 8 more seats.", "Seats: 2019 + 8 = 2027 seats"),
+    ("Remove 3 boxes from 9 boxes", "Boxes: 9 - 3 = 6 boxes"),
+    ("Room A has 8 seats and room B has 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats, 4 seats and 2 seats", "Seats: 8 + 4 + 2 = 14 seats"),
+    ("- 8 seats\n- 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("There are 8 seats; we added 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("Eight open issues and two closed issues", "Issues: 8 + 2 = 10 issues"),
+    ("We have three crates of eight books and two books sold.", "Books left: 3 × 8 − 2 = 22 books"),
+    ("8 seats and 4 more seats.", "Seats: 8 + 4 = <b style=\"display:inline\">1</b>2 seats"),
+])
+def test_unsupported_prose_requests_a_recorded_result(tmp_path, source, claim):
+    import re
+
+    path = tmp_path / "plan.md"
+    path.write_text(source, encoding="utf-8")
+    line = "1-2" if "\n" in source else "1"
+    html = f'<p data-source="plan.md:{line}" data-calculation="count">{claim}</p>'
+    issues = _find(html, "cite-off", [str(tmp_path)])
+    assert len(issues) == 1
+    assert "cite a line that states the result" in issues[0].detail
+    path.write_text(re.sub(r"<[^>]*>", "", claim), encoding="utf-8")
+    assert _kinds(html.replace(f"plan.md:{line}", "plan.md:1"), [str(tmp_path)]) == []
+
+
+@pytest.mark.parametrize("source,claim", [
+    ("The hall has 5 boxes and three boxes.", "Boxes: 5 × 3 = 15 boxes"),
+    ("The hall has 5 boxes and 3 boxes.", "Boxes: 5 * 3 = 15 boxes"),
+    ("12 seats, seats 4 and 5 reserved", "Seats: 12 - 5 = 7 seats"),
+    ("12 seats, seats 4 and 5 reserved.", "Seats: 12 - 4 = 8 seats"),
+    ("8 books and 1 book\nclub", "Books: 8 + 1 = 9 books"),
+    ("We have 8 books and 1 book\nclub.", "Books: 8 + 1 = 9 books"),
+    ("We have 8 books and 1 book club.", "Books: 8 + 1 = 9 books"),
+    ("We have 12 places and 9 signups.", "Places left: 12 - 9 = 4 places"),
+    ("We have 12 places and 9 signups.", "Places: 12 + 9 = 21 places"),
+    ("We have 12 places and 9 signups.", "Places: 12 + 3 - 9 = 6 places"),
+    ("The book club has 8 shelves and 4 shelves.", "Books: 8 + 4 = 12 books"),
+    ("The seats store has 8 tables and 4 tables.", "Seats: 8 + 4 = 12 seats"),
+    ("Our two buses have 8 seats and 4 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("The hall has 8 seats and 4 seats available.", "Seats: 8 + 4 = 12 seats"),
+    ("No. 8 seats and 4 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("Room No.\n8 seats and 4 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("We do not have 8 seats and 4 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("The no cost proposal has 8 seats and 4 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("* 8 seats and 4 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("| 8 seats and 4 seats. |", "Seats: 8 + 4 = 12 seats"),
+    ("There are 8 seats and\n\n4 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("Our room has 8 seats and 4 seats. Only a draft.", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: 8 + 4 = 12 seats.", "Seats: 8 + 8 = 16 seats"),
+    ("We have 8 hours and 4 hours.", "Hours: 8 + 4 = 12"),
+    ("2019 seats and 8 seats.", "Seats: 2019 + 8 = 2027 seats"),
+    ("Our hall has 8 seats and 4 seats.", "Seats: 4 + 8 = 12 seats"),
     ("We have 12 seats, with only seat 4 reserved.", "Seats left: 12 - 4 = 8 seats"),
     ("We have 12 seats, with only seat 4 reserved. There are 11 seats left.", "Seats left: 12 - 4 = 8 seats"),
     ("12 seats, seats 4 booked.", "Seats: 12 - 4 = 8 seats"),
     ("12 seats, 4 seats numbers", "Seats left: 12 - 4 = 8 seats"),
     ("We have 8 books and 1 book club.", "Books: 8 + 1 = 9 books"),
     ("We have 8 books and 2 books clubs.", "Books: 8 + 2 = 10 books"),
-    ("8 books and 1 book club in 9 schools.", "Books: 8 + 1 = 9 books"),
-    ("8 books, book 4 sold.", "Books: 8 - 4 = 4 books"),
     ("8 seats, plus 1 seat cover.", "Seats: 8 + 1 = 9 seats"),
     ("Add 3 books to 5 books clubs.", "Books: 3 + 5 = 8 books"),
-    ("8 seats at 4 PM in a room with 12 seats.", "Seats: 8 + 4 = 12 seats"),
-    ("8 seats and 4% left. 12 seats in all.", "Seats: 8 + 4 = 12 seats"),
-    ("8 seats and 16 people.", "Seats: 8 + 8 = 16 seats"),
     ("| `Places left: 12 - 9 = 4 places` | error |", "Places left: 12 - 9 = 4 places"),
-    ("| `Places left: 12 - 9 = 3 places` | 21 |", "Places left: 12 + 9 = 21 places"),
     ("We booked 8 seats at 4 PM", "Seats: 8 + 4 = 12 seats"),
     ("We booked 8 seats for 4 o'clock", "Seats: 8 + 4 = 12 seats"),
     ("8 seats in row 4", "Seats: 8 + 4 = 12 seats"),
@@ -449,8 +517,9 @@ def test_count_rejects_ambiguous_inputs_and_incorrect_results(tmp_path, source, 
     ("<style>@media print {.gone {display:none}}</style>", '<span class="gone">1</span>'),
 ])
 def test_count_rejects_a_digit_hidden_by_styling(tmp_path, style, digit):
-    (tmp_path / "plan.md").write_text("8 seats and 4 more seats.")
+    (tmp_path / "plan.md").write_text("8 seats and 4 seats.")
     html = f'{style}<p data-source="plan.md:1" data-calculation="count">Seats: 8 + 4 = {digit}2 seats</p>'
+    assert _kinds(html.replace(digit, "1"), [str(tmp_path)]) == []
     assert _kinds(html, [str(tmp_path)]) == ["cite-off"]
 
 
