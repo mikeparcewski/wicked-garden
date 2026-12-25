@@ -80,6 +80,10 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+
+from _unit_http import is_loopback, send  # noqa: E402
+
 PROBE = HERE / "probe.py"
 REST_SMOKE = HERE / "rest_smoke.py"
 CONFIG_NAME = "mcp-server.config.json"
@@ -139,6 +143,9 @@ def crew_origin(flag: str | None) -> str:
         raise Failure(2, "no wicked-crew origin: $WICKED_CREW_URL is unset (crew sets it for every "
                          "governed unit) and no --crew-url was given; pass --crew-url <the daemon's "
                          "URL> — never assume a port")
+    if _UNIT_TOKEN and not is_loopback(origin):
+        raise Failure(2, f"{origin} is not this machine: the unit's capability goes only to a loopback daemon "
+                         "(localhost, 127.0.0.1 or [::1]); nothing was sent")
     return origin.rstrip("/")
 
 
@@ -283,11 +290,7 @@ def http_json(method: str, url: str, body: dict | None = None) -> tuple[int, dic
     req = urllib.request.Request(url, data=data, method=method,
                                  headers={"content-type": "application/json",
                                           "accept": "application/json", **consent_headers()})
-    try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as res:  # noqa: S310
-            status, raw = res.status, res.read()
-    except urllib.error.HTTPError as err:
-        status, raw = err.code, err.read()
+    status, raw = send(req, timeout=HTTP_TIMEOUT_S, secret=_UNIT_TOKEN)
     try:
         parsed = json.loads(raw or b"{}")
     except ValueError:
