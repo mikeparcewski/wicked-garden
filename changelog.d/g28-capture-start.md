@@ -1,2 +1,2 @@
 category: fixed
-A demo take that ends before its first usable frame now reports the encoder's own error instead of a generic "no frames recorded" message.
+When a demo take ends before its first usable frame and the encoder reported an error, the report now shows that error. Without one it still says "no frames recorded".
