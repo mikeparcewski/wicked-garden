@@ -120,7 +120,7 @@ A `Kind:` line with no row here: follow the floors alone and say so in `notes.js
 - **Every factual claim cites a repo path** — versions, requirements (`Node ≥ 22`),
   percentages, latencies, feature lists, quotes, URLs. Put `data-source="README.md:87"`
   on the element or its block (invisible in print, survives instrumentation) and list
-  the sources for the reader in a visible **Sources** strip (`refs/claims.md`).
+  public sources and reader-friendly labels for private records in a **Sources** strip.
   **Cite the line you actually read** — re-open the file at that line before you write the
   citation; a Read with an offset does not number lines from 1. The check verifies the
   cited lines carry the block's text and reports `cite-off` with the nearest-match line
@@ -131,7 +131,8 @@ A `Kind:` line with no row here: follow the floors alone and say so in `notes.js
   single `data-source` line or range carrying every input. For example, when the source
   says there are three crates of eight books and two books sold, write
   `<p data-source="stock.md:4" data-calculation="count">Books left: 3 × 8 − 2 = 22 books</p>`.
-  Check the meaning of each operand against the record. A summary may repeat the result
+  Give the checker the record folder with `--repo`. Confirm the meaning of each input.
+  A summary may repeat the result
   if it agrees with the equation and cites a source line confirming the same count.
   See `refs/claims.md` for the supported arithmetic.
 - **A URL claim must say what the source says.** `ws.wickedagile.com` documented as a

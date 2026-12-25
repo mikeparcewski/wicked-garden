@@ -21,7 +21,7 @@ The scan judges numbers and URLs mechanically; you judge the rest by the same ru
    Several sources: separate with spaces or commas. `path[:line[-line]]`, repo-relative.
 2. **An inline repo path in the same block** — `Requires Node ≥ 22 (package.json:72)`.
 3. **A footnote marker (`[3]`, `†`) AND a visible Sources block** — a `Sources` / `References`
-   heading (or an element with `data-sources`) followed by the repo paths.
+   heading (or an element with `data-sources`) followed by public repo paths.
 
 ## What a citation is verified against (the rule)
 
@@ -56,8 +56,9 @@ of common words alone ("the", "is", "under") verifies nothing and is reported. A
 way to a pass; cite the narrowest span that carries the text, and expect ranges to be counted
 separately in the summary ("N by line range") because they assert less than a line does.
 
-Give the reader a visible **Sources** strip as well (form 3's block, or a footer line listing
-the paths): the invisible attribute proves the claim; the strip lets a human check it.
+Give the reader a visible **Sources** strip. Only list paths suitable for publication.
+For private conversation records use a descriptive label such as “Host instructions” and
+keep the filename in `data-source` only.
 
 ## Calculated counts
 
@@ -69,7 +70,8 @@ visible paragraph, with one citation to the record containing all operands.
 ~~~
 
 The cited lines could read “We have three crates of eight books each. One crate ships today.”
-The checker still requires a relevant shared word and checks the cited span. It verifies each
+Pass the source folder with `--repo` for this check. Without a readable repo the standalone
+scan cannot verify the operands or the arithmetic. The cited span must share a relevant word. It verifies each
 operand against a separate occurrence on those lines and recomputes the answer from the
 visible equation. The reviewer checks that the arithmetic models the request correctly.
 If a summary also shows the result, cite a record line that states the count and check
@@ -78,7 +80,14 @@ that the summary agrees with the equation. A summary without that citation still
 Use a short label, a colon, a calculation in digits and an equals sign followed by the result
 and optionally a single count noun. The equation can use addition, subtraction, multiplication
 and parentheses. Inputs may be written as digits or English words from zero through nineteen
-in the record. All values, including intermediate results, must be whole numbers from zero
+in the record. Thousands may use groups of three digits with commas. Prefer a number followed
+by the thing counted, such as “12 places and 9 signups”. Start the phrase with a count or
+use a clear cue such as “has” or “reserve”. A matching recorded equation also works. Write
+counts between 1,900 and 2,099 with commas to distinguish them from years in prose.
+The checker recognizes a limited set of English forms. For other wording, cite the result
+directly. Keep the full equation visible on screen and in print.
+
+All values, including intermediate results, must be whole numbers from zero
 to 999,999,999. Keep the result in that one paragraph. Other blocks still need direct evidence
 for their figures. For rates, measurements, money, rounding or more complex calculations,
 cite a record stating the actual figure.

@@ -396,12 +396,16 @@ def _whole_file(source: str, repos: list[str], cache: dict[str, str | None]) -> 
 
 _COUNT_WORDS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen "
                 "fourteen fifteen sixteen seventeen eighteen nineteen").split()
+_THOUSANDS = r"[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}"
 _COUNT_TOKEN = re.compile(
-    r"(?<![\w.,:/#%$£€+\-−–—])(?:0|[1-9][0-9]{0,8}|(?ai:" + "|".join(_COUNT_WORDS) +
+    r"(?<![\w.,:/#%$£€+\-−–—])(?:" + _THOUSANDS +
+    r"|0|[1-9][0-9]{0,8}|(?ai:" + "|".join(_COUNT_WORDS) +
     r"))(?![\w/%:+\-−–—]|[.,]\d)")
 _QUANTITY = re.compile(
     rf"\s*(?:{_UNIT_PATTERN}|per\s+cent|dozen|hundred|trillion|dollars?|euros?|pounds?|cents?|"
-    r"kg|km|m|mm|cm|g|oz|lb|litres?|liters?|grams?|miles?|meters?|metres?)(?!\w)", re.I)
+    r"kg|km|m|mm|cm|g|oz|lb|litres?|liters?|grams?|miles?|meters?|metres?|months?|years?|quarters?|"
+    r"decades?|a\.?m\.?|p\.?m\.?|usd|eur|gbp|dozens|hundreds|thousands|millions|billions|trillions|"
+    r"half|halves|thirds?|fourths?|fifths?)(?!\w)", re.I)
 _COUNT_PREFIX = re.compile(
     r"(?:\b(?:minus|negative|plus|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
     r"(?:hundred|thousand|million|billion|trillion)(?: and)?)|[−+\-$£€])\s*$", re.I)
@@ -410,21 +414,123 @@ _COUNT_EQUATION = re.compile(
     r"(?P<answer>0|[1-9][0-9]{0,8})(?P<noun> [A-Za-z]{2,32})?[.!]?")
 
 
+_GROUPED_COUNT = re.compile(r"(?<![\w.,])" + _THOUSANDS + r"(?!\w|[.,]\d)")
+_COUNT_NOUN = re.compile(r"\s+(?:(?:additional|extra|more|open|closed)\s+)?([A-Za-z]{2,})(?![\w-])", re.I)
+_COUNT_GROUP = re.compile(
+    r"\b([a-z]{2,}) (?:of|with|holds?|contains?|seats?) "
+    r"(?:[0-9]+|" + "|".join(_COUNT_WORDS) + r") ([a-z]{2,})\b")
+_CAPACITY = frozenset("places seats people visitors guests attendees participants".split())
+# A bare digit after a label may name a room, page or date. Require a positive
+# introduction as well as a noun. In particular "Bus 4 seats 8 people" is ambiguous.
+_COUNT_INTRO = re.compile(
+    r"(?:^|[,;:!?(]|\b(?:and|of|with|has|have|had|holds?|contains?|seats?|are|were|"
+    r"book(?:ed)?|reserved?|add(?:ed)?|removed?|sold|buy|bought|ordered|"
+    r"received|start(?:s|ed)? at))\s*$", re.I)
+_UNCERTAIN_COUNT = re.compile(
+    r"(?:\b(?:not|no|never|without|except|instead of|between|either|up to|at most|at least)|n['’]t)\b[^,;:!?]*$", re.I)
+_MORE_COUNT = re.compile(r" more(?:$|[.,;!]| makes?\b| brings?\b)", re.I)
+_COUNT_STATUS = re.compile(
+    r" (?:available|booked|reserved|taken|filled|open|left|free|remaining|sold|signed up)(?=$|[.,;!?])", re.I)
+
+
+def _ungroup_counts(text: str) -> str:
+    """Allow complete groups of thousands, never fragments of a decimal or a malformed group."""
+    return _GROUPED_COUNT.sub(lambda m: m[0].replace(",", ""), text)
+
+
+def _count_inputs(cited: str, expr: str, match: re.Match) -> Counter:
+    """An input needs a count noun, a linked 'and N more', or the same recorded calculation.
+    A reference number, date, time, measurement or isolated digit is not evidence of a count."""
+    # Keep "Jan. 9" and "No. 4" together. A leading dash is a list marker only
+    # when repeated on separate source lines, never a sign on an isolated value.
+    lines = [" ".join(s.split()) for s in re.split(r"\n|(?<=[.!?])\s+(?=[A-Z])", cited)]
+    if len(lines) > 1 and all(line.startswith(("- ", "* ")) for line in lines):
+        lines = [line[2:] for line in lines]
+    names = set(re.findall(r"[a-z]{2,}", (match["noun"] or match["label"]).lower())) - STOPWORDS
+    # A capacity calculation may count both the places and the people using them.
+    if names & _CAPACITY and ("-" in expr or "*" in expr):
+        names.update(_CAPACITY)
+        if "-" in expr:
+            names.update(("signups", "registrations", "reservations", "bookings"))
+    if "*" in expr:
+        # In "three crates of eight books", crates are countable too. Another cited
+        # line can remove a crate. An arbitrary nearby number does not gain that role.
+        for line in lines:
+            for group in _COUNT_GROUP.finditer(_ungroup_counts(line.lower())):
+                if group[2] in names:
+                    names.add(group[1])
+    available = Counter()
+    for line in lines:
+        # Only a matching binary expression supplies bare digits. In prose a sign still
+        # belongs to the number. The right-hand side never supplies another operand.
+        recorded = _COUNT_EQUATION.fullmatch(_ungroup_counts(line))
+        if recorded:
+            source_expr = recorded["expr"].replace("×", "*").replace("−", "-")
+            if (source_expr.replace(" ", "") == expr.replace(" ", "")
+                    and recorded["answer"] == match["answer"]
+                    and (not recorded["noun"] or recorded["noun"].strip().lower() in names)
+                    and not _QUANTITY.match(recorded["noun"] or "")):
+                available.update(map(int, re.findall(r"[0-9]+", source_expr)))
+            continue
+
+        previous = None
+        label, colon, _ = line.partition(":")
+        topic = bool(colon and names.intersection(label.lower().split()))
+        for token in _COUNT_TOKEN.finditer(line):
+            before = line[max(0, token.start() - 48):token.start()]
+            link = (line[previous:token.start()].strip().lower()
+                    if previous is not None and token.start() - previous <= 8 else "")
+            # "three crates of eight books" supplies both numbers. "zero of four"
+            # does not. A removal can quote the starting inventory after "from".
+            if before.lower().endswith(" of ") and link != "of":
+                continue
+            removal = link == "from" and line[:8].lower().startswith(("remove ", "removed "))
+            if ((not removal and not _COUNT_INTRO.search(before)) or _COUNT_PREFIX.search(before)
+                    or _UNCERTAIN_COUNT.search(before) or _QUANTITY.match(line, token.end())):
+                continue
+            noun = _COUNT_NOUN.match(line, token.end())
+            if not noun:
+                continue
+            word = token[0].lower()
+            if re.fullmatch(r"(?:19|20)[0-9]{2}", word):
+                continue  # write an actual count as 2,019 or cite the recorded equation
+            digits = word.replace(",", "")
+            value = int(digits) if digits.isdigit() else _COUNT_WORDS.index(word)
+            name = noun[1].lower()
+            linked_more = link == "and" and _MORE_COUNT.match(line, token.end())
+            singular = value == 1 and (name + "s" in names or name + "es" in names)
+            status = topic and _COUNT_STATUS.match(line, token.end())
+            if name not in names and not singular and not linked_more and not status:
+                continue
+            if name == "seats" and _COUNT_TOKEN.match(line, noun.end() + 1):
+                continue
+            topic = True
+            available[value] += 1
+            previous = noun.end()
+    return available
+
+
+def _hidden_count_nodes(doc: Document) -> set[int]:
+    """Use the draft contrast check's cascade for marked counts, including inline styles."""
+    from draft.contrast_check import Computed, cascade
+
+    if not doc.styles and not any(el.attrs.get("style") for el in doc.elements()):
+        return set()
+    return {key for mode in ("screen", "print")
+            for key, style in cascade(doc, mode).items()
+            if isinstance(style, Computed) and (style.hidden or style.opacity == 0
+                                                or style.color[3] == 0 or style.scale == 0)}
+
+
 def _check_count(text: str, cited: str) -> str:
     """Check the one visible equation, never an expression from an attribute. The grammar
     admits only nonnegative whole counts, parentheses, addition, subtraction and multiplication.
     An answer in the source cannot excuse incorrect arithmetic."""
-    match = _COUNT_EQUATION.fullmatch(text)
+    match = _COUNT_EQUATION.fullmatch(_ungroup_counts(text))
     if not match or _QUANTITY.match(match["noun"] or ""):
         return "show one count as a label, colon and whole-number equation, e.g. Books: 4 + 2 = 6"
     expr = match["expr"].strip().replace("×", "*").replace("−", "-")
-    available = Counter()
-    cited = " ".join(cited.split())
-    for token in _COUNT_TOKEN.finditer(cited):
-        if _QUANTITY.match(cited, token.end()) or _COUNT_PREFIX.search(cited, max(0, token.start() - 20), token.start()):
-            continue
-        word = token.group().lower()
-        available[int(word) if word.isdigit() else _COUNT_WORDS.index(word)] += 1
+    available = _count_inputs(cited, expr, match)
 
     def compute(node: ast.AST) -> int:
         if isinstance(node, ast.Constant) and type(node.value) is int:
@@ -700,6 +806,7 @@ def scan_document(html: str, repos: list[str] | None = None) -> tuple[list[Findi
     checked_cite_off: set[tuple] = set()
     checked_blocks: set[int] = set()    # blocks whose inherited citations were checked (#1551)
     whole_files: dict[str, str | None] = {}
+    hidden_counts: set[int] | None = None
     for el in _claim_blocks(doc):
         stats["blocks"] += 1
         own = el.direct_text()
@@ -743,7 +850,12 @@ def scan_document(html: str, repos: list[str] | None = None) -> tuple[list[Findi
                     if cite_key in checked_cite_off:
                         continue
                     checked_cite_off.add(cite_key)
-                    detail = _check_cite_off(s, carrier_text, repos, shown, count)
+                    if count and hidden_counts is None:
+                        hidden_counts = _hidden_count_nodes(doc)
+                    if count and hidden_counts and any(id(n) in hidden_counts and n.direct_text() for n in carrier.walk()):
+                        detail = f"data-source {s}: keep the entire calculation visible on screen and in print"
+                    else:
+                        detail = _check_cite_off(s, carrier_text, repos, shown, count)
                     if detail is None:
                         pass                        # path-only: not a line citation, count nothing
                     elif detail is _UNVERIFIABLE:

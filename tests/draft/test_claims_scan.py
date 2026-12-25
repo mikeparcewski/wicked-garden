@@ -282,6 +282,153 @@ def test_derived_count_cannot_turn_a_quantity_or_identifier_into_an_operand(tmp_
     assert "cite-off" in _kinds(html, [str(tmp_path)])
 
 
+@pytest.mark.parametrize("source,claim", [
+    ("Places left: 12 - 9 = 3 places", "Places left: 12 - 9 = 3 places"),
+    ("1,200 seats and 4 more make 1,204 seats", "Seats: 1200 + 4 = 1204 seats"),
+    ("1,200 seats and 4 more make 1,204 seats", "Seats: 1,200 + 4 = 1,204 seats"),
+    ("4 books and 2 more books", "Books: 4 + 2 = 6 books"),
+    ("We have three crates of eight books each. One crate ships today.", "Books left: (3 − 1) × 8 = 16 books"),
+    ("There are 12 places and 9 signups", "Places left: 12 - 9 = 3 places"),
+    ("8 seats and 4 more", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats upstairs\n4 seats downstairs", "Seats: 8 + 4 = 12 seats"),
+    ("Eight seats and four seats", "Seats: 8 + 4 = 12 seats"),
+    ("Six tables with eight seats", "Seats: 6 × 8 = 48 seats"),
+    ("Seats: 14 available; 6 booked; 8 left.", "Seats: 14 - 6 = 8 seats"),
+    ("14 seats, 6 reserved, 8 seats free.", "Seats: 14 - 6 = 8 seats"),
+    ("We start at 12 seats and add 8 seats, for a total of 20 seats.", "Seats: 12 + 8 = 20 seats"),
+    ("Seats: 14 - 6 = 8 seats. Thanks.", "Seats: 14 - 6 = 8 seats"),
+    ("12 places, 9 signed up, 3 left.", "Places left: 12 - 9 = 3 places"),
+    ("2,019 seats and 8 more seats.", "Seats: 2019 + 8 = 2027 seats"),
+    ("Seats: 2019 + 8 = 2027 seats", "Seats: 2019 + 8 = 2027 seats"),
+    ("Remove 3 boxes from 9 boxes", "Boxes: 9 - 3 = 6 boxes"),
+    ("Room A has 8 seats and room B has 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats, 4 seats and 2 seats", "Seats: 8 + 4 + 2 = 14 seats"),
+    ("- 8 seats\n- 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("There are 8 seats; we added 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("Eight open issues and two closed issues", "Issues: 8 + 2 = 10 issues"),
+    ("Places left: 12 − 9 = 3 places", "Places left: 12 - 9 = 3 places"),
+    ("The workshop has 12 places and 9 signups.", "Places left: 12 - 9 = 3 places"),
+    ("We have three crates of eight books and two books sold.", "Books left: 3 × 8 − 2 = 22 books"),
+    ("8 seats and 4 more seats.", "Seats: 8 + 4 = <b style=\"display:inline\">1</b>2 seats"),
+])
+def test_count_accepts_recorded_equations_and_named_inputs(tmp_path, source, claim):
+    (tmp_path / "plan.md").write_text(source, encoding="utf-8")
+    line = "1-2" if "\n" in source else "1"
+    html = f'<p data-source="plan.md:{line}" data-calculation="count">{claim}</p>'
+    assert _kinds(html, [str(tmp_path)]) == []
+
+
+@pytest.mark.parametrize("source,claim", [
+    ("We booked 8 seats at 4 PM", "Seats: 8 + 4 = 12 seats"),
+    ("We booked 8 seats for 4 o'clock", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats in row 4", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats, table 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("By 2019 people had booked 8 seats", "Seats: 2019 + 8 = 2027 seats"),
+    ("From 2020 visitors needed 8 seats", "Seats: 2020 + 8 = 2028 seats"),
+    ("Before 2021 guests took 8 seats", "Seats: 2021 + 8 = 2029 seats"),
+    ("Version 3 seats 8 people", "Seats: 8 + 3 = 11 seats"),
+    ("8 seats on 4 May", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats on May 4 people came", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats at £4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats for 4 days", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats and 4 tables", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats, no 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats, 4% seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats, not 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats. 1. seats", "Seats: 8 + 1 = 9 seats"),
+    ("8 seats and 4 more minutes", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats and 4 more", "Seats: 8 + 4 = 13 seats"),
+    ("Bus 4 people booked 8 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats after 4 guests cancelled at 5 PM", "Seats: 8 + 5 = 13 seats"),
+    ("Gate 4 seats 8 people", "Seats: 8 + 4 = 12 seats"),
+    ("Hall 4 seats 8 people", "Seats: 8 + 4 = 12 seats"),
+    ("Auditorium 12 seats 280 guests.", "Seats: 280 - 12 = 268 seats"),
+    ("Guest seats: bus 12 seats 8 people.", "Seats: 12 × 8 = 96 seats"),
+    ("8 seats and 4 participants.", "Seats: 8 + 4 = 12 seats"),
+    ("12 places and 7 – 9 signups.", "Places left: 12 - 9 = 3 places"),
+    ("12 places and 7 to 9 signups.", "Places left: 12 - 9 = 3 places"),
+    ("12 places and <9 signups.", "Places left: 12 - 9 = 3 places"),
+    ("8 seats and ±4 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("12 places and between 7 and 9 signups.", "Places left: 12 - 9 = 3 places"),
+    ("12 places and up to 9 signups.", "Places left: 12 - 9 = 3 places"),
+    ("2019 seats were taken and 8 seats are free.", "Seats: 2019 + 8 = 2027 seats"),
+    ("8 seats instead of 4 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats without 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats except 4 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats at 4 people", "Seats: 8 + 4 = 12 seats"),
+    ("The workshop has 12 places. On Jan. 9 signups close.", "Places left: 12 - 9 = 3 places"),
+    ("We have 8 seats and 4 open issues.", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats with 4 free hours.", "Seats: 8 + 4 = 12 seats"),
+    ("We have 8 seats. We don't have 4 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("We have 8 seats. We haven’t booked 4 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("We have 8 seats. We never bought 4 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats. No. 4 seats are reserved.", "Seats: 8 + 4 = 12 seats"),
+    ("The 7 seats at table 5 seats people", "Seats: 7 + 5 = 12 seats"),
+    ("Only 8 of 20 seats are free", "Seats: 8 + 20 = 28 seats"),
+    ("8 seats sold for 15 people who paid 4 pounds", "Seats: 8 + 4 = 12 seats"),
+    ("We have 8 seats. Section 4 seats are closed", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats, up from 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats instead of 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats, previously 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats and 4 seat covers", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats at 16 people street", "Seats: 8 + 16 = 24 seats"),
+    ("add 8 seats by 2030 seats", "Seats: 8 + 2030 = 2038 seats"),
+    ("8 seats in the 4 seat bus", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats and no more than 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats, zero of 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats (ref 4 seats)", "Seats: 8 + 4 = 12 seats"),
+    ("flight 12 seats 8 people", "Seats: 12 + 8 = 20 seats"),
+    ("8 seats with 4 wheels", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats, 4th seat broken", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats at 4.00 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats or 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats at 4 PM", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats at 4 p.m.", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats on April 4", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats in room 4", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats on page 4", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats see line 4", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats ranked 4", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats version 4", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats in 4 months", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats 4 years", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats 4 USD", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats 4 thousands", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats and 4", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats and 4 kg", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats and 4 flights", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats and 4 more hours", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats and 4,00 seats", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats in Room 4 seats available", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats on September 4 seats open", "Seats: 8 + 4 = 12 seats"),
+    ("Seats: we booked 8 seats and -4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats.\n1. More seats", "Seats: 8 + 1 = 9 seats"),
+    ("Places left: 12 - 9 = 4 places", "Places left: 12 - 9 = 4 places"),
+    ("8 seats and 4 seats", "Seats: 8 + 4 = 12 USD"),
+    ("8 seats and 4 seats", "Seats: 8 + 4 = 12 thousands"),
+    ("1,200 seats and 4 seats", "Seats: 1,20 + 4 = 124 seats"),
+    ("8 seats and 4 more seats.", "Seats: 8 + 4 = <span style=\"display:none\">1</span>2 seats"),
+])
+def test_count_rejects_ambiguous_inputs_and_incorrect_results(tmp_path, source, claim):
+    (tmp_path / "plan.md").write_text(source, encoding="utf-8")
+    line = "1-2" if "\n" in source else "1"
+    html = f'<p data-source="plan.md:{line}" data-calculation="count">{claim}</p>'
+    assert _kinds(html, [str(tmp_path)]) == ["cite-off"]
+
+
+@pytest.mark.parametrize("style, digit", [
+    ("", '<span style="color:transparent">1</span>'),
+    ("<style>.gone{display:none}</style>", '<span class="gone">1</span>'),
+    ("", '<span style="visibility:hidden"><b>1</b></span>'),
+    ("", '<span style="opacity:0">1</span>'),
+    ("<style>@media print {.gone {display:none}}</style>", '<span class="gone">1</span>'),
+])
+def test_count_rejects_a_digit_hidden_by_styling(tmp_path, style, digit):
+    (tmp_path / "plan.md").write_text("8 seats and 4 more seats.")
+    html = f'{style}<p data-source="plan.md:1" data-calculation="count">Seats: 8 + 4 = {digit}2 seats</p>'
+    assert _kinds(html, [str(tmp_path)]) == ["cite-off"]
+
+
 def test_derived_count_needs_more_than_overlapping_digits(tmp_path):
     (tmp_path / "plan.md").write_text("8 seats and 4 places.")
     claim = '<p data-source="plan.md:1" data-calculation="count">Votes: 8 + 4 = 12</p>'
