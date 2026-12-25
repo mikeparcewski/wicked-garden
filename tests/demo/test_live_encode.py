@@ -79,6 +79,24 @@ def _clock(seg: Path, trim: float = TRIM) -> dict:
         " speed: tl.marks.speed, wall: tl.tEnd - tl.t0, frames: tl.capture.frames }));"))
 
 
+@needs_node
+@pytest.mark.parametrize("frames,error,expected", [
+    (0, "encoder stopped immediately", "encoder stopped immediately"),
+    (12, "encoder stopped during trim", "encoder stopped during trim"),
+    (0, None, "no frames recorded"),
+    (27, None, "no frames recorded"),
+])
+def test_a_take_without_usable_frames_preserves_the_encoder_cause(frames, error, expected):
+    capture = json.dumps({"frames": frames, "fps": FPS, "error": error})
+    result = subprocess.run([
+        "node", "--input-type=module", "-e",
+        "import { videoClock } from './postprocess.mjs';"
+        f"try {{ videoClock({{capture: {capture}}}, {TRIM}); }}"
+        "catch (e) { console.log(e.message); }",
+    ], cwd=DEMO, text=True, capture_output=True, check=True, timeout=20)
+    assert result.stdout.strip() == expected
+
+
 def _ssim(a: Path, b: Path) -> dict:
     """ffmpeg's ssim filter over the frames both videos have: the mean, and the median over frames
     (a frame-of-latency difference at a transition dents the mean, not the median)."""
