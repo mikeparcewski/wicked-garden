@@ -112,6 +112,11 @@ words (approve, accept, deliver, merge, send, launch, delete, remove, stop, deny
 install). The shape, every message and its reply, and the bounds are in `refs/surfaces.md`; read it
 before you change the declaration.
 
+For a Page editor, state exactly which fragments it supports. If it promises standard Studio Page
+editing, follow the optional exported-Page check in the generated README. The host sample covers
+a complete HTML document with an unmarked style. It cannot confirm named-theme fragment support.
+Use only an operator-selected private fixture and keep it out of the pack and the report.
+
 ## 3. Conformance
 
 ```

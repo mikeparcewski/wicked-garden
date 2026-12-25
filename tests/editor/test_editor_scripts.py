@@ -42,6 +42,25 @@ def scaffold(out: Path, *extra: str) -> subprocess.CompletedProcess:
 
 # ── scaffold + pin ─────────────────────────────────────────────────────────────────────────
 
+@pytest.mark.parametrize("kind,permissions,shown", [
+    ("page", "artifact.read,artifact.write", True),
+    ("deck,page", "artifact.read,artifact.write", True),
+    ("page", "artifact.read", False),
+    ("deck", "artifact.read,artifact.write", False),
+])
+def test_page_edit_guidance_is_conditional_and_adds_no_pack_flag(tmp_path, kind, permissions, shown):
+    out = tmp_path / "pack"
+    done = scaffold(out, "--kinds", kind, "--permissions", permissions)
+    assert done.returncode == 0, done.stderr
+    text = (out / "README.md").read_text(encoding="utf-8")
+    assert "__PAGE_EDIT_CHECK__" not in text and "## Install it" in text
+    assert ('data-wi-theme="corporate-light"' in text) is shown
+    editor = json.loads((out / "wicked-pack.json").read_text(encoding="utf-8"))["editors"][0]
+    assert editor["kinds"] == kind.split(",")
+    assert [p["id"] for p in editor["permissions"]] == permissions.split(",")
+    assert not any("fixture" in key or "sample" in key for key in editor)
+
+
 def test_scaffold_writes_a_spec2_pack_that_passes_pack_check(tmp_path):
     out = tmp_path / "pack"
     done = scaffold(out)

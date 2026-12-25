@@ -24,7 +24,7 @@ input, liveness, keyboard reach, theme, the pinned hash, and the three surfaces 
 options tab, full screen and its modes). On a slow host, give it longer to load the page with
 `--timeout <seconds>` (default 120).
 
-## Install it
+__PAGE_EDIT_CHECK__## Install it
 
 Through the `editor-plugin` workflow's install step, or by hand:
 
