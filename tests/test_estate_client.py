@@ -1503,7 +1503,7 @@ ESTATE_GRAPH_ROUTED = ("SearchEntity", "RetrieveEntity", "TraverseGraph", "Expor
 def test_the_graph_tool_roster_matches_estate_routing():
     assert sorted(_estate_client.GRAPH_TOOLS) == sorted(ESTATE_GRAPH_ROUTED)
     # Every relayed tool is classified: a graph read, or a home-store read crew answers.
-    home = {"memory.recall", "knowledge.recall", "knowledge.source_catalog", "knowledge.neighbors", "proposal.submit"}
+    home = {"memory.recall", "memory.list", "knowledge.recall", "knowledge.source_catalog", "knowledge.neighbors", "proposal.submit"}
     assert set(_estate_client.BROKER_TOOLS) <= set(ESTATE_GRAPH_ROUTED) | home
 
 

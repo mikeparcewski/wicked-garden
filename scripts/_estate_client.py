@@ -89,7 +89,8 @@ store nor the broker channel, a governed unit still fails closed with a reason
 
 Some tools only crew can answer, so a governed unit sends them to the broker
 even with a local store pinned (`CREW_ANSWERED_TOOLS`): the knowledge reads,
-filtered by what the unit may see, and ``rules.recall``, the steering rules in
+filtered by what the unit may see, the memory reads, scoped to the run's
+project, and ``rules.recall``, the steering rules in
 force for the run's project (the set the run's rule judge reads). A local store
 in a run is its code graph, which holds no steering rules, so ``rules.recall``
 in a governed unit is never answered locally: without the broker channel it
@@ -393,7 +394,7 @@ BROKER_MIN_TIMEOUT_S = 35.0
 BROKER_TOOLS = (
     "SearchEntity", "RetrieveEntity", "TraverseGraph", "ExportScope", "Path", "BlastRadius", "Lineage",
     "RankHotspots", "Communities", "RulesInventory", "rules.recall", "memory.recall",
-    "knowledge.recall", "knowledge.source_catalog", "knowledge.neighbors", "proposal.submit",
+    "memory.list", "knowledge.recall", "knowledge.source_catalog", "knowledge.neighbors", "proposal.submit",
 )
 # The knowledge reads estate filters by what the caller may see (DES-KNOWLEDGE-DATA-001 §4.3): a live
 # source's structure and the shapes built on it come back only for a `visible` set, and only crew knows a
@@ -401,12 +402,16 @@ BROKER_TOOLS = (
 # channel always relays these, even with a local estate pinned: crew sets `visible` and re-checks the
 # answer. Locally they answer dep-free knowledge only (estate's empty default set).
 VISIBLE_TOOLS = ("knowledge.recall", "knowledge.source_catalog", "knowledge.neighbors")
+# The memory reads. The memory store is the person's, for every project; a pinned code graph
+# (`WICKED_ESTATE_DB`) does not narrow it. Only crew scopes an answer to the run's own project, so a
+# governed unit that holds the broker channel always relays these too.
+MEMORY_TOOLS = ("memory.recall", "memory.list")
 # The steering rules in force for the run's project: crew answers `rules.recall` from the set its
 # rule judge reads (`src/mcp/estate-relay.ts`). The run's local store is its code graph, which holds
 # no steering rules, so a governed unit always asks crew, host seats included.
 RULES_TOOL = "rules.recall"
 # What a governed unit always sends to crew (`use_broker_for`).
-CREW_ANSWERED_TOOLS = VISIBLE_TOOLS + (RULES_TOOL,)
+CREW_ANSWERED_TOOLS = VISIBLE_TOOLS + MEMORY_TOOLS + (RULES_TOOL,)
 
 _readonly_flag: bool = False                  # set by --readonly / set_readonly()
 _governed_flag: bool = False                  # set by --governed / set_governed()
@@ -485,13 +490,13 @@ def use_broker() -> bool:
 
 
 def use_broker_for(tool: Optional[str]) -> bool:
-    """`use_broker`, plus: a knowledge read in `VISIBLE_TOOLS` relays whenever this governed unit holds
-    the broker channel, so crew decides what it may see; and `rules.recall` in a governed unit always
+    """`use_broker`, plus: a read in `VISIBLE_TOOLS` or `MEMORY_TOOLS` relays whenever this governed unit
+    holds the broker channel, so crew decides what it may see; and `rules.recall` in a governed unit always
     goes to crew (with no channel, `_broker_dispatch` answers nothing and says why), never the local
     code graph."""
     if tool == RULES_TOOL and is_governed():
         return True
-    if tool in VISIBLE_TOOLS and is_governed() and broker_channel() is not None:
+    if tool in VISIBLE_TOOLS + MEMORY_TOOLS and is_governed() and broker_channel() is not None:
         return True
     return use_broker()
 

@@ -337,6 +337,29 @@ def test_a_pinned_host_seat_relays_the_visible_filtered_knowledge_reads(monkeypa
     assert _estate_client.transport_name() == "local"
 
 
+def test_a_pinned_host_seat_relays_its_memory_reads(monkeypatch, broker):
+    """A pinned code graph does not narrow the memory store, which holds every project: only crew scopes the
+    answer to the run, so memory.recall and memory.list relay whenever the channel is there."""
+    monkeypatch.setenv("WICKED_RUN_ID", "run-1")
+    monkeypatch.setenv("WICKED_ESTATE_DB", "/srv/x.db")
+    monkeypatch.setenv(_estate_client.CREW_URL_ENV, broker.url)
+    monkeypatch.setenv(_estate_client.MCP_TOKEN_ENV, "wmt_good")
+    monkeypatch.setattr(_estate_client, "resolve_mcp_bin", lambda: "wicked-estate-mcp")
+    _no_local_spawn(monkeypatch)
+    broker.answer = lambda subject, args: (200, {"outcome": "ok", "subject": subject, "callId": "c", "ruleIds": [],
+                                                 "result": {"content": [{"type": "text", "text": json.dumps({"items": [{"memory_id": "m1"}]})}]}})
+    for tool in ("memory.recall", "memory.list"):
+        assert _estate_client.transport_name(tool) == "broker"
+        assert _estate_client.call(tool, {"query": "x"}) == {"items": [{"memory_id": "m1"}]}
+        assert broker.seen[-1][1]["subject"] == f"mcp:estate/{tool}"
+        assert tool in _estate_client.BROKER_TOOLS
+    # A refusal by crew stays empty; the local store is never the second try.
+    broker.answer = lambda subject, args: (403, {"outcome": "withheld", "subject": subject, "callId": "c",
+                                                 "ruleIds": ["estate:run-memories"], "reason": "withheld"})
+    assert _estate_client.call("memory.recall", {"query": "x"}) is None
+    assert _estate_client.transport_name("SearchEntity") == "local"
+
+
 def test_a_pinned_host_seat_pulls_the_rules_in_force_from_crew(monkeypatch, broker):
     """ctx-pull: a host seat's local store is the run's code graph, which holds no steering rules, so
     `rules.recall` in a governed unit goes to crew, which answers the set the rule judge reads."""
@@ -382,7 +405,7 @@ def test_outside_a_run_the_visible_reads_stay_local(monkeypatch, broker):
     monkeypatch.setenv(_estate_client.MCP_TOKEN_ENV, "wmt_good")
     assert _estate_client.is_governed() is False
     assert _estate_client.use_broker() is False
-    for tool in ("knowledge.recall", "knowledge.source_catalog", "knowledge.neighbors"):
+    for tool in _estate_client.VISIBLE_TOOLS + _estate_client.MEMORY_TOOLS:
         assert _estate_client.use_broker_for(tool) is False
 
 
