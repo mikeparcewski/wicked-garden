@@ -84,6 +84,18 @@ def _fail(message: str) -> int:
     return 2
 
 
+PAGE_EDIT_CHECK = """## Optional check for standard Studio Page fragments
+
+If your editor promises this format, also test a private exported Page in your own browser harness.
+Keep the export outside the pack and record its SHA-256. Use the original bytes, including a named
+theme such as `<style data-wi-theme="corporate-light">`, the second style block, and source anchors.
+Use a real click to edit a visible line. Check one write at the current version, reopen, reverse the
+edit and compare the full Page with the original. Treat theme names as inert metadata. Keep tests
+for unsafe CSS and event attributes. This supplements the standard host conformance checks.
+
+"""
+
+
 def _stamp(text: str, values: dict[str, str]) -> str:
     for key, value in values.items():
         text = text.replace(key, value)
@@ -263,6 +275,7 @@ def main(argv: list[str] | None = None) -> int:
 
     values = {"__EDITOR_ID__": editor_id, "__EDITOR_VERSION__": args.version, "__EDITOR_TITLE__": title,
               "__EDITOR_KINDS__": ", ".join(kinds),
+              "__PAGE_EDIT_CHECK__": PAGE_EDIT_CHECK if "page" in kinds and "artifact.write" in perms else "",
               # The same JSON as the manifest's `surfaces`; JSON is a JS expression, and `</` is escaped so the
               # declaration can never close the inline <script>.
               "__EDITOR_SURFACES__": json.dumps(surfaces, indent=2).replace("</", "<\\/")}

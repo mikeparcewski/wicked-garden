@@ -61,8 +61,9 @@ wicked-garden run scripts/editor/scaffold.py --kind run-plugin --vendor <vendor>
 - It prints JSON with the pack path, the editor's sha256 and the next commands.
 - **Manual alternative:** copy `assets/pack/` into `<dir>`, rename `editors/__EDITOR_ID__` to
   your id, replace `__EDITOR_ID__`, `__EDITOR_VERSION__`, `__EDITOR_TITLE__`, `__EDITOR_KINDS__`
-  and `__EDITOR_SURFACES__` (the JSON declaration), and write `wicked-pack.json` by hand in the
-  shape above, with `"protocol": [1, 2]` and the same `surfaces`.
+  and `__EDITOR_SURFACES__` (the JSON declaration), delete `__PAGE_EDIT_CHECK__` before the
+  README's *Install it* heading, and write `wicked-pack.json` by hand in the shape above, with
+  `"protocol": [1, 2]` and the same `surfaces`.
 
 ## 2. Write the editor: the contract
 
@@ -111,6 +112,11 @@ carries no user activation. Labels are 1-24 plain characters and never use the h
 words (approve, accept, deliver, merge, send, launch, delete, remove, stop, deny, allow, grant,
 install). The shape, every message and its reply, and the bounds are in `refs/surfaces.md`; read it
 before you change the declaration.
+
+For a Page editor, state exactly which fragments it supports. If it promises standard Studio Page
+editing, follow the optional exported-Page check in the generated README. The host sample covers
+a complete HTML document with an unmarked style. It cannot confirm named-theme fragment support.
+Use only an operator-selected private fixture and keep it out of the pack and the report.
 
 ## 3. Conformance
 
