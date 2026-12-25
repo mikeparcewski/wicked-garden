@@ -170,7 +170,8 @@ when the proposal is approved, so the learning is lost):
   band is `warn`, NOT `warning`. Facets `{"repo": "<name>", "project": "<name>", "language": "<lang>"}`.
 - **Never pass `provenance`** — the server stamps it from `WICKED_RUN_*`. Passing
   it is at best ignored; treat provenance as not yours to set.
-- Derive **both** per target where the 2×2 warrants it: the knowledge record
+- Derive **both** per target where the 2×2 warrants it, only if both types are in scope and
+  within the remaining cap: the knowledge record
   holds the *is*, the policy holds the *ought*. A stable high-centrality
   invariant is a policy; a "this is how X actually wires up" discovery was read
   from the code, so it is knowledge, never a memory.
@@ -222,7 +223,9 @@ default; the shim refuses an unpinned store — report that, never guess one.
    whether the shim answered. **End the capture unit's output with the machine-readable
    report line** (wicked-core#535 — the engine's capture-report floor reads it; a capture
    phase whose output carries no such line is DENIED into the human gate, because 0
-   proposals cannot otherwise be told apart from a skill that never ran):
+   proposals cannot otherwise be told apart from a skill that never ran). Count as derived
+   only eligible proposals within the requested types and cap, including every attempted
+   submission that failed. Leave out observations that are out of scope:
 
    ```text
    wicked-capture-report {"derived": 7, "submitted": 7, "failed": 0}
