@@ -19,12 +19,16 @@ gradient stop is judged — conservative), positioned overlaps are not seen. Fal
 therefore possible where an element floats over an unrelated background; false positives are
 rare and worth a look. Stdlib only.
 
+SVG text is painted by `fill`, not `color`, and sits on shapes this checker cannot place. It is judged
+against the page and every shape painted before it in the same `<svg>`: below the floor on all of them
+fails, at or above it on all of them passes, anything between is UNVERIFIED.
+
 CLI:
     contrast_check.py <file.html> [--min 4.5] [--min-font-pt 7|0] [--mode print|screen|both] [--json]
 Exit: 0 = floor met and every pair evaluated; 1 = a text/background pair below the floor (or text
 under the size floor); 3 = no pair failed but at least one pair is UNVERIFIED (an unsupported colour
-function such as oklch()/color-mix(), an image background with no colour fallback, or a transform
-this checker cannot evaluate) — say so in the notes, never round it up; 2 = usage / unreadable input.
+function such as oklch()/color-mix(), an image background with no colour fallback, a transform
+this checker cannot evaluate, or SVG text readable on only some of the shapes it may sit on) — say so in the notes, never round it up; 2 = usage / unreadable input.
 
 Shrink-to-fit is judged, not rewarded: `zoom`, `transform: scale()` and `scale:` on any ancestor
 multiply into the EFFECTIVE text size the 7pt floor is applied to (a page budget is met by cutting
@@ -248,7 +252,8 @@ _CLASS_RE = re.compile(r"\.([\w-]+)")
 _ATTR_RE = re.compile(r"\[([\w-]+)(?:([~|^$*]?=)\"?'?([^\]\"']*)\"?'?)?\]")
 _PSEUDO_RE = re.compile(r"::?[\w-]+(?:\([^)]*\))?")
 _TRACKED = {"color", "background", "background-color", "background-image", "opacity", "font-size",
-            "font-weight", "font", "display", "visibility", "zoom", "transform", "scale"}
+            "font-weight", "font", "display", "visibility", "zoom", "transform", "scale",
+            "fill", "fill-opacity"}
 # colour functions this checker does not evaluate — a value using one is UNVERIFIED, never inherited
 _UNSUPPORTED_COLOR_FN = re.compile(r"\b(oklch|oklab|lab|lch|color-mix|color|light-dark|hwb|device-cmyk)\s*\(", re.IGNORECASE)
 _IMAGE_FN = re.compile(r"\b(url|image-set|image|element|cross-fade|paint)\s*\(", re.IGNORECASE)
@@ -548,6 +553,8 @@ class Computed:
     scale_unknown: str | None = None   # an ancestor transform this checker cannot evaluate
     color_unknown: str | None = None   # an unsupported colour function (inherits like `color`)
     bg_unknown: str | None = None      # this element paints an image / unsupported colour, no fallback
+    fill: str = "black"                # SVG paint as declared (inherits; `currentcolor` resolves where it is used)
+    fill_opacity: float = 1.0
 
 
 _ZOOM_RE = re.compile(rf"^({_NUM})(%?)$")
@@ -709,7 +716,11 @@ def cascade(doc: Document, mode: str, root_px: float = 16.0) -> dict[int, Comput
                 cur = winners.get(prop)
                 if cur is None or key >= cur[0]:
                     winners[prop] = (key, 10**9, val)
-        return {p: w[2] for p, w in winners.items()}
+        out = {p: w[2] for p, w in winners.items()}
+        for prop in ("fill", "fill-opacity"):  # an SVG presentation attribute loses to every rule
+            if prop in node.attrs:
+                out.setdefault(prop, node.attrs[prop])
+        return out
 
     def visit(node: Node, parent: Computed) -> None:
         for child in node.children:
@@ -788,12 +799,22 @@ def cascade(doc: Document, mode: str, root_px: float = 16.0) -> dict[int, Comput
                     opacity *= _clamp(float(res["opacity"].strip().rstrip("%")) / (100 if res["opacity"].strip().endswith("%") else 1), 0.0, 1.0)
                 except ValueError:
                     pass
+            fill = parent.fill
+            if res.get("fill", "").strip().lower() not in ("", "inherit", "unset"):
+                fill = "black" if res["fill"].strip().lower() == "initial" else res["fill"].strip()
+            fill_opacity = parent.fill_opacity
+            if "fill-opacity" in res:
+                try:
+                    fill_opacity = _parse_alpha(res["fill-opacity"].strip())
+                except ValueError:
+                    pass
             hidden = parent.hidden or res.get("display", "").strip().lower() == "none" \
                 or res.get("visibility", "").strip().lower() in ("hidden", "collapse")
 
             comp = Computed(color=color, backgrounds=backgrounds, opacity=opacity, font_px=font_px,
                             bold=bold, hidden=hidden, custom=custom, scale=scale,
-                            scale_unknown=scale_unknown, color_unknown=color_unknown, bg_unknown=bg_unknown)
+                            scale_unknown=scale_unknown, color_unknown=color_unknown, bg_unknown=bg_unknown,
+                            fill=fill, fill_opacity=fill_opacity)
             computed[id(child)] = comp
             visit(child, comp)
 
@@ -895,6 +916,60 @@ def _effective_backgrounds(node: Node, computed: dict[int, Computed]) -> tuple[l
     return base, None
 
 
+_SVG_SHAPES = frozenset("rect circle ellipse polygon polyline path image use".split())
+_SVG_NOT_PAINTED = frozenset("defs clippath mask symbol marker pattern".split())
+# ① … ⓿, ❶ … ➓, 🄀 … 🄌: a digit or letter drawn as a badge
+_ENCLOSED_GLYPH = re.compile("[\u2460-\u24ff\u2776-\u2793\U0001f100-\U0001f10c]")
+
+
+def _svg_root(node: Node) -> Node | None:
+    """The outermost `<svg>` when `node` is SVG text (`<text>` or anything inside one), else None."""
+    chain = [node, *node.ancestors()]
+    text = next((i for i, n in enumerate(chain) if n.tag == "text"), None)
+    svgs = [n for n in chain[text:] if n.tag == "svg"] if text is not None else []
+    return svgs[-1] if svgs else None
+
+
+def _svg_paint(comp: Computed) -> tuple[RGBA | None, str | None]:
+    """(colour, unknown) this element's `fill` paints: (None, None) for no paint, `unknown` for a
+    paint this checker does not evaluate (a gradient, a pattern, an unsupported colour function)."""
+    value = comp.fill.lower()
+    if value == "none":
+        return None, None
+    if value == "currentcolor":
+        if comp.color_unknown:
+            return None, comp.color_unknown
+        color: RGBA | None = comp.color
+    else:
+        color = parse_color(value)
+    if color is None:
+        return None, f"fill: {comp.fill[:80]}"
+    alpha = color[3] * comp.fill_opacity * comp.opacity
+    return ((color[0], color[1], color[2], alpha) if alpha > 0 else None), None
+
+
+def _svg_surfaces(svg: Node, el: Node, computed: dict[int, Computed]) -> tuple[list[RGBA], str | None]:
+    """The paints of the shapes drawn before `el` in `svg`: what its text may sit on. There is no
+    layout here, so each is only a candidate; `unknown` names one that cannot be evaluated."""
+    paints: list[RGBA] = []
+    unknown: str | None = None
+    for n in svg.walk():
+        if n is el:
+            break
+        comp = computed.get(id(n))
+        if n.tag not in _SVG_SHAPES or comp is None or comp.hidden \
+                or any(a.tag in _SVG_NOT_PAINTED for a in n.ancestors()):
+            continue
+        if n.tag in ("image", "use"):
+            unknown = unknown or f"<{n.tag}>"
+            continue
+        paint, why = _svg_paint(comp)
+        unknown = unknown or why
+        if paint is not None and paint not in paints:
+            paints.append(paint)
+    return paints, unknown
+
+
 def check_document(html: str, min_ratio: float = 4.5, min_font_pt: float = 7.0,
                    mode: str = "print", notes: list[str] | None = None) -> tuple[list[Finding], int]:
     """Judge every text-bearing element. Returns (findings, elements_checked); `unknown`
@@ -937,30 +1012,46 @@ def check_document(html: str, min_ratio: float = 4.5, min_font_pt: float = 7.0,
             add("unknown", "?", "?", 0.0, min_font_pt,
                 f"text size UNVERIFIED — an ancestor applies `{comp.scale_unknown}`, which this checker "
                 f"cannot evaluate; remove it (a page budget is met by cutting content, never by scaling)")
-        elif min_font_pt > 0 and font_pt + 1e-9 < min_font_pt:
+        elif min_font_pt > 0 and font_pt + 1e-9 < min_font_pt and not _ENCLOSED_GLYPH.fullmatch(text):
             add("size", "?", "?", 0.0, min_font_pt)
 
         # contrast — unsupported colour / image background → UNVERIFIED, never judged as inherited/white
-        if comp.color_unknown:
+        svg = _svg_root(el)
+        fg: RGBA | None = (comp.color[0], comp.color[1], comp.color[2], comp.color[3] * comp.opacity)
+        fg_unknown = comp.color_unknown
+        if svg is not None:  # SVG text is painted by `fill`; no fill leaves an outline or nothing
+            fg, fg_unknown = _svg_paint(comp)
+            if fg is None and fg_unknown is None:
+                fg_unknown = f"fill: {comp.fill}"
+        if fg_unknown or fg is None:
             add("unknown", "?", "?", 0.0, required,
-                f"text colour UNVERIFIED — `{comp.color_unknown}` is not evaluated by this checker; "
+                f"text colour UNVERIFIED — `{fg_unknown}` is not evaluated by this checker; "
                 f"write it as hex/rgb()/hsl() or verify the pair by hand")
             continue
         bgs, bg_unknown = _effective_backgrounds(el, computed)
         if bg_unknown is not None:
-            add("unknown", to_hex(comp.color), "?", 0.0, required,
+            add("unknown", to_hex(fg), "?", 0.0, required,
                 f"background UNVERIFIED — `{bg_unknown}` paints an image or an unsupported colour with no "
                 f"fallback; add an opaque `background-color` fallback so the pair can be judged")
             continue
-        fg = (comp.color[0], comp.color[1], comp.color[2], comp.color[3] * comp.opacity)
-        worst: tuple[float, RGBA, RGBA] | None = None
-        for bg in bgs:
-            fgc = composite(fg, bg)
-            ratio = contrast_ratio(fgc, bg)
-            if worst is None or ratio < worst[0]:
-                worst = (ratio, fgc, bg)
-        assert worst is not None
-        ratio, fgc, bg = worst
+
+        def judge(surfaces: list[RGBA]) -> tuple[float, RGBA, RGBA]:
+            """The worst (ratio, text, surface) of `fg` over these surfaces."""
+            pairs = [(composite(fg, bg), bg) for bg in surfaces]
+            return min(((contrast_ratio(t, bg), t, bg) for t, bg in pairs), key=lambda p: p[0])
+
+        ratio, fgc, bg = judge(bgs)
+        if svg is not None:
+            paints, paint_unknown = _svg_surfaces(svg, el, computed)
+            judged = [(ratio, fgc, bg), *(judge([composite(p, b) for b in bgs]) for p in paints)]
+            ratio, fgc, bg = min(judged, key=lambda p: p[0])
+            below = [p[0] + 1e-9 < required for p in judged]
+            if paint_unknown or any(below) and not all(below):
+                why = f"`{paint_unknown}` is not evaluated" if paint_unknown else "it is readable on only some of them"
+                add("unknown", to_hex(fgc), to_hex(bg), ratio, required,
+                    f"SVG text UNVERIFIED — it may sit on any shape drawn before it, and {why}; "
+                    f"verify the pair by hand")
+                continue
         # backfill the colours on this element's size finding for a readable report
         for f in findings:
             if f.kind == "size" and f.path == path and f.fg == "?":

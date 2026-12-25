@@ -199,6 +199,71 @@ def test_glyph_only_spans_are_not_judged():
     assert _findings(html) == []
 
 
+def test_an_enclosed_digit_alone_skips_the_size_floor_and_nothing_else():
+    small = "body{background:#fff;color:#000} span{font-size:6pt}"
+    assert _findings(_doc(small, "<span>①</span><span>❷</span>")) == []
+    # A plain digit, a badge with words, and two badges are text to read; a faint badge fails contrast.
+    for text in ("7", "① Start", "①②"):
+        assert [f.kind for f in _findings(_doc(small, f"<span>{text}</span>"))] == ["size"], text
+    assert [f.kind for f in _findings(_doc(small + "span{color:#eee}", "<span>①</span>"))] == ["contrast"]
+
+
+# ── SVG text: painted by fill, over shapes (garden#1710) ──────────────────────────────────────
+
+PAGE = "body{background:#fff;color:#111;font-size:12pt}"
+
+
+def _svg(body: str, css: str = "") -> list[tuple[str, str]]:
+    return [(f.kind, f.fg) for f in _findings(_doc(PAGE + css, f"<p>Prose.</p><svg>{body}</svg>"))]
+
+
+@pytest.mark.parametrize("body, css", [
+    ("<text fill='#fff'>Label</text>", ""),                              # attribute
+    ("<text style='fill:white'>Label</text>", ""),                       # inline style
+    ("<text class='l'>Label</text>", ".l{fill:#fff}"),                   # sheet
+    ("<text fill='#000' class='l'>Label</text>", ".l{fill:#fff}"),       # a rule beats the attribute
+    ("<g fill='#fff'><text><tspan>Label</tspan></text></g>", ""),        # inherited
+    ("<text fill='currentColor' style='color:#fff'>Label</text>", ""),
+    ("<text fill='var(--paper)'>Label</text>", ":root{--paper:#fff}"),
+    ("<rect fill='#fafafa'/><text fill='#fff'>Label</text>", ""),        # white on the page and on the shape
+    ("<rect fill='none'/><defs><rect fill='#000'/></defs><text fill='#fff'>Label</text>", ""),
+    ("<text fill='#fff'>Label</text><rect fill='#000'/>", ""),           # a later shape is not beneath it
+])
+def test_white_svg_text_on_white_fails(body, css):
+    assert _svg(body, css) == [("contrast", "#ffffff")]
+
+
+def test_svg_text_with_no_fill_is_black_whatever_the_page_text_is():
+    html = _doc("body{background:#000;color:#fff;font-size:12pt}", "<p>Prose.</p><svg><text>Label</text></svg>")
+    assert [(f.kind, f.fg) for f in _findings(html)] == [("contrast", "#000000")]
+    assert _svg("<text>Label</text>", "body{color:#111}") == []
+
+
+def test_faint_fill_opacity_fails():
+    assert [k for k, _ in _svg("<text fill='#000' fill-opacity='0.2'>Label</text>")] == ["contrast"]
+
+
+def test_dark_svg_text_on_light_shapes_passes():
+    assert _svg("<rect fill='#eef'/><circle fill='#ffd'/><text fill='#111'>Label</text>") == []
+
+
+@pytest.mark.parametrize("body", [
+    "<rect fill='#003'/><text fill='#fff'>Label</text>",          # readable on the shape, not on the page
+    "<rect fill='#003'/><text fill='#111'>Label</text>",          # readable on the page, not on the shape
+    "<rect fill='url(#g)'/><text fill='#111'>Label</text>",
+    "<image href='x.png'/><text fill='#fff'>Label</text>",
+    "<text fill='url(#g)'>Label</text>",
+    "<text fill='none' stroke='#000'>Label</text>",
+    "<text fill='oklch(0.9 0 0)'>Label</text>",
+])
+def test_svg_text_it_cannot_place_or_read_is_unverified_never_passed(body):
+    assert [k for k, _ in _svg(body)] == ["unknown"]
+
+
+def test_html_inside_svg_is_judged_by_color():
+    assert _svg("<foreignObject><div style='fill:#fff'>Label</div></foreignObject>") == []
+
+
 # ── the RECON regression fixture ──────────────────────────────────────────────────────────────
 
 def test_recon_brochure_fails_where_the_pngs_were_unreadable():
