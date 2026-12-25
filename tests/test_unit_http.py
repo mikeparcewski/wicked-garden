@@ -104,10 +104,10 @@ def test_an_answer_that_echoes_the_header_does_not_show_it(install, serve):
 @pytest.mark.parametrize("origin", ["http://10.0.0.5:7000", "https://crew.example.com", "http://localhost.example.com",
                                     "http://127.0.0.1@crew.example.com", "http://0.0.0.0:7000", "crew:7000"])
 def test_a_capability_is_refused_for_any_other_machine(install, origin, monkeypatch):
-    with pytest.raises(install.Failure, match="not this machine"):
+    with pytest.raises(install.Failure, match="not a loopback address"):
         install.crew_origin(origin)
     monkeypatch.setenv("WICKED_CREW_URL", origin)
-    with pytest.raises(install.Failure, match="not this machine"):
+    with pytest.raises(install.Failure, match="not a loopback address"):
         install.crew_origin(None)
     monkeypatch.setattr(install, "_UNIT_TOKEN", "")  # an install by hand carries nothing to lose
     assert install.crew_origin(origin) == origin

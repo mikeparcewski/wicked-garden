@@ -7,8 +7,9 @@ Run this WITH that interpreter:
 
     python3.9 scripts/ci/hooks_python_floor.py
 
-It finds every hook script and every module of ours a hook imports (at any depth, inside functions
-too) or names as a script to run, then compiles and imports each one in its own process. Exit 0 all
+It finds every hook script and the modules of ours that the hooks' import statements name (at any depth,
+inside functions too) or that they name as a script to run, then compiles and imports each one in its own
+process. Importing runs no function body: a newer library call inside one is not caught here. Exit 0 all
 load, 1 at least one does not, 2 the interpreter is not the floor (so a bumped version in the
 workflow cannot turn this into a check of nothing).
 """

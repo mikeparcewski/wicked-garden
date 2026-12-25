@@ -36,7 +36,8 @@ def send(req: urllib.request.Request, *, timeout: float, secret: str = "") -> tu
     """(status, body). `urllib.error.URLError` propagates when nothing answers.
 
     A redirect is answered as a 502 that says so: every caller takes a status under 400 as done.
-    `secret` is blanked in the body, so an answer that echoes the request cannot print it."""
+    `secret` is blanked in the body where it stands as sent, so an answer that echoes the request does
+    not print it."""
     try:
         with _OPENER.open(req, timeout=timeout) as res:
             status, raw = res.status, res.read()

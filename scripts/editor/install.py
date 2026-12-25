@@ -125,8 +125,8 @@ def crew_origin(flag: str | None) -> str:
         raise Failure(2, "no wicked-crew origin: $WICKED_CREW_URL is unset (crew sets it for every governed unit) "
                          "and no --crew-url was given; pass --crew-url <the daemon's URL> — never assume a port")
     if _UNIT_TOKEN and not is_loopback(origin):
-        raise Failure(2, f"{origin} is not this machine: the unit's capability goes only to a loopback daemon "
-                         "(localhost, 127.0.0.1 or [::1]); nothing was sent")
+        raise Failure(2, f"{origin} is not a loopback address: the unit's capability goes only to one "
+                         "(localhost, 127.x.x.x or [::1]); nothing was sent")
     return origin.rstrip("/")
 
 
