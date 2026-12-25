@@ -25,7 +25,7 @@ If neither control is there after that, use this guide for
 planning only. Report the missing controls and stop before setup.
 
 
-1. The **check** is read-only. Studio inspects the [Kubernetes context](https://kubernetes.io/docs/tasks/access-application-cluster/configure-access-multiple-clusters/),
+1. **Check context** is read-only, and so is **Check with Mac config**. Studio inspects the [Kubernetes context](https://kubernetes.io/docs/tasks/access-application-cluster/configure-access-multiple-clusters/),
    target, node count, controller, namespace and admission policy. Inspection
    leaves image sharing unverified. It does not connect the profile, create
    resources or run an isolation probe. If prompted, use the code from this
