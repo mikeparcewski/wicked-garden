@@ -419,18 +419,50 @@ _COUNT_NOUN = re.compile(r"\s+(?:(?:additional|extra|more|open|closed)\s+)?([A-Z
 _COUNT_GROUP = re.compile(
     r"\b([a-z]{2,}) (?:of|with|holds?|contains?|seats?) "
     r"(?:[0-9]+|" + "|".join(_COUNT_WORDS) + r") ([a-z]{2,})\b")
-_CAPACITY = frozenset("places seats people visitors guests attendees participants".split())
+_OCCUPANTS = frozenset("people visitors guests attendees participants".split())
+_CAPACITY = _OCCUPANTS | {"places", "seats"}
 # A bare digit after a label may name a room, page or date. Require a positive
 # introduction as well as a noun. In particular "Bus 4 seats 8 people" is ambiguous.
 _COUNT_INTRO = re.compile(
-    r"(?:^|[,;:!?(]|\b(?:and|of|with|has|have|had|holds?|contains?|seats?|are|were|"
-    r"book(?:ed)?|reserved?|add(?:ed)?|removed?|sold|buy|bought|ordered|"
+    r"(?:^|[,;:!?(]|\b(?:and|of|with|has|have|had|holds?|contains?|are|were|"
+    r"booked|reserved?|add(?:ed)?|removed?|sold|buy|bought|ordered|"
     r"received|start(?:s|ed)? at))\s*$", re.I)
 _UNCERTAIN_COUNT = re.compile(
     r"(?:\b(?:not|no|never|without|except|instead of|between|either|up to|at most|at least)|n['’]t)\b[^,;:!?]*$", re.I)
 _MORE_COUNT = re.compile(r" more(?:$|[.,;!]| makes?\b| brings?\b)", re.I)
 _COUNT_STATUS = re.compile(
     r" (?:available|booked|reserved|taken|filled|open|left|free|remaining|sold|signed up)(?=$|[.,;!?])", re.I)
+# Require a clear end to the noun phrase. An unrecognised following word can turn
+# "one book" into "one book club", or "seats" into a modifier of "numbers".
+_COUNT_AFTER = re.compile(
+    r"(?:$|\s*[,.;:!?)]| (?:and|or|of|with|at|on|in|for|from|to|by|as|are|is|were|was|"
+    r"have|has|had|left|open|free|available|booked|reserved|taken|filled|remaining|remains?|"
+    r"sold|signed up|each|makes?|brings?|holds?|contains?|seats?|ships?|today|now|total|"
+    r"removed|added|upstairs|downstairs)(?![\w-]))", re.I)
+
+
+def _count_plural(noun: str) -> str:
+    if noun == "person":
+        return "people"
+    if re.search(r"[^aeiou]y$", noun):
+        return noun[:-1] + "ies"
+    return noun + ("es" if noun.endswith(("s", "x", "z", "ch", "sh")) else "s")
+
+
+def _count_lines(cited: str) -> list[str]:
+    """Keep whole Markdown cells separate. Only unwrap balanced inline marks."""
+    lines = []
+    for row in cited.splitlines():
+        row = row.strip()
+        cells = row[1:-1].split("|") if row.startswith("|") and row.endswith("|") else [row]
+        for cell in cells:
+            cell = cell.strip()
+            for mark in ("`", "**", "__"):
+                if cell.startswith(mark) and cell.endswith(mark):
+                    cell = cell[len(mark):-len(mark)].strip()
+            # Keep "Jan. 9" and "No. 4" together.
+            lines.extend(" ".join(s.split()) for s in re.split(r"(?<=[.!?])\s+(?=[A-Z])", cell))
+    return lines
 
 
 def _ungroup_counts(text: str) -> str:
@@ -441,12 +473,13 @@ def _ungroup_counts(text: str) -> str:
 def _count_inputs(cited: str, expr: str, match: re.Match) -> Counter:
     """An input needs a count noun, a linked 'and N more', or the same recorded calculation.
     A reference number, date, time, measurement or isolated digit is not evidence of a count."""
-    # Keep "Jan. 9" and "No. 4" together. A leading dash is a list marker only
-    # when repeated on separate source lines, never a sign on an isolated value.
-    lines = [" ".join(s.split()) for s in re.split(r"\n|(?<=[.!?])\s+(?=[A-Z])", cited)]
+    # Treat a dash as a bullet only in a list, never on an isolated value.
+    lines = _count_lines(cited)
     if len(lines) > 1 and all(line.startswith(("- ", "* ")) for line in lines):
         lines = [line[2:] for line in lines]
     names = set(re.findall(r"[a-z]{2,}", (match["noun"] or match["label"]).lower())) - STOPWORDS
+    if match["answer"] == "1" and match["noun"]:
+        names.add(_count_plural(match["noun"].strip().lower()))
     # A capacity calculation may count both the places and the people using them.
     if names & _CAPACITY and ("-" in expr or "*" in expr):
         names.update(_CAPACITY)
@@ -485,11 +518,20 @@ def _count_inputs(cited: str, expr: str, match: re.Match) -> Counter:
             if before.lower().endswith(" of ") and link != "of":
                 continue
             removal = link == "from" and line[:8].lower().startswith(("remove ", "removed "))
-            if ((not removal and not _COUNT_INTRO.search(before)) or _COUNT_PREFIX.search(before)
-                    or _UNCERTAIN_COUNT.search(before) or _QUANTITY.match(line, token.end())):
+            # "seat 4" names an item. Treat seat/seats as a verb only after a
+            # counted group, as in "eight tables seat six visitors".
+            seating = link in ("seat", "seats")
+            addition = "+" in expr and link == "to" and line[:6].lower().startswith(("add ", "added "))
+            plus = "+" in expr and link in ("plus", ", plus")
+            if not (removal or seating or addition or plus or _COUNT_INTRO.search(before)):
+                continue
+            if ((not plus and _COUNT_PREFIX.search(before)) or _UNCERTAIN_COUNT.search(before)
+                    or _QUANTITY.match(line, token.end())):
                 continue
             noun = _COUNT_NOUN.match(line, token.end())
             if not noun:
+                continue
+            if seating and noun[1].lower() not in _OCCUPANTS:
                 continue
             word = token[0].lower()
             if re.fullmatch(r"(?:19|20)[0-9]{2}", word):
@@ -498,9 +540,10 @@ def _count_inputs(cited: str, expr: str, match: re.Match) -> Counter:
             value = int(digits) if digits.isdigit() else _COUNT_WORDS.index(word)
             name = noun[1].lower()
             linked_more = link == "and" and _MORE_COUNT.match(line, token.end())
-            singular = value == 1 and (name + "s" in names or name + "es" in names)
+            singular = value == 1 and _count_plural(name) in names
             status = topic and _COUNT_STATUS.match(line, token.end())
-            if name not in names and not singular and not linked_more and not status:
+            named = (name in names or singular) and _COUNT_AFTER.match(line, noun.end())
+            if not (named or linked_more or status):
                 continue
             if name == "seats" and _COUNT_TOKEN.match(line, noun.end() + 1):
                 continue

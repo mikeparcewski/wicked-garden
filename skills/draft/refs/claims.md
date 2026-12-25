@@ -82,7 +82,10 @@ and optionally a single count noun. The equation can use addition, subtraction, 
 and parentheses. Inputs may be written as digits or English words from zero through nineteen
 in the record. Thousands may use groups of three digits with commas. Prefer a number followed
 by the thing counted, such as “12 places and 9 signups”. Start the phrase with a count or
-use a clear cue such as “has” or “reserve”. A matching recorded equation also works. Write
+use a clear cue such as “has” or “reserve”. Finish the noun phrase clearly. “Seat 4” names
+a seat and “one book club” counts a club. Neither supplies the intended number of seats or
+books. A matching recorded equation also works on its own line or in a Markdown table cell
+with outer pipes. Keep the whole equation together, including the result. Write
 counts between 1,900 and 2,099 with commas to distinguish them from years in prose.
 The checker recognizes a limited set of English forms. For other wording, cite the result
 directly. Keep the full equation visible on screen and in print.

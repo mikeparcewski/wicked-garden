@@ -283,6 +283,16 @@ def test_derived_count_cannot_turn_a_quantity_or_identifier_into_an_operand(tmp_
 
 
 @pytest.mark.parametrize("source,claim", [
+    ("The workshop has 12 places and 11 signups. There is 1 place left.", "Places left: 12 - 11 = 1 place"),
+    ("12 seats, 11 bookings.", "Seats left: 12 - 11 = 1 seat"),
+    ("Five boxes and four boxes sold.", "Boxes left: 5 - 4 = 1 box"),
+    ("12 categories and 11 categories removed.", "Categories: 12 - 11 = 1 category"),
+    ("| `Places left: 12 - 9 = 3 places` | pass |", "Places left: 12 - 9 = 3 places"),
+    ("| verified | **Seats: 14 - 6 = 8 seats** |", "Seats: 14 - 6 = 8 seats"),
+    ("8 books and 1 book.", "Books: 8 + 1 = 9 books"),
+    ("Add 3 books to 5 books", "Books: 3 + 5 = 8 books"),
+    ("8 seats, plus 4 seats", "Seats: 8 + 4 = 12 seats"),
+    ("Four vans seat eight people each.", "People: 4 × 8 = 32 people"),
     ("Places left: 12 - 9 = 3 places", "Places left: 12 - 9 = 3 places"),
     ("1,200 seats and 4 more make 1,204 seats", "Seats: 1200 + 4 = 1204 seats"),
     ("1,200 seats and 4 more make 1,204 seats", "Seats: 1,200 + 4 = 1,204 seats"),
@@ -319,6 +329,21 @@ def test_count_accepts_recorded_equations_and_named_inputs(tmp_path, source, cla
 
 
 @pytest.mark.parametrize("source,claim", [
+    ("We have 12 seats, with only seat 4 reserved.", "Seats left: 12 - 4 = 8 seats"),
+    ("We have 12 seats, with only seat 4 reserved. There are 11 seats left.", "Seats left: 12 - 4 = 8 seats"),
+    ("12 seats, seats 4 booked.", "Seats: 12 - 4 = 8 seats"),
+    ("12 seats, 4 seats numbers", "Seats left: 12 - 4 = 8 seats"),
+    ("We have 8 books and 1 book club.", "Books: 8 + 1 = 9 books"),
+    ("We have 8 books and 2 books clubs.", "Books: 8 + 2 = 10 books"),
+    ("8 books and 1 book club in 9 schools.", "Books: 8 + 1 = 9 books"),
+    ("8 books, book 4 sold.", "Books: 8 - 4 = 4 books"),
+    ("8 seats, plus 1 seat cover.", "Seats: 8 + 1 = 9 seats"),
+    ("Add 3 books to 5 books clubs.", "Books: 3 + 5 = 8 books"),
+    ("8 seats at 4 PM in a room with 12 seats.", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats and 4% left. 12 seats in all.", "Seats: 8 + 4 = 12 seats"),
+    ("8 seats and 16 people.", "Seats: 8 + 8 = 16 seats"),
+    ("| `Places left: 12 - 9 = 4 places` | error |", "Places left: 12 - 9 = 4 places"),
+    ("| `Places left: 12 - 9 = 3 places` | 21 |", "Places left: 12 + 9 = 21 places"),
     ("We booked 8 seats at 4 PM", "Seats: 8 + 4 = 12 seats"),
     ("We booked 8 seats for 4 o'clock", "Seats: 8 + 4 = 12 seats"),
     ("8 seats in row 4", "Seats: 8 + 4 = 12 seats"),
