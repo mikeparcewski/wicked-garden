@@ -75,6 +75,20 @@ def _vault(prefix: list[str], project_dir: Path, *args: str) -> subprocess.Compl
                           capture_output=True, text=True, timeout=300)
 
 
+def _failed_step(prefix: list[str], project_dir: Path, *args: str) -> dict | None:
+    """Run one vault step; the failing verdict when it did not take, else None.
+
+    A step that did not take leaves the vault as an earlier run left it, so gating after it would
+    judge that run's contract or evidence. `record --run` exits 0 when the command itself fails (the
+    failure is the evidence), so a check that fails still reaches the gate and reads REJECT."""
+    done = _vault(prefix, project_dir, *args)
+    if done.returncode == 0:
+        return None
+    why = (done.stderr or done.stdout or "").strip()[:300]
+    return {"satisfied": False, "gate": "error", "re_derived": False,
+            "error": f"wicked-vault {args[0]} failed (exit {done.returncode}): {why}"}
+
+
 # The doer identity prove records evidence UNDER. wicked-vault hardens `attest`
 # to fail closed when the recorded artifact's worker identity is "weak" (an
 # ambient `$USER`, i.e. created_by_source='env-user') — so an independent
@@ -124,8 +138,10 @@ def prove(claim: str, command: str, *, verifier: str = "exit_code_eq:0",
         return {"satisfied": False, "gate": "error", "re_derived": False,
                 "error": str(e)}
 
-    # init (idempotent — ignore "already initialized"), declare, record --run.
-    _vault(prefix, pd, "init")
+    # init (idempotent), declare, record --run: each must take, or there is no verdict.
+    failed = _failed_step(prefix, pd, "init")
+    if failed:
+        return failed
     claim_spec = {
         "claim_id": claim, "kind": kind,
         "verifier": verifier_spec, "required": True,
@@ -143,17 +159,20 @@ def prove(claim: str, command: str, *, verifier: str = "exit_code_eq:0",
         fh.write(json.dumps(contract))
         spec_path = fh.name
     try:
-        _vault(prefix, pd, "declare-contract", "--scope", scope, "--phase", phase,
-               "--spec", spec_path)
-        _vault(prefix, pd, "record", "--scope", scope, "--phase", phase,
-               "--claim", claim, "--kind", kind, "--source", command,
-               "--criteria", f"{claim}: `{command}` satisfies {verifier}",
-               "--verifier", verifier, "--actor", _prove_actor(), "--run")
+        failed = _failed_step(
+            prefix, pd, "declare-contract", "--scope", scope, "--phase", phase, "--spec", spec_path
+        ) or _failed_step(
+            prefix, pd, "record", "--scope", scope, "--phase", phase,
+            "--claim", claim, "--kind", kind, "--source", command,
+            "--criteria", f"{claim}: `{command}` satisfies {verifier}",
+            "--verifier", verifier, "--actor", _prove_actor(), "--run")
     finally:
         try:
             Path(spec_path).unlink()
         except OSError:
             pass
+    if failed:
+        return failed
 
     # The verdict is RE-DERIVED by the gate, not taken from the record above.
     return vault_gate.gate_satisfied(pd, scope, phase,

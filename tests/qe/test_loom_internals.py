@@ -33,7 +33,7 @@ import shutil
 import unittest
 from unittest.mock import patch
 
-from loom import compose, manifest
+from loom import compose, gate, manifest
 from loom import resolve as resolve_mod
 from loom.compose import RunResult
 
@@ -431,6 +431,26 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("wired", manifest.WIRED_STATUSES)
         self.assertNotIn("experimental", manifest.WIRED_STATUSES)
         self.assertNotIn("planned", manifest.WIRED_STATUSES)
+
+
+class TestGateExitCode(unittest.TestCase):
+    """garden#1653: the vault's exit code gates too, not only the word it prints."""
+
+    def _gate(self, overall, code):
+        with patch.object(gate, "resolve", return_value=["wicked-vault"]):
+            return gate.run_gate("verify", scope="s",
+                                 run=_runner(stdout='{"overall": "%s"}' % overall, code=code))
+
+    def test_a_pass_with_a_failing_exit_is_an_error(self):
+        got = self._gate("PASS", 1)
+        self.assertFalse(got["satisfied"])
+        self.assertEqual(got["overall"], "ERROR")  # vault_gate reads this word
+
+    def test_a_clean_pass_and_a_reject_keep_their_words(self):
+        self.assertTrue(self._gate("PASS", 0)["satisfied"])
+        got = self._gate("REJECT", 1)
+        self.assertFalse(got["satisfied"])
+        self.assertEqual(got["overall"], "REJECT")
 
 
 if __name__ == "__main__":
