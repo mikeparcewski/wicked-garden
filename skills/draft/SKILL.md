@@ -125,6 +125,15 @@ A `Kind:` line with no row here: follow the floors alone and say so in `notes.js
   citation; a Read with an offset does not number lines from 1. The check verifies the
   cited lines carry the block's text and reports `cite-off` with the nearest-match line
   if they don't.
+- Cite private conversation records only in `data-source`. Give readers a meaningful label
+  such as “Host instructions” and keep internal filenames and IDs out of the text and notes.
+- **Show a computed count as a visible equation.** Use `data-calculation="count"` with a
+  single `data-source` line or range carrying every input. For example, when the source
+  says there are three crates of eight books and two books sold, write
+  `<p data-source="stock.md:4" data-calculation="count">Books left: 3 × 8 − 2 = 22 books</p>`.
+  Check the meaning of each operand against the record. A summary may repeat the result
+  if it agrees with the equation and cites a source line confirming the same count.
+  See `refs/claims.md` for the supported arithmetic.
 - **A URL claim must say what the source says.** `ws.wickedagile.com` documented as a
   static product site is a "Product site", never a "live instance". Quote the source
   line before you characterise a link.
@@ -198,5 +207,5 @@ and say which steps were manual.
   `wicked-garden run scripts/draft/keep_check.py check --map <map.json> <out.html>` and fix the
   document until it prints that every edit is kept. The host runs the same check before anything
   lands, against its own copy; a broken edit lands nothing.
-- Never add `data-wid` attributes yourself; `data-source` and `data-illustrative` are
+- Never add `data-wid` attributes yourself; `data-source`, `data-calculation` and `data-illustrative` are
   fine — the service instruments its own anchors around them.

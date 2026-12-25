@@ -58,7 +58,8 @@ THE CITATION RULE (#1184) — what text a ``data-source="path:N"`` is verified a
   figure IS the claim, so ``80%`` on the line never verifies ``99%``). Tokens are ``\\W+``
   split, so unicode variants like ``≥`` and ``>=`` produce the same tokens. A verified range is
   a weaker assertion than a verified line, and the summary says how many there were
-  (``cited_ranges``).
+  (``cited_ranges``). For an explicit ``data-calculation="count"`` the cited span must supply
+  each operand of the visible equation. The scan recomputes its result before accepting it.
 
 CLI:
     claims_scan.py <file.html> [--repo <dir> …] [--json]
@@ -67,10 +68,12 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
 import sys
+from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, Inexact, localcontext
 from pathlib import Path
@@ -391,8 +394,68 @@ def _whole_file(source: str, repos: list[str], cache: dict[str, str | None]) -> 
     return cache[source]
 
 
+_COUNT_WORDS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+                "fourteen fifteen sixteen seventeen eighteen nineteen").split()
+_COUNT_TOKEN = re.compile(
+    r"(?<![\w.,:/#%$£€+\-−–—])(?:0|[1-9][0-9]{0,8}|(?ai:" + "|".join(_COUNT_WORDS) +
+    r"))(?![\w/%:+\-−–—]|[.,]\d)")
+_QUANTITY = re.compile(
+    rf"\s*(?:{_UNIT_PATTERN}|per\s+cent|dozen|hundred|trillion|dollars?|euros?|pounds?|cents?|"
+    r"kg|km|m|mm|cm|g|oz|lb|litres?|liters?|grams?|miles?|meters?|metres?)(?!\w)", re.I)
+_COUNT_PREFIX = re.compile(
+    r"(?:\b(?:minus|negative|plus|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
+    r"(?:hundred|thousand|million|billion|trillion)(?: and)?)|[−+\-$£€])\s*$", re.I)
+_COUNT_EQUATION = re.compile(
+    r"(?P<label>[^\d:=+*/%$£€]{1,150}):\s*(?P<expr>[0-9+*×() −\-]{3,96})=\s*"
+    r"(?P<answer>0|[1-9][0-9]{0,8})(?P<noun> [A-Za-z]{2,32})?[.!]?")
+
+
+def _check_count(text: str, cited: str) -> str:
+    """Check the one visible equation, never an expression from an attribute. The grammar
+    admits only nonnegative whole counts, parentheses, addition, subtraction and multiplication.
+    An answer in the source cannot excuse incorrect arithmetic."""
+    match = _COUNT_EQUATION.fullmatch(text)
+    if not match or _QUANTITY.match(match["noun"] or ""):
+        return "show one count as a label, colon and whole-number equation, e.g. Books: 4 + 2 = 6"
+    expr = match["expr"].strip().replace("×", "*").replace("−", "-")
+    available = Counter()
+    cited = " ".join(cited.split())
+    for token in _COUNT_TOKEN.finditer(cited):
+        if _QUANTITY.match(cited, token.end()) or _COUNT_PREFIX.search(cited, max(0, token.start() - 20), token.start()):
+            continue
+        word = token.group().lower()
+        available[int(word) if word.isdigit() else _COUNT_WORDS.index(word)] += 1
+
+    def compute(node: ast.AST) -> int:
+        if isinstance(node, ast.Constant) and type(node.value) is int:
+            if available[node.value] < 1:
+                raise ValueError(f"the cited lines do not supply the count {node.value}")
+            available[node.value] -= 1
+            return node.value
+        if not isinstance(node, ast.BinOp) or type(node.op) not in (ast.Add, ast.Sub, ast.Mult):
+            raise ValueError("use only addition, subtraction and multiplication of whole counts")
+        a, b = compute(node.left), compute(node.right)
+        result = a + b if isinstance(node.op, ast.Add) else a - b if isinstance(node.op, ast.Sub) else a * b
+        if not 0 <= result < 1_000_000_000:
+            raise ValueError("the calculation exceeds the supported range of whole counts")
+        return result
+
+    if re.search(r"(?<![0-9])0[0-9]|[0-9]{10}", expr):
+        return "use whole counts of at most nine digits without leading zeros"
+    try:
+        tree = ast.parse(expr, mode="eval").body
+        if not isinstance(tree, ast.BinOp):
+            return "the visible count must show its calculation"
+        answer = compute(tree)
+    except SyntaxError:
+        return "the visible equation is malformed"
+    except ValueError as exc:
+        return str(exc)
+    return "" if answer == int(match["answer"]) else f"the visible calculation yields {answer}, not {match['answer']}"
+
+
 def _check_cite_off(source: str, claim_text: str, repos: list[str],
-                    figure_text: str | None = None) -> str | None | object:
+                    figure_text: str | None = None, count: bool = False) -> str | None | object:
     """Check whether source's cited lines carry claim_text — the text of the element that carries
     the citation (THE RULE, see the module docstring). ``figure_text`` is the part of it whose
     figures the citation asserts (``_figure_text``: rendered inline text, no nested block, no
@@ -402,7 +465,8 @@ def _check_cite_off(source: str, claim_text: str, repos: list[str],
       None            — path-only citation (no :N suffix); caller skips it.
       ""              — verified clean: a content word is shared, no same-width span elsewhere
                         in the file matches the claim better, and every figure the claim states
-                        is on the cited span (#1551).
+                        is on the cited span (#1551), or for a marked count, its
+                        inputs are present and its arithmetic holds.
       _UNVERIFIABLE   — file unreadable, empty token set, or not found; caller treats as cite-off.
       non-empty str   — cite-off detail message; caller reports a finding.
     """
@@ -427,6 +491,11 @@ def _check_cite_off(source: str, claim_text: str, repos: list[str],
                 f"verifies nothing without a content word in common{hint}")
     if best_score > len(overlap):
         return f"data-source {source} does not carry this text{hint}"
+    if count:
+        if not any(word.isalpha() for word in overlap):
+            return f"data-source {source}: use a descriptive label from the cited lines"
+        error = _check_count(figure_text if figure_text is not None else claim_text, cited)
+        return f"data-source {source}: {error}" if error else ""
     figures = _claim_figures(claim_text if figure_text is None else figure_text)
     missing = _missing_figures(figures, cited)
     if missing:                         # the words match, the figure does not (#1551)
@@ -653,8 +722,20 @@ def scan_document(html: str, repos: list[str] | None = None) -> tuple[list[Findi
         # verified against ITS OWN text (THE RULE, #1184; the block carrier covers #1181-A)
         if repos:
             for carrier in _citation_carriers(el, block):
-                carrier_text = carrier.all_text()
-                for s in _direct_sources_on(carrier):
+                direct = _direct_sources_on(carrier)
+                if not direct and "data-calculation" not in carrier.attrs:
+                    continue
+                count = carrier.attrs.get("data-calculation") == "count"
+                shown = _figure_text(carrier)
+                carrier_text = shown if count else carrier.all_text()
+                if count and (len(direct) != 1 or not _LINE_SPEC_RE.fullmatch(direct[0])):
+                    key = ("", id(carrier))
+                    if key not in checked_cite_off:
+                        checked_cite_off.add(key)
+                        stats["cite_off"] += 1
+                        add("cite-off", carrier, carrier_text, "a calculated count needs one direct line or range citation")
+                    continue
+                for s in direct:
                     m = _LINE_SPEC_RE.match(s)
                     if not (m and _path_exists_in_repos(m.group(1), repos)):
                         continue
@@ -662,7 +743,7 @@ def scan_document(html: str, repos: list[str] | None = None) -> tuple[list[Findi
                     if cite_key in checked_cite_off:
                         continue
                     checked_cite_off.add(cite_key)
-                    detail = _check_cite_off(s, carrier_text, repos, _figure_text(carrier))
+                    detail = _check_cite_off(s, carrier_text, repos, shown, count)
                     if detail is None:
                         pass                        # path-only: not a line citation, count nothing
                     elif detail is _UNVERIFIABLE:

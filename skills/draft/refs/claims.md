@@ -59,6 +59,30 @@ separately in the summary ("N by line range") because they assert less than a li
 Give the reader a visible **Sources** strip as well (form 3's block, or a footer line listing
 the paths): the invisible attribute proves the claim; the strip lets a human check it.
 
+## Calculated counts
+
+For a whole count computed from stated inputs, show the work. Put one equation in its own
+visible paragraph, with one citation to the record containing all operands.
+
+~~~
+<p data-source="stock.md:4-5" data-calculation="count">Books left: (3 − 1) × 8 = 16 books</p>
+~~~
+
+The cited lines could read “We have three crates of eight books each. One crate ships today.”
+The checker still requires a relevant shared word and checks the cited span. It verifies each
+operand against a separate occurrence on those lines and recomputes the answer from the
+visible equation. The reviewer checks that the arithmetic models the request correctly.
+If a summary also shows the result, cite a record line that states the count and check
+that the summary agrees with the equation. A summary without that citation still fails.
+
+Use a short label, a colon, a calculation in digits and an equals sign followed by the result
+and optionally a single count noun. The equation can use addition, subtraction, multiplication
+and parentheses. Inputs may be written as digits or English words from zero through nineteen
+in the record. All values, including intermediate results, must be whole numbers from zero
+to 999,999,999. Keep the result in that one paragraph. Other blocks still need direct evidence
+for their figures. For rates, measurements, money, rounding or more complex calculations,
+cite a record stating the actual figure.
+
 ## URLs and domains
 
 - Every `https://…` and every bare domain (`ws.wickedagile.com`) is a claim. With `--repo`,

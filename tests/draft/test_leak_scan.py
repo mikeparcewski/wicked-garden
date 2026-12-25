@@ -21,6 +21,17 @@ def test_a_planted_source_marker_fails():
     assert kinds("<p>Coverage rose to 80% [S2]</p>") == {"source-marker"}
 
 
+def test_chat_record_names_belong_in_provenance_not_reader_copy():
+    name = f"person-room-3-to-{RUN}.md"
+    assert kinds(f'<p data-source="{name}:10-16">Seats available</p>') == set()
+    assert kinds(f'<p data-source="records/{name}:10-16">Seats available</p>') == {"state-path"}
+    assert kinds(f"<p>Seats available (inputs: {name}:10)</p>") == {"state-path"}
+    assert kinds(f"<aside class='notes'>person-room-3-<b>to-{RUN}.md</b></aside>") == {"state-path"}
+    assert kinds(f'<img alt="{name}" />') == {"state-path"}
+    assert kinds(f'<style>p::after {{ content: "{name}"; }}</style>') == {"state-path"}
+    assert kinds("<p>How to invite a person to a project. See person-add-to-team.md.</p>") == set()
+
+
 def test_drafting_narration_fails_in_speaker_notes_too():
     html = "<section><h2>Coverage</h2><aside class='notes'>I used SearchEntity to find the domains.</aside></section>"
     r = ls.scan(html)

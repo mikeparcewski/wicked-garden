@@ -213,6 +213,94 @@ _BROCHURE_README = (
 )
 
 
+def test_summary_and_equation_can_both_show_a_checked_count(tmp_path):
+    (tmp_path / "notes.md").write_text("Eight tables seat six visitors each. Two tables are unavailable.\n"
+                                       "The hosts reserve three seats.\n")
+    (tmp_path / "welcome.md").write_text("We can welcome 33 visitors.\n")
+    summary = '<p data-source="welcome.md:1">33 visitors</p>'
+    equation = ('<p data-source="notes.md:1-2" data-calculation="count">'
+                'Visitors: (8 − 2) × 6 − 3 = 33 visitors</p>')
+    assert _kinds(summary + equation, [str(tmp_path)]) == []
+    assert "cite-off" in _kinds(summary.replace("33", "34") + equation, [str(tmp_path)])
+    assert "cite-off" in _kinds(summary + equation.replace("33", "34"), [str(tmp_path)])
+    assert "uncited-number" in _kinds("<p>33 visitors</p>" + equation, [str(tmp_path)])
+
+
+@pytest.mark.parametrize("source, claim", [
+    ("Eight tables seat six people each. Reserve three places for the hosts.\n"
+     "Two tables are now unavailable.", "Visitors after reserving places for hosts: (8 − 2) × 6 − 3 = 33 visitors."),
+    ("A shipment has 24 boxes.\nRemove 3 boxes with 2 damaged items each.",
+     "Boxes remaining: 24 - 3 = 21"),
+    ("One crate holds 5 books. Another has twelve books.\nAdd 3 books.",
+     "Books across both crates: 5 + 12 + 3 = 20 books"),
+])
+def test_checked_count_proves_a_visible_result_from_cited_inputs(tmp_path, source, claim):
+    (tmp_path / "plan.md").write_text(source)
+    marked = f'<p data-source="plan.md:1-2" data-calculation="count">{claim}</p>'
+    findings, stats = cs.scan_document(marked, [str(tmp_path)])
+    assert findings == []
+    assert stats["cited_lines"] == stats["cited_ranges"] == 1
+    # An ordinary citation still asserts that the span literally states the figure.
+    assert _kinds(marked.replace(' data-calculation="count"', ''), [str(tmp_path)]) == ["cite-off"]
+
+
+@pytest.mark.parametrize("claim", [
+    "Seats: 8 * 4 = 31",          # result literally in source but wrong product
+    "Seats: 8 * 4 = 32 and 31",
+    "Seats: 8 * 4 = 32%",
+    "Seats: 8 * 4 = 32 ms",
+    "Seats: 8 * 4 = 32.5",
+    "Seats: 8 * 4 = 32 million",
+    "Seats: 8 * 4 = 32 <span>visitors 12</span>",
+    "Seats: 8 * 4 <span hidden>= 32</span>",
+    "Seats: 8 * 4 = 32 = 31",
+    "Seats: 8 * 8 = 64",           # single occurrence
+    "Seats: 8 + 3 = 11",           # only second line has the missing input
+    "Seats: 8 ** 4 = 4096",
+    "Seats: 8 / 4 = 2",
+    "Seats: 8 * -4 = -32",
+    "Seats: 8 * (4 - 31) = 0",
+    "Seats: (8 * = 32",
+    "Seats: 8 * int(4) = 32",
+    "Seats: " + '(' * 120 + '8*4' + ')' * 120 + ' = 32',
+    "Seats: 31",
+])
+def test_derived_count_requires_the_whole_visible_equation_and_all_inputs(tmp_path, claim):
+    (tmp_path / "plan.md").write_text("Seats for 8 tables seat 4 people with 31 guests.\nMove 3 places.")
+    html = f'<p data-source="plan.md:1" data-calculation="count">{claim}</p>'
+    assert "cite-off" in _kinds(html, [str(tmp_path)])
+
+
+@pytest.mark.parametrize("operand", [
+    "4%", "4 ms", "4.5", "-4", "−4", "4 million", "four hundred", "twenty-four",
+    "four percent", "minus four", "four days", "04", "fourth", "ABC-4", "v4",
+    "four per cent", "4 kg", "4.2.1", "four dozen", "one hundred and four", "4–12", "4:00", "4,008",
+])
+def test_derived_count_cannot_turn_a_quantity_or_identifier_into_an_operand(tmp_path, operand):
+    (tmp_path / "plan.md").write_text(f"8 seats and {operand} left.")
+    html = '<p data-source="plan.md:1" data-calculation="count">Seats: 8 + 4 = 12</p>'
+    assert "cite-off" in _kinds(html, [str(tmp_path)])
+
+
+def test_derived_count_needs_more_than_overlapping_digits(tmp_path):
+    (tmp_path / "plan.md").write_text("8 seats and 4 places.")
+    claim = '<p data-source="plan.md:1" data-calculation="count">Votes: 8 + 4 = 12</p>'
+    assert "cite-off" in _kinds(claim, [str(tmp_path)])
+
+
+def test_count_with_similar_unicode_spelling_is_unsupported(tmp_path):
+    (tmp_path / "plan.md").write_text("8 seats and ſix places.")
+    claim = '<p data-source="plan.md:1" data-calculation="count">Seats: 8 + 6 = 14</p>'
+    assert "cite-off" in _kinds(claim, [str(tmp_path)])
+
+
+def test_derived_count_requires_one_direct_source_span(tmp_path):
+    (tmp_path / "plan.md").write_text("8 seats and 4 places.")
+    for attr in ['data-source="plan.md"', 'data-source="plan.md:1 plan.md:1"', '']:
+        html = f'<section data-source="plan.md:1"><p {attr} data-calculation="count">Seats: 8 + 4 = 12</p></section>'
+        assert "cite-off" in _kinds(html, [str(tmp_path)])
+
+
 def test_cite_off_wrong_line_produces_finding(tmp_path: Path):
     repo = tmp_path / "repo"
     repo.mkdir()
