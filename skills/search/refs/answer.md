@@ -65,6 +65,14 @@ every project, on explicit request); `--budget <tokens>`
      JSON
      ```
 
+     Keep every condition the person states (an `only`, a name, a date, a status, a category, a region) as a WHERE predicate in the SELECT,
+     before any aggregation, never as a filter applied afterwards in prose; use HAVING only when the person filters groups by an aggregate.
+     Select only the columns or the aggregate asked for and show no group or row the person did not ask for: keep GROUP BY when the person asks per group,
+     and add none when one group is asked. Choose the aggregate by the ask: `count(*)` counts rows (`how many orders`), `SUM(quantity)` totals a measure
+     (`total quantity`). Give the row count only if the answer format has room for it.
+     Example: the total quantity of open orders in the north region is
+     `SELECT SUM(quantity) AS total FROM <schema.orders> WHERE status = 'open' AND region = 'north'`, and the answer shows that one number, not a total per region.
+
      (On a shell with no heredoc, write that JSON to a file with your file
      tool and pass `--args-file <path>`.) Read the answer by its exit code exactly as the `wicked-garden-mcp`
      skill's step 3 says (`3` denied or withheld: final, do not retry; `4`
