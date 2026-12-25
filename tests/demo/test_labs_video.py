@@ -127,7 +127,7 @@ def test_a_take_names_its_skin_before_the_browser_opens(tmp_path, skin):
         await record(story.segments[0]).catch(() => {{}});
         console.log(JSON.stringify(seen));
     """).strip().splitlines()[-1])
-    assert seen == {"skin": skin}
+    assert seen == {"take": 2, "skin": skin}
 
 
 @needs_node
@@ -147,6 +147,34 @@ def test_a_killed_take_is_re_encoded_only_with_its_own_skin(tmp_path, recorded):
         run = subprocess.run(["node", str(DEMO / "record.mjs"), str(module), "--reencode", "--out", str(tmp_path)],
                              capture_output=True, text=True, env=env, timeout=30)
         assert ("skin_changed" in run.stderr) is (current != recorded), run.stderr
+
+
+@needs_node
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg/ffprobe")
+def test_stitch_does_not_reuse_the_previous_guard_after_an_interrupted_retake(tmp_path):
+    # The clip stands in for the segment recovered by --reencode after take 2 was interrupted.
+    segment = tmp_path / "segments" / "demo"
+    segment.mkdir(parents=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=32x32:d=1", "-c:v", "mpeg4",
+                    str(segment / "segment.mp4")], check=True, timeout=30)
+    module = tmp_path / "story.mjs"
+    module.write_text("export default " + json.dumps({
+        "baseUrl": "http://127.0.0.1:9991", "segments": [{"key": "demo", "title": "Test"}]}))
+    env = {k: v for k, v in os.environ.items() if k not in ("FFMPEG", "WICKED_CREW_URL", "WICKED_CREW_API")}
+    (segment / "guard.json").write_text(json.dumps({"take": 1, "failed": False, "readOnly": True, "blocked": []}))
+
+    def stitch():
+        subprocess.run(["node", str(DEMO / "record.mjs"), str(module), "--stitch", "--out", str(tmp_path)],
+                       check=True, env=env, timeout=30)
+        return json.loads((tmp_path / "recording.json").read_text())
+
+    verified = {"readOnly": True, "segments": {"demo": "read-only"}}
+    assert stitch() == verified  # older recording without skin.json
+    marker = segment / "skin.json"
+    marker.write_text(json.dumps({"take": 1, "skin": None}))
+    assert stitch() == verified
+    marker.write_text(json.dumps({"take": 2, "skin": None}))
+    assert stitch() == {"readOnly": False, "segments": {"demo": "unknown"}}
 
 
 @needs_node

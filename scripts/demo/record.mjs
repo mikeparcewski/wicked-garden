@@ -243,7 +243,7 @@ export function makeSegmentRecorder({
     fs.rmSync(path.join(localSegDir(seg.key), CAPTURE), { force: true });
     // Said before the first picture: a take that is killed never reaches guard.json, and an older guard.json
     // describes the take before it.
-    fs.writeFileSync(path.join(localSegDir(seg.key), "skin.json"), JSON.stringify({ skin: story.skin ?? null }));
+    fs.writeFileSync(path.join(localSegDir(seg.key), "skin.json"), JSON.stringify({ take, skin: story.skin ?? null }));
     let failure = null;
     let failedAt = null;
     let view;
@@ -426,6 +426,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try { return JSON.parse(fs.readFileSync(path.join(segDir(key), "skin.json"), "utf8")).skin ?? undefined; } catch { return readGuard(key)?.skin; }
   }
 
+  // A retake can leave a new timeline but die before replacing the previous guard. A re-encode may
+  // recover the pictures, but it cannot recover the write status. Keep refusal checks on the raw guard.
+  function recordingGuard(key) {
+    const guard = readGuard(key);
+    if (!guard) return null;
+    try {
+      const meta = JSON.parse(fs.readFileSync(path.join(segDir(key), "skin.json"), "utf8"));
+      return Number.isSafeInteger(meta?.take) && meta.take > 0 && meta.take === guard.take &&
+        meta.skin === (guard.skin ?? null) ? guard : null;
+    } catch (err) {
+      return err?.code === "ENOENT" ? guard : null; // Recordings that predate skin.json have only a guard.
+    }
+  }
+
   /** A segment whose last take was blocked or failed stops a re-encode or a stitch until it is re-recorded (or its
    *  directory is removed): it is never re-encoded, stitched around, or left out quietly. */
   function refuseFailedTakes() {
@@ -459,7 +473,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     // How the stitched segments were recorded: read-only only when every one of them was (a segment recorded
     // before the guard existed has no guard.json and counts as unknown, not read-only). A segment recorded with
     // --fixture-origin is "fixture-writable"; its guard.json names the origin.
-    const guards = segs.map((s) => readGuard(s.key));
+    const guards = segs.map((s) => recordingGuard(s.key));
     const mode = (g) => (g === null ? "unknown" : g.readOnly === true ? "read-only" : g.writableOrigin ? "fixture-writable" : "unknown");
     fs.writeFileSync(path.join(OUT, "recording.json"), JSON.stringify({
       ...(story.skin ? { skin: story.skin } : {}),
