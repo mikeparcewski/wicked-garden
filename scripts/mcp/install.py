@@ -15,8 +15,8 @@ operator`` does all of that AND registers the server in the operator's own CLI c
 ``--dry-run`` writes nothing and prints ONE JSON line, the plan the consent gate shows:
 ``{"dry_run": true, "key", "key_check", "choices": [{"id", "label", "default"?, "writes": [{"path", "what",
 "cli"?, "operator_owned"}]}], "skipped": [{"cli", "why"}]}``. ``key_check`` is ``not_checked`` when the
-registry could not be read for a server that already uses the key (no daemon, or one that gives the
-plan no credential); the registry row says so too (garden#1718). When the plan could not ask
+registry could not be read for a server that already uses the key (no daemon, one that gives the
+plan no credential, or one without the list route); the registry row says so too (garden#1718). When the plan could not ask
 wicked-installer (not on PATH, too old, did not run) every requested CLI is a skipped row with the
 remedy, and the choice ids carry ``_no-cli`` (``worker_no-cli``): the gated step passes the id back
 as ``--target``, and the install then writes no CLI config even if an installer has appeared since,
@@ -513,16 +513,17 @@ def check_key(origin: str, key: str, server_js: Path, *, plan: bool = False) -> 
 
     The same key is the update only when the entry is this install (``mcp-stdio``, ``node``,
     the same staged path). Answers None when the key was checked, else why it was not: the caller
-    says so, or does not save. Any refusal by the daemon, 404 included, is a Failure."""
+    says so, or does not save. In the install any refusal by the daemon, 404 included, is a Failure."""
     try:
         status, body = http_json("GET", f"{origin}/api/v1/mcp/servers")
     except (urllib.error.URLError, OSError):
         return f"no daemon at {origin}"
-    if plan and status in (401, 403):
+    if plan and status in (401, 403, 404):
         # The dry run holds no consent, so a daemon with auth required gives it no credential (the unit capability is armed
         # for the consented install step alone, wicked-core#2237). The plan only shows writes; the install checks the key
-        # again with its capability, before staging and again before the save (wicked-crew#2201).
-        return f"the registry did not let the plan read it (HTTP {status})"
+        # again with its capability, before staging and again before the save (wicked-crew#2201). A 404 is a daemon without
+        # the list route: the plan can say so, the install refuses.
+        return f"the registry gave the plan no list (HTTP {status})"
     if status >= 400:
         raise Failure(1, f"cannot read the registry to check the key {key!r} (HTTP {status}): "
                          f"{_message(body)}; nothing was installed")

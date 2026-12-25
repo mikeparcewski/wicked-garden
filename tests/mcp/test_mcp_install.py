@@ -698,7 +698,7 @@ def _dry_run(rig, daemon):
                           capture_output=True, text=True, timeout=120, env=rig.env, cwd=rig.tree)
 
 
-@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("status", [401, 403, 404])
 def test_the_dry_run_plans_on_a_daemon_that_gives_it_no_credential(rig, status):
     """wicked-crew#2201: under auth required the plan unit holds no capability (it is armed for the consented install alone), so
     the registry read answers 401. The plan only shows writes: it must still plan, and the install re-checks the key with its own."""
@@ -727,20 +727,14 @@ def test_the_dry_run_with_no_daemon_says_the_key_went_unchecked(rig):
     _says_unchecked(plan, "no daemon at")
 
 
-@pytest.mark.parametrize("dry", [True, False])
-def test_a_registry_with_no_list_route_refuses_before_writing(rig, dry):
-    """garden#1718: a 404 is an answer that checked nothing; it is not a free key."""
+def test_an_install_on_a_registry_with_no_list_route_refuses_before_writing(rig):
+    """garden#1718: a 404 is an answer that checked nothing; it is not a free key. The plan says so, the install refuses."""
     with FakeDaemon() as daemon:
         _registry(daemon)
         del daemon.routes[("GET", SAVE)]
-        if dry:
-            done = _dry_run(rig, daemon)
-            code, said = done.returncode, done.stdout + done.stderr
-        else:
-            code, out = rig.run("--from-run", "--crew-url", daemon.origin)
-            said = out["error"]
-    assert code == 1, said
-    assert "cannot read the registry" in said and "HTTP 404" in said
+        code, out = rig.run("--from-run", "--crew-url", daemon.origin)
+    assert code == 1, out
+    assert "cannot read the registry" in out["error"] and "HTTP 404" in out["error"]
     assert [r["method"] for r in daemon.requests] == ["GET"] and not rig.root.exists()
 
 

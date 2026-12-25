@@ -1,2 +1,2 @@
-category: fixed
-A QE acceptance scenario now names what every declared case asserts, and every criterion has a step that can produce its evidence, before the reviewer sees it. A criterion the executor adds is reported and never counts towards a pass. Before, good cases could be judged defective, or a run could park on a criterion nothing had checked. (Refs #1688, #1716)
+category: changed
+The QE acceptance skills tell the agent to name in the scenario what every declared case asserts, and to plan a step that can produce evidence for every criterion. The reviewer is told to report a criterion the executor added and never to count it towards a pass. These are instructions to the agent; no real run has shown their effect yet. (Refs #1688, #1716)
