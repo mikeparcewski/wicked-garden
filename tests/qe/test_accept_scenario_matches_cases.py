@@ -44,14 +44,18 @@ def test_the_scenario_copy_exists_before_the_executor_needs_it():
     assert re.search(r"`\{EVIDENCE_DIR\}/scenario\.md` before the executor starts", ACCEPT)
 
 
-def test_a_criterion_the_executor_added_is_reported_and_never_earns_a_pass():
+def test_a_criterion_the_executor_added_never_earns_a_pass_with_or_without_a_record():
     heading = "## Added from the run's acceptance list"
-    assert heading in EXECUTOR  # the heading the executor writes is the one the reviewer looks for
-    for text in (REVIEWER, ACCEPT):
+    rule = "An added criterion never counts towards a PASS, compared or not"
+    for text in (EXECUTOR, ACCEPT, REVIEWER):  # both places that let a seat add one name the heading the reviewer looks for
         assert heading in text
-        assert "Report each one by name, and compare it with the run's acceptance list" in text
-        assert "A criterion the list does not hold is no claim of the scenario: a case that rests on it is defective" in text
-        assert "An added criterion never counts towards a PASS, compared or not" in text
+    assert REVIEWER.count(rule) == 1 and rule not in ACCEPT  # one rule, in one place
+    # Not in the section that applies only when the review carries an engine acceptance record.
+    record = REVIEWER.index("## Engine acceptance record (listener scenarios)")
+    assert record < REVIEWER.index("## Process") < REVIEWER.index("This holds for every review") < REVIEWER.index(rule)
+    assert "compare it with the run's acceptance list when your input holds that list" in REVIEWER
+    assert "A criterion the list does not hold is no claim of the scenario" in REVIEWER
+    assert "with none of those left the verdict is FAIL with `reason: inconclusive`" in REVIEWER
 
 
 def test_the_reviewer_still_refuses_bad_cases_and_missing_evidence():

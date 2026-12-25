@@ -80,7 +80,7 @@ the conflict without executing it or modifying evidence.
    so before your reply check it both ways: it states what every declared case asserts, and a step
    you ran produced evidence for each of its criteria (a criterion about the repository's tests
    needs a captured run of them). Close a gap by adding the criterion from the run's acceptance
-   list, or by running the missing step; never by removing a claim.
+   list to that copy, under the heading `## Added from the run's acceptance list`, or by running the missing step; never by removing a claim.
    The writer and the executor may run inline
    when the seat has no separate worker: they produce artifacts, not a
    verdict. Then put the line `QE-EVIDENCE: {EVIDENCE_DIR}` in your reply,
@@ -148,11 +148,6 @@ FAIL. The reviewer judges the record this way:
   asserts. A case is **defective** when it sends no request to `ACCEPT_URL`, asserts nothing about
   a response, asserts something the scenario does not claim, or depends on the stub in a way that
   makes the assertion true whatever the server does. A defective case is never a PASS.
-- A criterion under the scenario's `## Added from the run's acceptance list` heading was put there by
-  the executor. Report each one by name, and compare it with the run's acceptance list when your
-  input holds that list. A criterion the list does not hold is no claim of the scenario: a case that
-  rests on it is defective. Say so when you have no list to compare with. An added criterion never
-  counts towards a PASS, compared or not: a PASS rests on the scenario's other criteria alone.
 - A case marked `pass` passed its own assertions, and the engine checked that at least one test ran
   and none was skipped. Whether those assertions are enough is your judgment.
 - A case marked `fail` or `timed_out` is a FAIL of the work, unless that case is itself defective.
