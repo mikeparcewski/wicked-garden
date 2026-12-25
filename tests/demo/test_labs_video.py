@@ -208,16 +208,35 @@ def test_cards_and_annotations_fit_and_load_offline():
             await document.fonts.ready;
             const box = sel => document.querySelector(sel).getBoundingClientRect();
             const s = window.__stage;
+            const content = document.querySelector('#card .in');
+            const cardFits = () => {
+              const rect = box('#card .in');
+              return rect.height <= 740 && content.scrollHeight <= 740
+                  && content.scrollWidth <= content.clientWidth
+                  && box('.labs-head').bottom < rect.top && rect.bottom < 1080;
+            };
             s.card('<div data-logo></div><h1>Use the same source</h1><p>Share the result.</p>');
-            const titleFits = box('.labs-head').bottom < box('#card .in').top && box('#card .in').bottom < 1080;
+            const titleFits = cardFits();
             s.card('<div class="seg"><div class="num">03</div><div><h1>Use the same source</h1></div></div>');
-            const chapterFits = box('.num').right < box('h1').left;
+            const chapterFits = cardFits() && box('.num').right < box('h1').left;
             s.card('<div class="seg"><div class="num">12</div><div><h1>'+'Review '.repeat(18)+'</h1></div></div>');
             const longChapterFits = box('.num').height < 150 && box('.num').right < box('h1').left
-                && box('.labs-head').bottom < box('#card .in').top;
-            let longCardRefused = false;
-            try{s.card('<h1>'+'W'.repeat(200)+'</h1><p>'+'W'.repeat(500)+'</p>')}
-            catch(e){longCardRefused=e.message.includes('Shorten')}
+                && cardFits();
+            const tooTall = html => {
+              try { s.card(html); return false; }
+              catch (e) {
+                if (!e.message.startsWith('Shorten the card') || content.offsetHeight <= 740) throw e;
+                return true;
+              }
+            };
+            // The same unbroken words can wrap to different line counts on different hosts.
+            const words = '<h1>'+'W'.repeat(200)+'</h1><p>'+'W'.repeat(500)+'</p>';
+            const wrappedCardSafe = tooTall(words) || cardFits();
+            // At 56px with line-height 1.07, 12 dense lines take 719px and 16 take 959px.
+            const heading = lines => '<h1>'+Array(lines).fill('Review').join('<br>')+'</h1>';
+            s.card(heading(12));
+            const denseCardFits = content.classList.contains('dense') && cardFits();
+            const longCardRefused = tooTall(heading(16));
             s.card(null);
             s.path('/workspace/'+'source'.repeat(70));
             s.speed(true,16,'Loading '.repeat(10));
@@ -240,14 +259,16 @@ def test_cards_and_annotations_fit_and_load_offline():
             const cleared = document.querySelector('#labs-point').hidden;
             let refused = false;
             try{s.caption({kicker:'A',title:'B'.repeat(200),body:'C'.repeat(500)})}catch(e){refused=e.message.includes('Shorten')}
-            return {titleFits,chapterFits,longChapterFits,longCardRefused,speedFits,appVisible,bandFits,margins,cleared,refused,
+            return {titleFits,chapterFits,longChapterFits,wrappedCardSafe,denseCardFits,longCardRefused,
+              speedFits,appVisible,bandFits,margins,cleared,refused,
               faces:[...document.fonts].filter(f=>f.family==='Wicked Sans'&&f.status==='loaded').length};
           });
           console.log(JSON.stringify({checks,requests}));
         } finally { await b.close(); }
     """))
     assert result["requests"] == []
-    assert result["checks"] == dict(titleFits=True, chapterFits=True, longChapterFits=True, longCardRefused=True,
+    assert result["checks"] == dict(titleFits=True, chapterFits=True, longChapterFits=True,
+                                    wrappedCardSafe=True, denseCardFits=True, longCardRefused=True,
                                     speedFits=True, appVisible=True, bandFits=True,
                                     margins=[True, True], cleared=True, refused=True, faces=2)
 
