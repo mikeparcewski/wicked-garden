@@ -22,7 +22,7 @@ the skill on every CLI):
 * ``governed-unknown-verb`` — inside a governed block, a CODE invocation (a backtick span or
   a shell-fence line) of ``wicked-estate <verb>`` whose verb is not in the fence's read
   allowlist (``query blast-radius rank hotspots stats source semantic cross-graph subscribe
-  lineage traverse`` and ``clusters``) — including no verb at all (``wicked-estate --help``, the shape that killed
+  lineage traverse rules-inventory rules-recall`` and ``clusters``) — including no verb at all (``wicked-estate --help``, the shape that killed
   pipeline attempt L4: the fence denies it ``unknown-verb``, fail-closed) — unless prohibited
   on the same line. Prose mentions (no code span) are not invocations.
 * ``governed-mcp-not-readonly`` — inside a governed block, a CODE invocation of
@@ -71,13 +71,13 @@ PROHIBITION_RE = re.compile(
     re.IGNORECASE,
 )
 # The fence's read allowlist: wicked-core `ESTATE_READ_VERBS` (src/gate_hook.rs; `hotspots`,
-# `lineage`, `traverse` joined in wicked-core#729) + `clusters` without --annotate. Anything else —
-# estate's `rules-inventory` / `rules-recall` (read-only, but not on the fence's list yet — wicked-core#797), the mixed
-# read/write `supports`, `nodes`, `--help` (no verb) — is denied fail-closed, so a governed rung
-# must not coach it.
+# `lineage`, `traverse` joined in wicked-core#729) + `clusters` without --annotate. The fence also
+# allows `supports owners` and `supports edge` and denies `supports retract`. This check does not
+# read modes, so it refuses `supports` as a whole. Anything else, such as `nodes` or `--help`
+# (no verb), is denied fail-closed, so a governed rung must not coach it.
 ESTATE_READ_VERBS = frozenset({
     "query", "blast-radius", "rank", "hotspots", "stats", "source", "semantic", "cross-graph",
-    "subscribe", "lineage", "traverse", "clusters",
+    "subscribe", "lineage", "traverse", "rules-inventory", "rules-recall", "clusters",
 })
 # `wicked-estate` followed by whitespace and its argv tokens (stops at a closing backtick / quote /
 # bracket). `wicked-estate-mcp` and `wicked-estate` immediately followed by a backtick do not match.
@@ -362,8 +362,8 @@ _TRIPS = [
     ("MCP started without --readonly in a governed rung",
      "In a governed run start `wicked-estate-mcp --db x` then query.\n",
      "governed-mcp-not-readonly"),
-    ("read verb the fence does not list yet (rules-recall) in a governed rung",
-     "In a governed run recall rules with `wicked-estate rules-recall --limit 20`.\n",
+    ("an unrecognized rules verb in a governed rung",
+     "In a governed run use `wicked-estate rules-unsupported --limit 20`.\n",
      "governed-unknown-verb"),
     ("mixed read/write verb (supports) in a governed rung",
      "In a governed run check ownership with `wicked-estate supports owners X`.\n",
@@ -400,6 +400,8 @@ _QUIET = [
      "In a governed run: `wicked-estate blast-radius|query|rank|stats|source|semantic|cross-graph …`\n"),
     ("the verbs wicked-core#729 added to the fence",
      "In a governed run: `wicked-estate hotspots --limit 20`, `wicked-estate lineage X`, `wicked-estate traverse X`.\n"),
+    ("both read-only rules queries on the engine's allowlist",
+     "In a governed run: `wicked-estate rules-inventory`, `wicked-estate rules-recall --limit 20`.\n"),
     ("read verb with flags first",
      "In a governed run: `wicked-estate --db x stats` and `wicked-estate clusters --json`.\n"),
     ("wicked-crew run mention with only the shim",
