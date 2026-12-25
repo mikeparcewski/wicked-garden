@@ -241,6 +241,9 @@ export function makeSegmentRecorder({
     fs.rmSync(localSegVideo(seg.key), { force: true });
     fs.rmSync(path.join(localSegDir(seg.key), "timeline.json"), { force: true });
     fs.rmSync(path.join(localSegDir(seg.key), CAPTURE), { force: true });
+    // Said before the first picture: a take that is killed never reaches guard.json, and an older guard.json
+    // describes the take before it.
+    fs.writeFileSync(path.join(localSegDir(seg.key), "skin.json"), JSON.stringify({ skin: story.skin ?? null }));
     let failure = null;
     let failedAt = null;
     let view;
@@ -417,6 +420,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try { return JSON.parse(fs.readFileSync(path.join(segDir(key), "guard.json"), "utf8")); } catch { return null; }
   }
 
+  /** The skin a segment's saved master was recorded with (undefined = the default). skin.json names it from the
+   *  start of a take; a segment recorded before that file existed has only its guard. */
+  function recordedSkin(key) {
+    try { return JSON.parse(fs.readFileSync(path.join(segDir(key), "skin.json"), "utf8")).skin ?? undefined; } catch { return readGuard(key)?.skin; }
+  }
+
   /** A segment whose last take was blocked or failed stops a re-encode or a stitch until it is re-recorded (or its
    *  directory is removed): it is never re-encoded, stitched around, or left out quietly. */
   function refuseFailedTakes() {
@@ -431,7 +440,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         throw err;
       }
       // A skin is rendered into the master. Re-encoding or stitching cannot change it.
-      if (guard?.skin !== story.skin && (fs.existsSync(segVideo(s.key)) || fs.existsSync(path.join(segDir(s.key), "timeline.json")))) {
+      if (recordedSkin(s.key) !== story.skin && (fs.existsSync(segVideo(s.key)) || fs.existsSync(path.join(segDir(s.key), "timeline.json")))) {
         throw new Error(`skin_changed: ${s.key} was recorded with a different skin. Re-record with --all or use a fresh --out directory.`);
       }
     }
@@ -472,7 +481,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
   if (flags.has("--list")) {
     for (const s of SEGMENTS) {
-      const state = !fs.existsSync(segVideo(s.key)) ? "missing " : readGuard(s.key)?.skin !== story.skin ? "skin changed" : "recorded";
+      const state = !fs.existsSync(segVideo(s.key)) ? "missing " : recordedSkin(s.key) !== story.skin ? "skin changed" : "recorded";
       console.log(`${state}  ${s.key}  ${s.intro ? "(intro)" : s.title}`);
     }
     process.exit(0);

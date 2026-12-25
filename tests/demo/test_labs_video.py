@@ -110,6 +110,46 @@ def test_a_stitch_refuses_a_stale_skin_in_either_direction(tmp_path, prior, curr
 
 
 @needs_node
+@pytest.mark.parametrize("skin", [None, SKIN])
+def test_a_take_names_its_skin_before_the_browser_opens(tmp_path, skin):
+    # The getter runs where the browser would open: what is on disk then is what a killed take leaves.
+    seen = json.loads(_node(f"""
+        import fs from 'node:fs';
+        import path from 'node:path';
+        import {{ makeSegmentRecorder }} from './record.mjs';
+        const dir = {json.dumps(str(tmp_path))}, file = path.join(dir, 'demo', 'skin.json');
+        fs.mkdirSync(path.join(dir, 'demo'));
+        fs.writeFileSync(path.join(dir, 'demo', 'guard.json'), JSON.stringify({{ take: 1, skin: 'an-older-take' }}));
+        let seen = null;
+        const story = {{ ...{json.dumps({"skin": skin} if skin else {})}, segments: [{{ key: 'demo', title: 'Test', run() {{}} }}],
+          get startPath() {{ seen = JSON.parse(fs.readFileSync(file, 'utf8')); throw new Error('stop here'); }} }};
+        const record = makeSegmentRecorder({{ story, baseUrl: 'http://127.0.0.1:9', ffmpeg: 'ffmpeg', brand: {{ name: 'x' }}, segmentsDir: dir }});
+        await record(story.segments[0]).catch(() => {{}});
+        console.log(JSON.stringify(seen));
+    """).strip().splitlines()[-1])
+    assert seen == {"skin": skin}
+
+
+@needs_node
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="the recorder requires ffmpeg")
+@pytest.mark.parametrize("recorded", [None, SKIN])
+def test_a_killed_take_is_re_encoded_only_with_its_own_skin(tmp_path, recorded):
+    segment = tmp_path / "segments" / "demo"
+    segment.mkdir(parents=True)
+    (segment / "skin.json").write_text(json.dumps({"skin": recorded}))
+    (segment / "timeline.json").write_text("{}")  # no guard.json: the take never finished
+    env = {k: v for k, v in os.environ.items() if k not in ("WICKED_CREW_URL", "WICKED_CREW_API")}
+    for current in (None, SKIN):
+        module = tmp_path / f"story-{current}.mjs"
+        module.write_text("export default " + json.dumps({
+            "baseUrl": "http://127.0.0.1:9991", "segments": [{"key": "demo", "title": "Test"}],
+            **({"skin": current} if current else {})}))
+        run = subprocess.run(["node", str(DEMO / "record.mjs"), str(module), "--reencode", "--out", str(tmp_path)],
+                             capture_output=True, text=True, env=env, timeout=30)
+        assert ("skin_changed" in run.stderr) is (current != recorded), run.stderr
+
+
+@needs_node
 def test_labels_can_use_the_empty_margin_when_all_sides_are_occupied():
     choices = json.loads(_node("""
         import { placeLabel } from './label-place.mjs';
