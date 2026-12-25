@@ -60,14 +60,14 @@ wicked-garden/
 │   ├── marketplace.json
 │   ├── specialist.json
 │   ├── components.json          # derived surface manifest (run scripts/ci/sync_components.py)
-│   └── archetypes.json          # v11 catalog (9 archetypes)
+│   └── archetypes.json          # v11 catalog (10 archetypes)
 ├── .codex-plugin/               # Codex plugin manifest (version lockstep; scripts/ci/codex_plugin.py checks it)
 │   ├── plugin.json              # skills ./skills, MCP ./.codex-plugin/mcp.json, hooks opted out
 │   └── mcp.json                 # wicked-estate via `wicked-garden run scripts/estate_mcp.mjs`
 ├── skills/                      # skills-only: the former commands/ and agents/ were absorbed here
-│   ├── archetype/               # v11 entry point + 9 ref playbooks
+│   ├── archetype/               # v11 entry point + 10 ref playbooks
 │   ├── {domain}/                # consolidated per-domain router skills (user-invocable; absorbed the former commands/)
-│   └── {domain}-{role}/         # context:fork worker skills (the former agents/; e.g. qe-semantic-reviewer, engineering-migration-engineer)
+│   └── {domain}-{role}/         # worker skills, `metadata.role: worker` (the former agents/; e.g. qe-semantic-reviewer, engineering-migration-engineer)
 ├── hooks/
 │   ├── hooks.json
 │   └── scripts/                 # bootstrap, prompt_submit, post_tool, etc.
@@ -159,9 +159,9 @@ Storage paths: `~/.something-wicked/wicked-garden/projects/{slug}/{domain}/{subp
 ## Naming Conventions
 
 - All names: kebab-case, max 64 chars
-- The plugin is **skills-only** — dash-separated skill names, no colon namespace. Former commands became actions of consolidated domain skills; former agents became `context: fork` worker skills.
+- The plugin is **skills-only** — dash-separated skill names, no colon namespace. Former commands became actions of consolidated domain skills; former agents became worker skills (`metadata.role: worker`).
 - Domain router skills (user-invocable): `wicked-garden-{domain}` (e.g. `wicked-garden-jam`)
-- Fork worker skills (former agents): `wicked-garden-{domain}-{role}` with `context: fork` in frontmatter (e.g. `wicked-garden-engineering-migration-engineer`)
+- Worker skills (former agents): `wicked-garden-{domain}-{role}` with `role: worker` under `metadata:` in frontmatter (e.g. `wicked-garden-engineering-migration-engineer`)
 - Legacy dispatch compat: a fork skill MAY carry `subagent_type: wicked-garden:{domain}:{role}` in frontmatter so pre-v12.25 colon-form `Task(subagent_type=…)` callers still resolve (via `scripts/crew/specialist_resolver.py`)
 - Events: 4-segment `wicked.<domain>.<noun>.<past-tense-verb>` (see `WICKED_GARDEN_BUS_EVENTS.md`)
 

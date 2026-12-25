@@ -19,6 +19,8 @@ Usage:
     profile = loader.get("wicked-garden-engineering-solution-architect")
 """
 
+from __future__ import annotations
+
 import json
 import sys
 from dataclasses import dataclass, field

@@ -11,6 +11,8 @@ Output: JSON with diagnosis and install instructions.
 
 stdlib-only — no external dependencies (must work before deps are installed).
 """
+from __future__ import annotations
+
 import json
 import os
 import platform

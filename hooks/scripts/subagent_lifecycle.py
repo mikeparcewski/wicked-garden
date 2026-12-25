@@ -23,6 +23,8 @@ Responsibilities:
 Always fails open — any unhandled exception returns {"continue": true}.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import sys
