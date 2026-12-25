@@ -1,2 +1,2 @@
 category: security
-The editor and MCP server install steps send their unit's capability only to a daemon on this machine, directly: a configured HTTP proxy is not used, a redirect is refused, and any other address stops the install before anything is sent. (Fixes #1711)
+The editor and MCP server install scripts talk to the daemon directly: a configured HTTP proxy is not used and a redirect is refused. This holds for an install by hand too. When the script holds a unit's capability, it stops before anything is sent unless the daemon's address is on this machine. (Fixes #1711)

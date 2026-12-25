@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The hooks must load on the oldest Python the README promises (3.9, stock macOS python3).
 
-Hooks fail open, so a script that cannot load there does nothing and says nothing (garden#1723).
+A hook that cannot load there exits with an error on stderr and does nothing, and the session goes on
+without it (garden#1723).
 Run this WITH that interpreter:
 
     python3.9 scripts/ci/hooks_python_floor.py
