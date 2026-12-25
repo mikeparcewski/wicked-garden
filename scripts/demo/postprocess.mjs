@@ -32,7 +32,10 @@ export const ffmetaValue = (v) => String(v ?? "").replace(/\r?\n/g, " ").replace
 export function videoClock(tl, trimStart = 0) {
   const fps = tl.capture?.fps ?? FPS;
   const inFrame = Math.max(0, Math.ceil(trimStart * fps - 1e-9));
-  if (typeof tl.capture?.frames === "number" && tl.capture.frames <= inFrame) throw new Error("no frames recorded");
+  if (typeof tl.capture?.frames === "number" && tl.capture.frames <= inFrame) {
+    // A failed encoder may leave a partial file before even the first usable frame.
+    throw new Error(tl.capture.error ?? "no frames recorded");
+  }
   const toFrame = (t) => Math.round((t - tl.t0) * fps);
   // Inside a span only frame a and every frame where floor((k - a) / factor) advances are kept: one in `factor`.
   // Spans never overlap here: a later span starts where the one before it ends (a nested Stage.fast() counts once).
