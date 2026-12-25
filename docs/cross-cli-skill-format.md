@@ -37,7 +37,7 @@ no other CLI (and neither wicked-crew nor wicked-core) reads; the lint token
 |---|---|---|
 | `worker` | a dispatchable specialist (`skills/<domain>-<role>/`); the only role loaders register as an AgentProfile / crew phase worker | `_agents.py`, `_validate_registry.py`, `crew/specialist_resolver.py`, `ci/sync_components.py`, `ci/find_orphan_agents.py`, `pack/check.py` PK015/PK016, hooks |
 | `router` | an operator-facing entry point (`skills/<domain>/SKILL.md`), listed in help | `tests/test_help_skill_tree.py`, `pack/check.py` PK015 |
-| `module` | NOT an entry point: a nested reference module a router/worker pulls in, or a retired redirect stub — the same meaning wicked-crew's `skillKindOf` gives `module` | everyone else, by exclusion |
+| `module` | A guide selected by a workflow, a nested reference used by a router or worker, or a retired redirect stub | workflow and skill loaders |
 | `floor` | a discipline handed whole to every governed unit (`wicked-garden-governed-worker`); never dispatchable, never an AgentProfile, exempt from the router line cap like a worker | `ci/validate.py` cap, `pack/check.py` PK020 |
 
 **Transition inference** (`skill_role()`, mirrors wicked-crew's fallback order): a declared
@@ -45,6 +45,47 @@ no other CLI (and neither wicked-crew nor wicked-core) reads; the lint token
 declared, `context: fork` → `worker`, `user-invocable: true` → `router`, else `module`. Pack
 authors: a `{vendor}-{domain}-{role}`-named skill with no `metadata.role: worker` **fails**
 `pack check` (PK016) — a worker is never dropped silently.
+
+## Add a provider to infrastructure planning
+
+A provider guide is a top-level **module**. Claude can address the directory
+directly and other clients can select the same skill by name. The workflow
+looks up published guidance by capability and provider. Publishing a guide
+cannot grant permissions, enable a managed cluster for local setup or install
+a cloud integration.
+
+1. Copy the [AWS example](../skills/platform-setup-aws/SKILL.md) into a new
+   `SKILL.md`. Choose an unused short lowercase key such as `sandbox`. Give
+   the skill a unique name such as `wicked-garden-platform-setup-sandbox`.
+   Keep `metadata.role: module`, `metadata.capability: infrastructure` and
+   the existing portability fields. Update `metadata.provider` to the key,
+   `metadata.label` to a short display name and `metadata.reference` to a
+   public HTTPS page from the provider. Use plain string values.
+2. Write a short read-only guide for that provider. Cover access requirements,
+   new and existing targets, one way to narrow down a failure, and who must
+   approve a change. Request only redacted status. Include the source link.
+   Review the text before publishing. Keep the file under 4 KiB and avoid
+   references from core skills, which make a guide mandatory.
+3. In Studio, open **Behaviors → Skills → Add a skill**. Choose or paste
+   `SKILL.md`. Studio reads the name from the header. You can also choose
+   **Start with a setup guide** and edit the example directly. Only use
+   the JSON files map when you need to include additional files. Review the
+   text and its source before you save.
+4. Resolve any findings and choose **Publish**. Open **Governance → Seats →
+   Runtime** to find the guide or type `/infra ` in a conversation and choose
+   its label. You can also type `/infra @sandbox What should I verify first?`.
+   Check that the proposed next step matches the guide. The choice applies to
+   this message. An ordinary follow-up stays in the same conversation.
+5. To withdraw the guide, disable the skill and publish again. Refresh the
+   Runtime tab or reopen the guide picker. If two published modules claim
+   the same provider key, neither can be selected until the conflict is
+   resolved and a new version is published.
+
+When shipping a built-in guide with Garden, put it in
+`skills/platform-setup-<key>/SKILL.md`, regenerate the derived inventory
+with `python3 scripts/ci/sync_components.py`, and run the portability and
+infrastructure guide tests. After installing the updated Garden, refresh
+the baseline and publish in Studio.
 
 ## Dispatch: the Hand-off paragraph
 

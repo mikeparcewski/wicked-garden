@@ -10,7 +10,7 @@ description: |
   Use when: "security scan", "vulnerability assessment", "scan this PR for
   vulnerabilities", "run the security scanners", "incident", "production is
   down", "triage this alert", "root cause this error", "review our Terraform",
-  "IaC review", "infrastructure review", "cloud cost review", "trace analysis",
+  "IaC review", "infrastructure review", "cloud cost review", "runtime setup", "trace analysis",
   "why is this endpoint slow", "latency investigation", or any former
   /wicked-garden:platform:{security|incident|infra|traces} invocation.
 metadata:
@@ -34,6 +34,10 @@ parse its args, load its ref, and apply it inline.
 | `traces` | Distributed-trace analysis: latency, dependencies, bottlenecks | `[service, trace ID, or 'slow']` | `traces/refs/traces.md` |
 
 Routing hints:
+- For runtime setup or cluster access, use the published `infrastructure`
+  module selected for the provider. Keep planning read-only. If selection
+  is unavailable, ask for the provider and report the missing guidance.
+  Reserve `infra` for architecture and IaC reviews.
 - Compliance **evidence collection** → the `audit` sub-skill, not `security`.
 - Compliance **policy/framework checking** → the `compliance` sub-skill.
 - System/service health aggregation → the `health` sub-skill.
