@@ -49,14 +49,26 @@ _STRUCTURAL_ATTRS = frozenset({"class", "id", "style", "data-wid", "data-slide-i
                                "rel", "lang", "dir", "role", "width", "height"})
 
 _SEP = r"[\\/]"  # a path separator, either platform's
+# The names crew gives a person's private records: the request it writes and a conversation up to a turn. Only these
+# exact shapes, so a public file such as records/person-guide.md stays citable.
+_UUID = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
+_PERSON_RECORD = r"person-(?:request-[0-9a-f]{24}|[\w.-]{1,128}-to-" + _UUID + r")\.md"
 _STATE_PATH = re.compile(
     r"(?:\.wicked-crew\b|\.wicked-qe\b|wicked-interactive" + _SEP + r"docs\b|interactive-(?:drafts|chats|edits|reviews)\b"
-    r"|\battempt-[0-9a-f]{8}-[0-9a-f-]{8,}|\b(?:sources|records)" + _SEP + r"(?:brief|conversation|message|run|doc|attachment|page|MANIFEST)-"
+    r"|\battempt-[0-9a-f]{8}-[0-9a-f-]{8,}|\b(?:sources|records)" + _SEP + r"(?:(?:brief|conversation|message|run|doc|attachment|page|MANIFEST)-|"
+    + _PERSON_RECORD + r"(?![a-z]))"
     r"|\brefine-[0-9a-f]{8}-[0-9a-f-]{8,}"
     # a home directory (macOS, Linux, Windows) or a temp folder of the host
     r"|/(?:Users|home)/[^/\s\"'<>]+/|[A-Za-z]:\\Users\\|/private/(?:tmp|var/folders)/|/tmp/crew-)",
     re.IGNORECASE,
 )
+# Bare owner-record filenames are valid line citations. They should never be printed
+# on a handout, in speaker notes or in accessible labels.
+_CHAT_RECORD = re.compile(
+    r"(?<![a-z])(?:" + _PERSON_RECORD + r"|conversation-[\w.-]{1,128}-to-" + _UUID + r"\.md)(?![a-z])",  # a footnote number can stand on either side
+    re.IGNORECASE,
+)
+_CITATION_ATTRS = {"attr:data-source", "attr:data-sources", "attr:data-src-path", "attr:data-cite"}
 # The self-check's own verdict words. "self-check" alone is subject vocabulary ("the device runs a self-check");
 # only the drafting check's verdict or its running is execution metadata.
 _CHECKS = r"(?:self[- _]check|keep_check|contrast_check|claims_scan|notes_check|leak_scan|page_count)(?:\.py)?"
@@ -465,8 +477,14 @@ def scan(html: str, run_ids: list[str] | None = None) -> dict:
             continue
         # HTML renders a run of whitespace (a line break in the source) as one space; so is it read, on every surface.
         text = re.sub(r"\s+", " ", raw)
-        for m in _STATE_PATH.finditer(text):
+        paths = list(_STATE_PATH.finditer(text))
+        for m in paths:
             hit("state-path", where, locator, text, m)
+        if where not in _CITATION_ATTRS:
+            for m in _CHAT_RECORD.finditer(text):
+                # Named with its folder it is reported once, above.
+                if not any(p.start() < m.end() and m.start() < p.end() for p in paths):
+                    hit("state-path", where, locator, text, m)
         for rx in id_res:
             m = rx.search(text)
             if m is not None:

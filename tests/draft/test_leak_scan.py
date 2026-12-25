@@ -21,6 +21,31 @@ def test_a_planted_source_marker_fails():
     assert kinds("<p>Coverage rose to 80% [S2]</p>") == {"source-marker"}
 
 
+def test_chat_record_names_belong_in_provenance_not_reader_copy():
+    name = f"person-room-3-to-{RUN}.md"
+    assert kinds(f'<p data-source="{name}:10-16">Seats available</p>') == set()
+    assert kinds(f'<p data-source="records/{name}:10-16">Seats available</p>') == {"state-path"}
+    assert kinds(f"<p>Seats available (inputs: {name}:10)</p>") == {"state-path"}
+    assert kinds(f"<aside class='notes'>person-room-3-<b>to-{RUN}.md</b></aside>") == {"state-path"}
+    assert kinds(f'<img alt="{name}" />') == {"state-path"}
+    assert kinds(f'<style>p::after {{ content: "{name}"; }}</style>') == {"state-path"}
+    assert kinds("<p>How to invite a person to a project. See person-add-to-team.md.</p>") == set()
+
+
+def test_a_public_file_about_a_person_stays_citable():
+    for ref in ("docs/records/person-guide.md:1", "records/person-request-guide.md:3", "sources/person-add-to-team.md:2"):
+        assert kinds(f'<p data-source="{ref}">Seats available</p>') == set()
+        assert kinds(f"<p>Seats available ({ref})</p>") == set()
+    assert kinds('<p><a href="https://example.com/records/person-search">Find a person</a></p>') == set()
+
+
+def test_the_request_record_crew_writes_is_private_in_reader_copy():
+    name = "person-request-" + "0123456789abcdef01234567" + ".md"
+    assert kinds(f'<p data-source="{name}:4">Seats available</p>') == set()
+    assert kinds(f'<p data-source="records/{name}:4">Seats available</p>') == {"state-path"}
+    assert kinds(f"<p>Seats available ({name})</p>") == {"state-path"}
+
+
 def test_drafting_narration_fails_in_speaker_notes_too():
     html = "<section><h2>Coverage</h2><aside class='notes'>I used SearchEntity to find the domains.</aside></section>"
     r = ls.scan(html)
@@ -268,3 +293,13 @@ def test_an_artifact_nouns_self_check_is_the_drafting_check():
     for noun in ("deck", "document", "doc", "page", "slide", "report", "artifact"):
         assert "process-word" in kinds(f"<p>The {noun} self-check: PASS means it is ready.</p>")
     assert "process-word" not in kinds("<p>The device self-check: PASS means the motor may start.</p>")
+
+
+def test_a_record_name_is_caught_before_a_footnote_and_reported_once():
+    request = "person-request-" + "0123456789abcdef01234567" + ".md"
+    assert kinds(f"<p>Seats available, {request}<sup>1</sup></p>") == {"state-path"}
+    assert kinds(f"<p><sup>1</sup>{request}</p>") == {"state-path"}
+    saved = f"conversation-room-3-to-{RUN}.md"
+    for name in (saved, f"records/{saved}", f"records/{request}"):
+        found = [f for f in ls.scan(f"<p>Seats available ({name})</p>")["findings"] if f["kind"] == "state-path"]
+        assert len(found) == 1, (name, found)

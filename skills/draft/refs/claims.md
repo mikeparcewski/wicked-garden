@@ -21,7 +21,7 @@ The scan judges numbers and URLs mechanically; you judge the rest by the same ru
    Several sources: separate with spaces or commas. `path[:line[-line]]`, repo-relative.
 2. **An inline repo path in the same block** — `Requires Node ≥ 22 (package.json:72)`.
 3. **A footnote marker (`[3]`, `†`) AND a visible Sources block** — a `Sources` / `References`
-   heading (or an element with `data-sources`) followed by the repo paths.
+   heading (or an element with `data-sources`) followed by public repo paths.
 
 ## What a citation is verified against (the rule)
 
@@ -56,8 +56,9 @@ of common words alone ("the", "is", "under") verifies nothing and is reported. A
 way to a pass; cite the narrowest span that carries the text, and expect ranges to be counted
 separately in the summary ("N by line range") because they assert less than a line does.
 
-Give the reader a visible **Sources** strip as well (form 3's block, or a footer line listing
-the paths): the invisible attribute proves the claim; the strip lets a human check it.
+Give the reader a visible **Sources** strip. Only list paths suitable for publication.
+For private conversation records use a descriptive label such as “Host instructions” and
+keep the filename in `data-source` only.
 
 ## URLs and domains
 
