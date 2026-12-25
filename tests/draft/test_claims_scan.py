@@ -1246,3 +1246,49 @@ def test_a_path_only_ancestor_file_is_read_only_when_a_figure_needs_it(tmp_path:
     html = ('<body><section data-source="big.md run-x.md:1">'
             '<p>Coverage reached 80%</p><p>Also 80%</p></section></body>')
     assert _kinds(html, [str(repo)]) == [] and reads == []
+
+
+# ── figures spelled as words (garden#1673) ────────────────────────────────────────────────────
+
+def _cited(tmp_path: Path, line: str, claim: str, attr: str = "p") -> list[str]:
+    repo = tmp_path / "repo"
+    repo.mkdir(exist_ok=True)
+    (repo / "notes.md").write_text(line + "\n", encoding="utf-8")
+    html = (f'<body><p data-source="notes.md:1">{claim}</p></body>' if attr == "p" else
+            f'<body><section data-source="notes.md:1"><p>{claim}</p></section></body>')
+    return [f.detail for f in cs.scan_document(html, [str(repo)])[0] if f.kind == "cite-off"]
+
+
+@pytest.mark.parametrize("line, claim, figure", [
+    ("assert.equal(sum([1, 2, 3]), 6);", "sum actually returns five", "5"),     # the issue's own case
+    ("the seat waits 3 minutes", "The seat waits Five minutes", "5 minutes"),
+    ("the seat waits five seconds", "the seat waits five minutes", "5 minutes"),  # same value, other unit
+    ("runs hold twenty-five seats", "runs hold thirty-five seats", "35"),
+    ("runs hold 25 seats", "runs hold twenty seats", "20"),
+    ("retries are limited", "retries are limited to zero", "0"),
+])
+def test_a_spelled_figure_the_cited_line_does_not_state_is_cite_off(tmp_path, line, claim, figure):
+    for attr in ("p", "section"):  # on the element, and inherited
+        details = _cited(tmp_path, line, claim, attr)
+        assert len(details) == 1 and figure in details[0], (attr, details)
+
+
+@pytest.mark.parametrize("line, claim", [
+    ("the seat waits 5 minutes", "the seat waits five minutes"),
+    ("the seat waits five minutes", "the seat waits 5 min"),
+    ("runs hold 25 seats", "runs hold twenty-five seats"),
+    ("runs hold 25 seats", "runs hold twenty five seats"),
+    ("a run moves between seats", "one run moves between seats, one at a time"),   # "one" is no figure
+    ("no config is needed to start", "zero-config start, no config needed"),
+    ("the store holds 500 rows", "the store holds five hundred rows"),             # left unread, not misread
+    ("review the plan before the build", "Step two: review the plan"),            # structure, as with digits
+    ("the network waits often", "the network often waits"),                        # no word inside a word
+])
+def test_a_spelled_figure_the_line_states_and_plain_prose_pass(tmp_path, line, claim):
+    for attr in ("p", "section"):
+        assert _cited(tmp_path, line, claim, attr) == [], attr
+
+
+def test_a_digit_still_fails_beside_a_line_that_spells_another(tmp_path):
+    assert len(_cited(tmp_path, "sum returns six", "sum returns 5")) == 1
+    assert _cited(tmp_path, "sum returns six", "sum returns 6") == []

@@ -55,7 +55,8 @@ THE CITATION RULE (#1184) — what text a ``data-source="path:N"`` is verified a
   scoring a multi-line union against single lines let any wide range tie — and both sides are
   scored on content tokens, so a line rich in common words cannot outscore the cited one), and
   every FIGURE the claim states is on the cited span, with its unit when it has one (#1551: the
-  figure IS the claim, so ``80%`` on the line never verifies ``99%``). Tokens are ``\\W+``
+  figure IS the claim, so ``80%`` on the line never verifies ``99%``; a figure spelled as a word,
+  zero to ninety-nine, counts on both sides, #1673). Tokens are ``\\W+``
   split, so unicode variants like ``≥`` and ``>=`` produce the same tokens. A verified range is
   a weaker assertion than a verified line, and the summary says how many there were
   (``cited_ranges``).
@@ -199,6 +200,30 @@ def _canon_number(sign: str, number: str) -> str:
     return ("-" if sign in ("-", "\u2212") else "") + number
 
 
+# Figures spelled as words (#1673). "one" is left out: it is mostly a pronoun. A phrase with "hundred"
+# and a compound such as "zero-config" are matched first and kept as written: neither is one figure here.
+_SMALL = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+          "sixteen seventeen eighteen nineteen").split()
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_ANY_WORD = "|".join([*_SMALL, *_TENS])
+_NUMBER_WORD_RE = re.compile(
+    rf"(?<![\w-])(?:(?P<keep>(?:a|{_ANY_WORD})[\s-]+hundred(?:\s+(?:and\s+)?(?:{_ANY_WORD})(?:-(?:{_ANY_WORD}))?)?|zero-(?=[a-z])|one)"
+    rf"|(?P<tens>{'|'.join(_TENS)})(?:[- ](?P<unit>{'|'.join(_SMALL[1:10])}))?(?!\w)"
+    rf"|(?P<small>{'|'.join(_SMALL)})(?!\w))", re.IGNORECASE)
+
+
+def _spelled_figures(text: str) -> str:
+    """``text`` with zero to ninety-nine written as digits: "five minutes" states 5 minutes."""
+    def digits(m: re.Match) -> str:
+        if m.group("keep"):
+            return m.group(0)
+        if m.group("small"):
+            return str(_SMALL.index(m.group("small").lower()))
+        unit = m.group("unit")
+        return str(20 + 10 * _TENS.index(m.group("tens").lower()) + (_SMALL.index(unit.lower()) if unit else 0))
+    return _NUMBER_WORD_RE.sub(digits, text)
+
+
 def _figures(text: str, drop_ordinals: bool = False) -> list[tuple[str, tuple[str, str | None]]]:
     """(as written, (value, unit)) for every figure in ``text``. The first figure of a range takes
     the second one's unit ("80-90ms" is 80 ms and 90 ms). ``drop_ordinals`` leaves out ``01``-style
@@ -226,13 +251,13 @@ def _claim_text(text: str) -> str:
 
 def _claim_figures(text: str) -> list[tuple[str, tuple[str, str | None]]]:
     """The figures ``text`` claims (structure numbers, footnote markers and ``01`` ordinals out)."""
-    return _figures(FOOTNOTE_RE.sub(" ", _claim_text(text)), drop_ordinals=True)
+    return _figures(FOOTNOTE_RE.sub(" ", _claim_text(_spelled_figures(text))), drop_ordinals=True)
 
 
 def _missing_figures(figures: list[tuple[str, tuple[str, str | None]]], cited: str) -> list[str]:
     """The figures (as written) the cited text does not state: a figure with a unit needs that
     value with that unit; a figure without one needs the value."""
-    pairs = {key for _, key in _figures(cited)}
+    pairs = {key for _, key in _figures(_spelled_figures(cited))}
     values = {v for v, _ in pairs}
     return [shown for shown, (v, u) in figures if ((v, u) not in pairs if u else v not in values)]
 
