@@ -127,13 +127,6 @@ A `Kind:` line with no row here: follow the floors alone and say so in `notes.js
   if they don't.
 - Cite private conversation records only in `data-source`. Give readers a meaningful label
   such as “Host instructions” and keep internal filenames and IDs out of the text and notes.
-- **Show a computed count as a visible equation.** If the source says “The workshop has
-  12 places and 9 signups.”, write
-  `<p data-source="workshop.md:4" data-calculation="count">Places left: 12 − 9 = 3 places</p>`.
-  Pass the source folder with `--repo`. For one sum or difference you may cite one complete
-  sentence naming both inputs. Otherwise cite all figures including the answer. Check the
-  operation and each input. A summary must agree and cite a line that states the answer.
-  See `refs/claims.md` for the supported forms.
 - **A URL claim must say what the source says.** `ws.wickedagile.com` documented as a
   static product site is a "Product site", never a "live instance". Quote the source
   line before you characterise a link.
@@ -207,5 +200,5 @@ and say which steps were manual.
   `wicked-garden run scripts/draft/keep_check.py check --map <map.json> <out.html>` and fix the
   document until it prints that every edit is kept. The host runs the same check before anything
   lands, against its own copy; a broken edit lands nothing.
-- Never add `data-wid` attributes yourself; `data-source`, `data-calculation` and `data-illustrative` are
+- Never add `data-wid` attributes yourself; `data-source` and `data-illustrative` are
   fine — the service instruments its own anchors around them.

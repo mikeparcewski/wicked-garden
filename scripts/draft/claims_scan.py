@@ -58,8 +58,7 @@ THE CITATION RULE (#1184) — what text a ``data-source="path:N"`` is verified a
   figure IS the claim, so ``80%`` on the line never verifies ``99%``). Tokens are ``\\W+``
   split, so unicode variants like ``≥`` and ``>=`` produce the same tokens. A verified range is
   a weaker assertion than a verified line, and the summary says how many there were
-  (``cited_ranges``). For an explicit ``data-calculation="count"`` the cited span must supply
-  the figures or a complete supported count sentence. The scan also checks the arithmetic.
+  (``cited_ranges``).
 
 CLI:
     claims_scan.py <file.html> [--repo <dir> …] [--json]
@@ -68,7 +67,6 @@ CLI:
 from __future__ import annotations
 
 import argparse
-import ast
 import json
 import os
 import re
@@ -393,148 +391,8 @@ def _whole_file(source: str, repos: list[str], cache: dict[str, str | None]) -> 
     return cache[source]
 
 
-_COUNT_WORDS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen "
-                "fourteen fifteen sixteen seventeen eighteen nineteen").split()
-_THOUSANDS = r"[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}"
-_QUANTITY = re.compile(
-    rf"\s*(?:{_UNIT_PATTERN}|per\s+cent|dozen|hundred|trillion|dollars?|euros?|pounds?|cents?|"
-    r"kg|km|m|mm|cm|g|oz|lb|litres?|liters?|grams?|miles?|meters?|metres?|months?|years?|quarters?|"
-    r"decades?|a\.?m\.?|p\.?m\.?|usd|eur|gbp|dozens|hundreds|thousands|millions|billions|trillions|"
-    r"half|halves|thirds?|fourths?|fifths?)(?!\w)", re.I)
-_COUNT_EQUATION = re.compile(
-    r"(?P<label>[^\d:=+*/%$£€]{1,150}):\s*(?P<expr>[0-9+*×() −\-]{3,96})=\s*"
-    r"(?P<answer>0|[1-9][0-9]{0,8})(?P<noun> [A-Za-z]{2,32})?[.!]?")
-
-
-_GROUPED_COUNT = re.compile(r"(?<![\w.,])" + _THOUSANDS + r"(?!\w|[.,]\d)")
-_COUNT_NUMBER = rf"(?:{_THOUSANDS}|0|[1-9][0-9]{{0,8}}|{'|'.join(_COUNT_WORDS)})"
-_COUNT_STATE = r"(?: (?:available|booked|reserved|taken|filled|left|free|remaining|sold|removed|added))?"
-_COUNT_SENTENCE = re.compile(
-    r"(?:(?:the|a|an|our) (?P<subject>[a-z]+(?: [a-z]+){0,3}) (?:has|have|holds|contains) |"
-    r"(?:we|they) have |there are )?"
-    rf"(?P<a>{_COUNT_NUMBER}) (?P<first>[a-z]{{2,32}})(?P<before>{_COUNT_STATE})"
-    rf"(?: and |, |, and )(?P<b>{_COUNT_NUMBER}) (?P<second>[a-z]{{2,32}})(?P<after>{_COUNT_STATE})\.",
-    re.I | re.ASCII)
-_COUNT_PEOPLE = frozenset(
-    "people visitors guests attendees participants signups registrations reservations bookings".split())
-
-
-def _count_pair(cited: str, expr: str, claim: re.Match) -> bool:
-    """For an unstated result, require one whole sentence with exactly two named counts.
-    Join soft wraps before matching. Never mine a clause, a table cell or a list of IDs."""
-    equation = re.fullmatch(r"([0-9]+) *([-+]) *([0-9]+)", expr)
-    if not equation or re.search(r"\n\s*\n", cited):
-        return False
-    sentence = _COUNT_SENTENCE.fullmatch(" ".join(cited.split()))
-    if not sentence:
-        return False
-    subject = (sentence["subject"] or "").lower().split()
-    if any(w in _COUNT_WORDS or w in {
-        "no", "not", "never", "without", "except", "either", "neither", "only",
-        "if", "may", "might", "could", "would", "should", "unless", "or",
-    } for w in subject):
-        return False
-
-    def number(token: str) -> int:
-        value = token.lower().replace(",", "")
-        return int(value) if value.isdigit() else _COUNT_WORDS.index(value)
-
-    a, b = sentence["a"], sentence["b"]
-    if any(re.fullmatch(r"(?:19|20)[0-9]{2}", token) for token in (a, b)):
-        return False  # write a four-digit count like 2,019 to distinguish it from a year
-    x, op, y = equation.groups()
-    if (int(x), int(y)) != (number(a), number(b)):
-        return False
-    first, second = sentence["first"].lower(), sentence["second"].lower()
-    if _QUANTITY.fullmatch(first) or _QUANTITY.fullmatch(second):
-        return False
-    names = set(re.findall(r"[a-z]{2,}", (claim["noun"] or claim["label"]).lower())) - STOPWORDS
-    if claim["answer"] == "1" and claim["noun"]:
-        names.add(_count_plural(claim["noun"].strip().lower()))
-    if int(x) == 1:
-        first = _count_plural(first)
-    if int(y) == 1:
-        second = _count_plural(second)
-    if first not in names:
-        return False
-    if op == "-" and first in {"places", "seats"} and second in _COUNT_PEOPLE:
-        return True
-    return first == second and (op == "-" or sentence["before"].lower() == sentence["after"].lower())
-
-
-def _count_plural(noun: str) -> str:
-    if noun == "person":
-        return "people"
-    if re.search(r"[^aeiou]y$", noun):
-        return noun[:-1] + "ies"
-    return noun + ("es" if noun.endswith(("s", "x", "z", "ch", "sh")) else "s")
-
-
-def _ungroup_counts(text: str) -> str:
-    """Allow complete groups of thousands, never fragments of a decimal or a malformed group."""
-    return _GROUPED_COUNT.sub(lambda m: m[0].replace(",", ""), text)
-
-
-def _hidden_count_nodes(doc: Document) -> set[int]:
-    """Use the draft contrast check's cascade for marked counts, including inline styles."""
-    from draft.contrast_check import Computed, cascade
-
-    if not doc.styles and not any(el.attrs.get("style") for el in doc.elements()):
-        return set()
-    return {key for mode in ("screen", "print")
-            for key, style in cascade(doc, mode).items()
-            if isinstance(style, Computed) and (style.hidden or style.opacity == 0
-                                                or style.color[3] == 0 or style.scale == 0)}
-
-
-def _check_count(text: str, cited: str) -> str:
-    """Check the one visible equation, never an expression from an attribute. The grammar
-    admits only nonnegative whole counts, parentheses, addition, subtraction and multiplication.
-    An answer in the source cannot excuse incorrect arithmetic."""
-    match = _COUNT_EQUATION.fullmatch(_ungroup_counts(text))
-    if not match or _QUANTITY.match(match["noun"] or ""):
-        return "show one count as a label, colon and whole-number equation, e.g. Books: 4 + 2 = 6"
-    expr = match["expr"].strip().replace("×", "*").replace("−", "-")
-
-    def compute(node: ast.AST) -> int:
-        if isinstance(node, ast.Constant) and type(node.value) is int:
-            return node.value
-        if not isinstance(node, ast.BinOp) or type(node.op) not in (ast.Add, ast.Sub, ast.Mult):
-            raise ValueError("use only addition, subtraction and multiplication of whole counts")
-        a, b = compute(node.left), compute(node.right)
-        result = a + b if isinstance(node.op, ast.Add) else a - b if isinstance(node.op, ast.Sub) else a * b
-        if not 0 <= result < 1_000_000_000:
-            raise ValueError("the calculation exceeds the supported range of whole counts")
-        return result
-
-    if re.search(r"(?<![0-9])0[0-9]|[0-9]{10}", expr):
-        return "use whole counts of at most nine digits without leading zeros"
-    try:
-        tree = ast.parse(expr, mode="eval").body
-        if not isinstance(tree, ast.BinOp):
-            return "the visible count must show its calculation"
-        answer = compute(tree)
-    except SyntaxError:
-        return "the visible equation is malformed"
-    except ValueError as exc:
-        return str(exc)
-    if answer != int(match["answer"]):
-        return f"the visible calculation yields {answer}, not {match['answer']}"
-
-    # Preserve ordinary figure matching when all the values are already cited.
-    # Check the raw digits too: structure filtering can omit numbers from a label.
-    values = {value for _, (value, _) in _figures(cited)}
-    required = set(re.findall(r"[0-9]+", expr)) | {match["answer"]}
-    if required <= values and not _missing_figures(_claim_figures(text), cited):
-        return ""
-    if _count_pair(cited, expr, match):
-        return ""
-    return ("cite a line that states the result and all inputs, or for a single addition or "
-            "subtraction cite one complete sentence naming both counts")
-
-
 def _check_cite_off(source: str, claim_text: str, repos: list[str],
-                    figure_text: str | None = None, count: bool = False) -> str | None | object:
+                    figure_text: str | None = None) -> str | None | object:
     """Check whether source's cited lines carry claim_text — the text of the element that carries
     the citation (THE RULE, see the module docstring). ``figure_text`` is the part of it whose
     figures the citation asserts (``_figure_text``: rendered inline text, no nested block, no
@@ -544,8 +402,7 @@ def _check_cite_off(source: str, claim_text: str, repos: list[str],
       None            — path-only citation (no :N suffix); caller skips it.
       ""              — verified clean: a content word is shared, no same-width span elsewhere
                         in the file matches the claim better, and every figure the claim states
-                        is on the cited span (#1551), or for a marked count, its
-                        figures are cited or the two inputs match one whole sentence, and the arithmetic holds.
+                        is on the cited span (#1551).
       _UNVERIFIABLE   — file unreadable, empty token set, or not found; caller treats as cite-off.
       non-empty str   — cite-off detail message; caller reports a finding.
     """
@@ -570,11 +427,6 @@ def _check_cite_off(source: str, claim_text: str, repos: list[str],
                 f"verifies nothing without a content word in common{hint}")
     if best_score > len(overlap):
         return f"data-source {source} does not carry this text{hint}"
-    if count:
-        if not any(word.isalpha() for word in overlap):
-            return f"data-source {source}: use a descriptive label from the cited lines"
-        error = _check_count(figure_text if figure_text is not None else claim_text, cited)
-        return f"data-source {source}: {error}" if error else ""
     figures = _claim_figures(claim_text if figure_text is None else figure_text)
     missing = _missing_figures(figures, cited)
     if missing:                         # the words match, the figure does not (#1551)
@@ -779,7 +631,6 @@ def scan_document(html: str, repos: list[str] | None = None) -> tuple[list[Findi
     checked_cite_off: set[tuple] = set()
     checked_blocks: set[int] = set()    # blocks whose inherited citations were checked (#1551)
     whole_files: dict[str, str | None] = {}
-    hidden_counts: set[int] | None = None
     for el in _claim_blocks(doc):
         stats["blocks"] += 1
         own = el.direct_text()
@@ -802,20 +653,8 @@ def scan_document(html: str, repos: list[str] | None = None) -> tuple[list[Findi
         # verified against ITS OWN text (THE RULE, #1184; the block carrier covers #1181-A)
         if repos:
             for carrier in _citation_carriers(el, block):
-                direct = _direct_sources_on(carrier)
-                if not direct and "data-calculation" not in carrier.attrs:
-                    continue
-                count = carrier.attrs.get("data-calculation") == "count"
-                shown = _figure_text(carrier)
-                carrier_text = shown if count else carrier.all_text()
-                if count and (len(direct) != 1 or not _LINE_SPEC_RE.fullmatch(direct[0])):
-                    key = ("", id(carrier))
-                    if key not in checked_cite_off:
-                        checked_cite_off.add(key)
-                        stats["cite_off"] += 1
-                        add("cite-off", carrier, carrier_text, "a calculated count needs one direct line or range citation")
-                    continue
-                for s in direct:
+                carrier_text = carrier.all_text()
+                for s in _direct_sources_on(carrier):
                     m = _LINE_SPEC_RE.match(s)
                     if not (m and _path_exists_in_repos(m.group(1), repos)):
                         continue
@@ -823,12 +662,7 @@ def scan_document(html: str, repos: list[str] | None = None) -> tuple[list[Findi
                     if cite_key in checked_cite_off:
                         continue
                     checked_cite_off.add(cite_key)
-                    if count and hidden_counts is None:
-                        hidden_counts = _hidden_count_nodes(doc)
-                    if count and hidden_counts and any(id(n) in hidden_counts and n.direct_text() for n in carrier.walk()):
-                        detail = f"data-source {s}: keep the entire calculation visible on screen and in print"
-                    else:
-                        detail = _check_cite_off(s, carrier_text, repos, shown, count)
+                    detail = _check_cite_off(s, carrier_text, repos, _figure_text(carrier))
                     if detail is None:
                         pass                        # path-only: not a line citation, count nothing
                     elif detail is _UNVERIFIABLE:

@@ -60,45 +60,6 @@ Give the reader a visible **Sources** strip. Only list paths suitable for public
 For private conversation records use a descriptive label such as “Host instructions” and
 keep the filename in `data-source` only.
 
-## Calculated counts
-
-Put one visible calculation in its own paragraph and cite the lines that supply the figures.
-For example, if line 4 reads “The workshop has 12 places and 9 signups.”, write
-
-~~~
-<p data-source="workshop.md:4" data-calculation="count">Places left: 12 − 9 = 3 places</p>
-~~~
-
-Pass the source folder with `--repo`. Without a readable repo the standalone scan cannot
-verify this calculation. With a repo it checks the citation and recomputes the equation
-readers see. Keep the full equation visible on screen and in print.
-
-- **If the record states all the figures, including the answer**, the ordinary figure check
-  applies and the arithmetic must also be correct. The record may include an equation such
-  as “Books left: (3 − 1) × 8 = 16 books”. A number can appear in an unrelated detail or
-  be used twice in a calculation. The figure check alone cannot establish which number
-  counts what. Check the units, each use of a figure and the choice of operation yourself.
-- **To derive an answer absent from the record**, cite exactly one complete sentence like
-  the workshop example, ending in a period. Use two named counts in order, joined by
-  “and”, a comma or “, and”. Soft line wraps are fine. For example, “Eight books and
-  four books.” supplies the inputs to “Books: 8 + 4 = 12 books”. The record may use
-  digits or English numbers from zero through nineteen. Use the same count noun, or
-  subtract signups, registrations or people from places or seats. Name the thing counted
-  in the answer or label. Use one addition or subtraction. This narrow form allows
-  simple statements such as “We have …” or “The workshop has …”. It cannot infer inputs
-  from arbitrary prose, identifiers, lists or separate sentences.
-- **If the form is unsupported**, cite a record that states all the figures, or give the
-  result as an ordinary claim citing a line that states it. A summary needs its own
-  direct citation for the answer and must agree with the calculation.
-
-Use a short label, a colon, a calculation in digits, an equals sign and the answer,
-optionally followed by one count noun. Use multiplication, parentheses or multiple
-operations only when all figures including the answer are cited.
-All values including intermediate results must be whole numbers from zero to 999,999,999
-without leading zeros. Commas may group thousands. Write counts from 1,900 to 2,099
-with commas in the input sentence to distinguish them from years. For rates, money,
-measurements and rounding, cite the actual figure directly.
-
 ## URLs and domains
 
 - Every `https://…` and every bare domain (`ws.wickedagile.com`) is a claim. With `--repo`,
