@@ -15,7 +15,7 @@ is history, not the contract.
 
 | | |
 |---|---|
-| Bundle version (`VERSION`) | `1.4.0` — mirrors the owner's `schemas/VERSION` (re-vendored 2026-11-25 from wicked-core#1922, J6 C2: domain-model 1.2.0, the J6 v3 model of checked statements, rule groups, follow-ups and targets; 1.3.2 was the optional boolean `metadata.product_only`, wicked-core#1697; 1.3.1 the business domains; 1.3.0 the real-requirements `metadata.coverage`, #1233) |
+| Bundle version (`VERSION`) | `1.4.1` from wicked-core `24d23f93bae8` on 2026-12-21. This adds optional `metadata.statements` for statements outside a requirement (wicked-core#2007, garden#1545). |
 | Schema contract version (`$id` / `metadata.schema_version`) | `1.2.0` (accepts `1.0.0`, `1.1.0` and `1.2.0`) |
 | Schema `$id` | `https://wickedagile.com/schemas/domain-model/1.2.0` |
 | Canonical source | `wicked-core/crates/wicked-governance/schemas/domain-model.schema.json` |

@@ -227,6 +227,17 @@ def _looks_like_reference(value: str) -> bool:
 
 def _extra_invariants(doc: dict[str, Any]) -> list[str]:
     errors: list[str] = []
+    # A statement no requirement holds carries the same provenance as a business rule.
+    meta = doc.get("metadata")
+    unassigned = meta.get("statements") if isinstance(meta, dict) else None
+    for i, item in enumerate(unassigned if isinstance(unassigned, list) else []):
+        prov = item.get("provenance") if isinstance(item, dict) else None
+        ref = prov.get("ref") if isinstance(prov, dict) else None
+        if ref is not None and not _looks_like_reference(ref):
+            errors.append(
+                f"metadata/statements/{i}: provenance.ref is not a valid "
+                f"reference (looks like an embedded copy)"
+            )
     domains = doc.get("domains")
     if not isinstance(domains, dict):
         return errors  # schema layer already reported the shape problem

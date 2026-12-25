@@ -241,6 +241,19 @@ def test_the_core_built_1_2_0_model_conforms():
     assert statuses == ["Checked", "open", "open", "open"]
 
 
+def test_unassigned_statements_are_validated_even_outside_a_rule_group():
+    doc = core_v3()
+    statement = _rules(doc)[0].copy()
+    doc["metadata"]["statements"] = [statement]
+    assert validate_document(doc) == []
+    for key in ("statement_key", "status"):
+        doc["metadata"]["statements"] = [{k: v for k, v in statement.items() if k != key}]
+        assert any(key in e and "statements" in e for e in validate_document(doc))
+    copied = {**statement, "provenance": {**statement["provenance"], "ref": "def f():\n    return 1"}}
+    doc["metadata"]["statements"] = [copied]
+    assert any("statements/0" in e and "provenance.ref" in e for e in validate_document(doc))
+
+
 def test_a_1_2_0_statement_must_carry_its_key_and_status():
     doc = core_v3()
     rule = _rules(doc)[0]
