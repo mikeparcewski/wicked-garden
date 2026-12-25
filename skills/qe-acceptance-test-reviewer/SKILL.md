@@ -128,6 +128,11 @@ output tails, and every case file's full text, each in its own fence. Judge it t
   asserts. A case is **defective** when it sends no request to `ACCEPT_URL`, asserts nothing about
   a response, asserts something the scenario does not claim, or depends on the stub in a way that
   makes the assertion true whatever the server does. A defective case is never a PASS.
+- A criterion under the scenario's `## Added from the run's acceptance list` heading was put there by
+  the executor. Report each one by name, and compare it with the run's acceptance list when your
+  input holds that list. A criterion the list does not hold is no claim of the scenario: a case that
+  rests on it is defective. Say so when you have no list to compare with. An added criterion never
+  counts towards a PASS, compared or not: a PASS rests on the scenario's other criteria alone.
 - A case marked `pass` passed its own assertions, and the engine checked that at least one test ran
   and none was skipped. Whether those assertions are enough is your judgment.
 - A case marked `fail` or `timed_out` is a FAIL of the work, unless that case is itself defective.

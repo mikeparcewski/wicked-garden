@@ -148,6 +148,11 @@ FAIL. The reviewer judges the record this way:
   asserts. A case is **defective** when it sends no request to `ACCEPT_URL`, asserts nothing about
   a response, asserts something the scenario does not claim, or depends on the stub in a way that
   makes the assertion true whatever the server does. A defective case is never a PASS.
+- A criterion under the scenario's `## Added from the run's acceptance list` heading was put there by
+  the executor. Report each one by name, and compare it with the run's acceptance list when your
+  input holds that list. A criterion the list does not hold is no claim of the scenario: a case that
+  rests on it is defective. Say so when you have no list to compare with. An added criterion never
+  counts towards a PASS, compared or not: a PASS rests on the scenario's other criteria alone.
 - A case marked `pass` passed its own assertions, and the engine checked that at least one test ran
   and none was skipped. Whether those assertions are enough is your judgment.
 - A case marked `fail` or `timed_out` is a FAIL of the work, unless that case is itself defective.
@@ -501,11 +506,12 @@ In an engine-started review, get `{QE_PACKAGE_JSON}` with
 `wicked-garden path package.json` from your current directory.
 
 ```javascript
-// 0. Read the package file first: when it cannot be read this stops here, before a verdict
-//    exists that no manifest could be built for.
+// 0. An engine review reads its package file first: a bad one stops here, before a verdict exists
+//    that no manifest could be built for. Any other repository may have no package.json: its verdict
+//    is recorded all the same, and only the manifest (step 3) needs the file.
 import { readFileSync } from 'node:fs';
-const packageJson = engineReview ? String.raw`{QE_PACKAGE_JSON}` : 'package.json';
-const pkgVersion = JSON.parse(readFileSync(packageJson, 'utf8')).version;
+const versionIn = (file) => JSON.parse(readFileSync(file, 'utf8')).version;
+const engineVersion = engineReview ? versionIn(String.raw`{QE_PACKAGE_JSON}`) : null;
 
 // 1. Finalize run (triggers wicked.test.run.completed emit)
 //
@@ -578,6 +584,7 @@ const verdictRecord = store.create('verdicts', {
 
 // 3. Materialize the public manifest at the contract path
 const { buildManifest, emitBusEvent } = ledger;   // the same resolved wicked-ledger as step 0
+const pkgVersion = engineReview ? engineVersion : versionIn('package.json');
 const runAfter = store.get('runs', run.id);
 const { manifest } = buildManifest({
   runRecord:      runAfter,

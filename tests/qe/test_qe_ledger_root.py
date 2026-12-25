@@ -89,8 +89,8 @@ def test_accept_keeps_evidence_under_the_ledger_root() -> None:
     assert "${WICKED_DIR}/evidence" not in text, "a cwd-relative evidence dir targets the worktree"
 
 
-def _engine_review(tmp_path: Path, package_json: Path) -> tuple[subprocess.CompletedProcess, Path, Path]:
-    """Run accept.md's own step 0 and step 6 as an engine review; answers (result, ledger, evidence)."""
+def _engine_review(tmp_path: Path, package_json: Path, engine: bool = True) -> tuple[subprocess.CompletedProcess, Path, Path]:
+    """Run accept.md's own step 0 and step 6, as an engine review or not; answers (result, ledger, evidence)."""
     pkg = tmp_path / "ledger package"
     pkg.mkdir()
     (pkg / "package.json").write_text(json.dumps({"main": "index.mjs"}))
@@ -105,7 +105,10 @@ export const createDomainStore = ({ root }) => ({
         return row;
     },
 });
-export const resolveLedgerRoot = () => { throw new Error('review must use the pinned root'); };
+export const resolveLedgerRoot = () => {
+    if (process.env.WICKED_QE_REVIEW_SESSION) throw new Error('review must use the pinned root');
+    return process.env.WICKED_QE_LEDGER_DIR;
+};
 export function buildManifest({ evidenceDir, scenarioRecord, qeVersion }) {
     writeFileSync(join(evidenceDir, 'manifest.json'), JSON.stringify({ scenarioRecord, qeVersion }));
     return { manifest: { artifacts: [] } };
@@ -135,7 +138,7 @@ const reviewerResponse = {{}};
         [shutil.which("node"), "--input-type=module", "-e", setup + resume + record],
         cwd=seat,
         env={
-            "WICKED_QE_REVIEW_SESSION": "fixture-review",
+            **({"WICKED_QE_REVIEW_SESSION": "fixture-review"} if engine else {}),
             "WICKED_RUN_ID": "fixture-run",
             "WICKED_LEDGER_PKG_DIR": str(pkg),
             "WICKED_QE_LEDGER_DIR": str(run_ledger),
@@ -157,6 +160,15 @@ def test_a_bad_package_file_stops_before_any_verdict(tmp_path: Path, package: st
     result, run_ledger, evidence = _engine_review(tmp_path, path)
     assert result.returncode != 0
     assert not (run_ledger / "verdicts.json").exists() and not (evidence / "manifest.json").exists()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not on PATH")
+def test_a_repository_without_package_json_still_gets_its_verdict(tmp_path: Path) -> None:
+    """Outside an engine review the target repository may be no Node package: verdict, no manifest."""
+    result, run_ledger, evidence = _engine_review(tmp_path, tmp_path / "unused", engine=False)
+    assert "package.json" in result.stderr
+    assert json.loads((run_ledger / "verdicts.json").read_text())["verdict"] == "PASS"
+    assert not (evidence / "manifest.json").exists()
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not on PATH")
