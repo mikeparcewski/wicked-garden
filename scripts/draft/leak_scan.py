@@ -56,7 +56,7 @@ _PERSON_RECORD = r"person-(?:request-[0-9a-f]{24}|[\w.-]{1,128}-to-" + _UUID + r
 _STATE_PATH = re.compile(
     r"(?:\.wicked-crew\b|\.wicked-qe\b|wicked-interactive" + _SEP + r"docs\b|interactive-(?:drafts|chats|edits|reviews)\b"
     r"|\battempt-[0-9a-f]{8}-[0-9a-f-]{8,}|\b(?:sources|records)" + _SEP + r"(?:(?:brief|conversation|message|run|doc|attachment|page|MANIFEST)-|"
-    + _PERSON_RECORD + r"\b)"
+    + _PERSON_RECORD + r"(?![a-z]))"
     r"|\brefine-[0-9a-f]{8}-[0-9a-f-]{8,}"
     # a home directory (macOS, Linux, Windows) or a temp folder of the host
     r"|/(?:Users|home)/[^/\s\"'<>]+/|[A-Za-z]:\\Users\\|/private/(?:tmp|var/folders)/|/tmp/crew-)",
@@ -65,7 +65,7 @@ _STATE_PATH = re.compile(
 # Bare owner-record filenames are valid line citations. They should never be printed
 # on a handout, in speaker notes or in accessible labels.
 _CHAT_RECORD = re.compile(
-    r"\b(?:" + _PERSON_RECORD + r"|conversation-[\w.-]{1,128}-to-" + _UUID + r"\.md)\b",
+    r"\b(?:" + _PERSON_RECORD + r"|conversation-[\w.-]{1,128}-to-" + _UUID + r"\.md)(?![a-z])",  # a footnote number can follow without a space
     re.IGNORECASE,
 )
 _CITATION_ATTRS = {"attr:data-source", "attr:data-sources", "attr:data-src-path", "attr:data-cite"}
@@ -477,11 +477,14 @@ def scan(html: str, run_ids: list[str] | None = None) -> dict:
             continue
         # HTML renders a run of whitespace (a line break in the source) as one space; so is it read, on every surface.
         text = re.sub(r"\s+", " ", raw)
-        for m in _STATE_PATH.finditer(text):
+        paths = list(_STATE_PATH.finditer(text))
+        for m in paths:
             hit("state-path", where, locator, text, m)
         if where not in _CITATION_ATTRS:
             for m in _CHAT_RECORD.finditer(text):
-                hit("state-path", where, locator, text, m)
+                # Named with its folder it is reported once, above.
+                if not any(p.start() < m.end() and m.start() < p.end() for p in paths):
+                    hit("state-path", where, locator, text, m)
         for rx in id_res:
             m = rx.search(text)
             if m is not None:

@@ -293,3 +293,12 @@ def test_an_artifact_nouns_self_check_is_the_drafting_check():
     for noun in ("deck", "document", "doc", "page", "slide", "report", "artifact"):
         assert "process-word" in kinds(f"<p>The {noun} self-check: PASS means it is ready.</p>")
     assert "process-word" not in kinds("<p>The device self-check: PASS means the motor may start.</p>")
+
+
+def test_a_record_name_is_caught_before_a_footnote_and_reported_once():
+    request = "person-request-" + "0123456789abcdef01234567" + ".md"
+    assert kinds(f"<p>Seats available, {request}<sup>1</sup></p>") == {"state-path"}
+    saved = f"conversation-room-3-to-{RUN}.md"
+    for name in (saved, f"records/{saved}", f"records/{request}"):
+        found = [f for f in ls.scan(f"<p>Seats available ({name})</p>")["findings"] if f["kind"] == "state-path"]
+        assert len(found) == 1, (name, found)
