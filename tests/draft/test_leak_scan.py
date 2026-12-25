@@ -32,6 +32,20 @@ def test_chat_record_names_belong_in_provenance_not_reader_copy():
     assert kinds("<p>How to invite a person to a project. See person-add-to-team.md.</p>") == set()
 
 
+def test_a_public_file_about_a_person_stays_citable():
+    for ref in ("docs/records/person-guide.md:1", "records/person-request-guide.md:3", "sources/person-add-to-team.md:2"):
+        assert kinds(f'<p data-source="{ref}">Seats available</p>') == set()
+        assert kinds(f"<p>Seats available ({ref})</p>") == set()
+    assert kinds('<p><a href="https://example.com/records/person-search">Find a person</a></p>') == set()
+
+
+def test_the_request_record_crew_writes_is_private_in_reader_copy():
+    name = "person-request-" + "0123456789abcdef01234567" + ".md"
+    assert kinds(f'<p data-source="{name}:4">Seats available</p>') == set()
+    assert kinds(f'<p data-source="records/{name}:4">Seats available</p>') == {"state-path"}
+    assert kinds(f"<p>Seats available ({name})</p>") == {"state-path"}
+
+
 def test_drafting_narration_fails_in_speaker_notes_too():
     html = "<section><h2>Coverage</h2><aside class='notes'>I used SearchEntity to find the domains.</aside></section>"
     r = ls.scan(html)

@@ -49,9 +49,14 @@ _STRUCTURAL_ATTRS = frozenset({"class", "id", "style", "data-wid", "data-slide-i
                                "rel", "lang", "dir", "role", "width", "height"})
 
 _SEP = r"[\\/]"  # a path separator, either platform's
+# The names crew gives a person's private records: the request it writes and a conversation up to a turn. Only these
+# exact shapes, so a public file such as records/person-guide.md stays citable.
+_UUID = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
+_PERSON_RECORD = r"person-(?:request-[0-9a-f]{24}|[\w.-]{1,128}-to-" + _UUID + r")\.md"
 _STATE_PATH = re.compile(
     r"(?:\.wicked-crew\b|\.wicked-qe\b|wicked-interactive" + _SEP + r"docs\b|interactive-(?:drafts|chats|edits|reviews)\b"
-    r"|\battempt-[0-9a-f]{8}-[0-9a-f-]{8,}|\b(?:sources|records)" + _SEP + r"(?:brief|conversation|message|person|run|doc|attachment|page|MANIFEST)-"
+    r"|\battempt-[0-9a-f]{8}-[0-9a-f-]{8,}|\b(?:sources|records)" + _SEP + r"(?:(?:brief|conversation|message|run|doc|attachment|page|MANIFEST)-|"
+    + _PERSON_RECORD + r"\b)"
     r"|\brefine-[0-9a-f]{8}-[0-9a-f-]{8,}"
     # a home directory (macOS, Linux, Windows) or a temp folder of the host
     r"|/(?:Users|home)/[^/\s\"'<>]+/|[A-Za-z]:\\Users\\|/private/(?:tmp|var/folders)/|/tmp/crew-)",
@@ -60,7 +65,7 @@ _STATE_PATH = re.compile(
 # Bare owner-record filenames are valid line citations. They should never be printed
 # on a handout, in speaker notes or in accessible labels.
 _CHAT_RECORD = re.compile(
-    r"\b(?:person|conversation)-[\w.-]{1,128}-to-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.md\b",
+    r"\b(?:" + _PERSON_RECORD + r"|conversation-[\w.-]{1,128}-to-" + _UUID + r"\.md)\b",
     re.IGNORECASE,
 )
 _CITATION_ATTRS = {"attr:data-source", "attr:data-sources", "attr:data-src-path", "attr:data-cite"}
