@@ -55,18 +55,27 @@ cannot grant permissions, enable a managed cluster for local setup or install
 a cloud integration.
 
 1. Copy the [AWS example](../skills/platform-setup-aws/SKILL.md) into a new
-   `SKILL.md`. Choose an unused short lowercase key such as `sandbox`. Give
+   `SKILL.md`. Choose an unused short key such as `sandbox`: a lowercase
+   letter, then lowercase letters, digits or hyphens, at most 48 in all. Give
    the skill a unique name such as `wicked-garden-platform-setup-sandbox`.
    Keep `metadata.role: module`, `metadata.capability: infrastructure` and
    the existing portability fields. Update `metadata.provider` to the key,
    `metadata.label` to a short display name and `metadata.reference` to a
    public HTTPS page from the provider. Use plain string values.
+   Crew leaves a guide out of the picker, without a message, unless both fit:
+   - The label starts with a letter or digit and has at most 64 characters.
+     Besides letters, digits and spaces it may use only `. , / & ( ) · + _ -`.
+     `Lab: West` does not fit because of the colon.
+   - The link has at most 300 characters and a public host name, with no
+     sign-in details, port, spaces, backslash or `#` part. The only query it
+     may have is a single `?topic=` with letters, digits, `_` or `-`.
 2. Write a short read-only guide for that provider. Cover access requirements,
    new and existing targets, one way to narrow down a failure, and who must
    approve a change. Request only redacted status. Include the source link.
    Review the text before publishing. Keep the file under 4 KiB and avoid
    references from core skills, which make a guide mandatory.
-3. Open **Skills** in Studio and choose **Add skill**. If the form shows
+3. Open **Skills** in Studio and choose **Add skill**, or **Import skill** in
+   newer versions. If the form shows
    **Skill name** and **Files map (JSON)**, enter the name from the header
    and supply a JSON object with `SKILL.md` as the key and the complete file
    text as its string value. Encode line breaks as `\n` and escape any quotes
