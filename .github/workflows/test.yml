@@ -63,6 +63,14 @@ jobs:
         # exercised and the build is meaningless.
         run: npm i -g wicked-vault
 
+      - name: TEST ONLY - demo recorder tests with ffmpeg, none skipped
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          python -m pytest tests/demo/test_labs_video.py -v -rs | tee demo.log
+          test "${PIPESTATUS[0]}" = 0
+          grep -E "test_stitch_does_not_reuse_the_previous_guard_after_an_interrupted_retake PASSED" demo.log
+          ! grep -E " SKIPPED" demo.log
+
       - name: Run v11 test suite (incl. tests/e2e/ — real-surface gate + resilience)
         # WICKED_REQUIRE_E2E=1 turns a SKIP of the trust-spine ProveEndToEnd
         # tests into a hard FAILURE — so CI can never again be green without
