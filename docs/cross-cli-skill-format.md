@@ -48,9 +48,9 @@ authors: a `{vendor}-{domain}-{role}`-named skill with no `metadata.role: worker
 
 ## Add a provider to infrastructure planning
 
-A provider guide is a top-level **module**. Claude can address the directory
-directly and other clients can select the same skill by name. The workflow
-looks up published guidance by capability and provider. Publishing a guide
+A provider guide is a top-level **module**. You can read its `SKILL.md`
+directly. When Studio and Crew support infrastructure guides, the workflow
+selects a published guide by capability and provider. Publishing a guide
 cannot grant permissions, enable a managed cluster for local setup or install
 a cloud integration.
 
@@ -66,20 +66,22 @@ a cloud integration.
    approve a change. Request only redacted status. Include the source link.
    Review the text before publishing. Keep the file under 4 KiB and avoid
    references from core skills, which make a guide mandatory.
-3. In Studio, open **Behaviors → Skills → Add a skill**. Choose or paste
-   `SKILL.md`. Studio reads the name from the header. You can also choose
-   **Start with a setup guide** and edit the example directly. Only use
-   the JSON files map when you need to include additional files. Review the
-   text and its source before you save.
-4. Resolve any findings and choose **Publish**. Open **Governance → Seats →
-   Runtime** to find the guide or type `/infra ` in a conversation and choose
-   its label. You can also type `/infra @sandbox What should I verify first?`.
-   Check that the proposed next step matches the guide. The choice applies to
-   this message. An ordinary follow-up stays in the same conversation.
-5. To withdraw the guide, disable the skill and publish again. Refresh the
-   Runtime tab or reopen the guide picker. If two published modules claim
-   the same provider key, neither can be selected until the conflict is
-   resolved and a new version is published.
+3. Open **Skills** in Studio and choose **Add skill**. If the form shows
+   **Skill name** and **Files map (JSON)**, enter the name from the header
+   and supply a JSON object with `SKILL.md` as the key and the complete file
+   text as its string value. Encode line breaks as `\n` and escape any quotes
+   in the text. If your build offers file import, you can instead choose or
+   paste `SKILL.md` or select **Start with a setup guide**. Review the text
+   and its source before saving.
+4. Resolve any findings and choose **Publish**. If Studio and Crew offer
+   infrastructure guides, open **Governance → Seats → Runtime** or type
+   `/infra ` in a conversation to choose the guide. You can also type
+   `/infra @sandbox What should I verify first?`. Check that the proposed
+   next step matches the guide. The choice applies to this message. If
+   these controls are missing, read the guide directly for planning.
+5. To withdraw the guide, disable the skill and publish again. If you have
+   the Runtime tab or guide picker, refresh it. The picker excludes duplicate
+   provider keys until the conflict is resolved and a new version is published.
 
 When shipping a built-in guide with Garden, put it in
 `skills/platform-setup-<key>/SKILL.md`, regenerate the derived inventory
