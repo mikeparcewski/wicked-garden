@@ -1,0 +1,126 @@
+/* Wicked Labs, 1920 × 1080. Keep the app and all recorder coordinates in their native geometry. */
+@font-face {
+  font-family: "Wicked Sans"; font-style: normal; font-weight: 400 499;
+  src: url(WickedSansA-Regular.woff2) format("woff2");
+}
+@font-face {
+  font-family: "Wicked Sans"; font-style: normal; font-weight: 500 900;
+  src: url(WickedSansA-SemiBold.woff2) format("woff2");
+}
+body {
+  --labs-art: url(labs-bg.svg);
+  --labs-mark: url(favicon.svg);
+  background: var(--bg);
+  font-variant-numeric: tabular-nums;
+  font-synthesis: none;
+}
+#win { border: 0; border-radius: 12px; box-shadow: 0 0 0 1px var(--line), 0 5px 18px #0004; }
+/* Give a transparent document its ordinary browser canvas. App-defined backgrounds still paint over it. */
+#app { background: Canvas; }
+#url { flex-basis: 660px; min-width: 0; padding: 0 16px; font-size: 14px; }
+#url b { min-width: 0; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dots i { width: 9px; height: 9px; }
+.dots i:first-child { background: var(--brand); }
+#speed { background: var(--brand); max-width: 400px; border-radius: 6px; }
+#speed .lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#speed .x, #speed svg, #speed .t { flex: none; }
+#speed .t { color: #37310a; }
+
+/* A mark cut out of the original Labs favicon. The same lockup frames every chapter. */
+.lk::before {
+  content: ""; display: block; flex: none; width: 1.42em; height: 1.42em;
+  background: var(--brand); mask: var(--labs-mark) center / contain no-repeat;
+}
+#brand .lk, #card .lk { gap: .42em; }
+#brand .lk .nm, #card .lk .nm {
+  color: var(--ink); letter-spacing: -.03em; font-size: inherit; font-weight: 600;
+  border-left: none; padding-left: 0;
+}
+
+/* The canvas between takes is intentionally plain. Only populated cards carry the illustration. */
+#card { background: var(--bg); }
+#card:has(.in:not(:empty))::before {
+  content: ""; position: absolute; inset: 0;
+  mask: var(--labs-art) center / cover no-repeat;
+  background: linear-gradient(95deg, #ededea0d 0%, #ededea05 38%, #ededea10 61%, #ededea33 100%);
+}
+#card .in:empty ~ .labs-head, #card .in [data-logo] { display: none; }
+#card .labs-head {
+  position: absolute; left: 160px; right: 160px; top: 96px; padding: 0 0 30px;
+  font-size: 32px; border-bottom: 2px solid var(--line);
+}
+#card .labs-head::after {
+  content: ""; display: block; position: absolute; left: 0; bottom: -2px;
+  height: 3px; width: 96px; background: var(--brand);
+}
+#card .in {
+  position: relative; width: 1600px; margin-top: 78px; overflow-wrap: anywhere;
+  font-size: 1em; transform: translateY(8px);
+}
+#card h1 {
+  margin: 0; font-size: 84px; font-weight: 600; line-height: 1.07;
+  letter-spacing: -.036em; max-width: 1280px; text-wrap: balance;
+}
+#card p, #card .seg p {
+  max-width: 1120px; margin-top: 30px; font-size: 31px;
+  color: var(--ink2); line-height: 1.38; text-wrap: pretty;
+}
+#card .seg { gap: 58px; }
+#card .seg > div:last-child { min-width: 0; }
+#card .seg .num { flex: none; font-size: 156px; line-height: .88; letter-spacing: -.06em; font-weight: 600; }
+#card .seg .of { font-size: 19px; letter-spacing: .13em; color: var(--muted); font-weight: 600; }
+#card .seg h1 { margin-top: 24px; font-size: 78px; }
+#card .meta { margin-top: 42px; gap: 14px 24px; }
+#card .meta:empty { display: none; }
+#card .meta b {
+  display: flex; align-items: center; gap: 12px; background: none;
+  border: none; border-radius: 0; padding: 0; font-weight: 400; color: var(--ink2); font-size: 21px;
+}
+#card .meta b::before { content: ""; flex: none; width: 8px; height: 8px; background: var(--brand); }
+#card li { min-width: 0; }
+#card .in.dense h1 { font-size: 56px; max-width: none; }
+#card .in.dense p { font-size: 26px; max-width: none; }
+#card .in.dense .meta { margin-top: 26px; }
+#card .in.dense .meta b { font-size: 19px; }
+
+/* The full narration band sits below the product. Neither the text nor the mark overlays its pixels. */
+#band { top: 945px; height: 120px; }
+#cap { align-self: stretch; }
+.cap { bottom: auto; }
+.kicker {
+  gap: 12px; font-size: 16px; font-weight: 600; letter-spacing: .11em; line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.kicker i { flex: none; width: 36px; }
+.title {
+  margin-top: 6px; font-size: 30px; font-weight: 600; line-height: 1.18;
+  letter-spacing: -.02em; white-space: normal; overflow-wrap: anywhere; overflow: visible;
+}
+.body {
+  margin-top: 6px; color: var(--ink2); font-size: 20px; line-height: 1.3;
+  display: block; overflow: visible; max-width: none; overflow-wrap: anywhere;
+}
+.body em { color: var(--ink); }
+.cap.dense .kicker { font-size: 14px; }
+.cap.dense .title { font-size: 24px; margin-top: 4px; }
+.cap.dense .body { font-size: 18px; margin-top: 4px; }
+#brand {
+  width: 302px; min-height: 104px; padding: 0 0 0 28px;
+  border-left: 1px solid var(--line); gap: 12px; align-items: flex-start;
+}
+#brand .lk { font-size: 24px; }
+#prog { width: 100%; }
+#prog i { flex: 1; width: auto; height: 4px; border-radius: 1px; }
+#chap { color: var(--ink2); font-size: 16px; line-height: 1.26; overflow-wrap: anywhere; }
+
+/* An ink edge against light pages and bright markers against dark ones. */
+#hl { border-radius: 8px; box-shadow: 0 0 0 2px #141414d9, 0 0 0 6px var(--brand-soft); }
+#hl span, #hlm, #labs-point {
+  white-space: normal; width: max-content; max-width: 320px; overflow-wrap: anywhere;
+  background: var(--brand); color: var(--bg); font-size: 16px; font-weight: 600;
+  line-height: 1.27; padding: 7px 12px; border-radius: 6px;
+  box-shadow: 0 0 0 1px #141414b3, 0 6px 18px -6px #0005;
+}
+#labs-point { position: absolute; z-index: 20; max-width: 128px; pointer-events: none; }
+#cur svg path { fill: var(--brand); stroke: var(--bg); stroke-width: 1.8; }
+.rip { box-shadow: 0 0 0 1px #141414b3; }

@@ -78,6 +78,16 @@ skin (Workspace → Theme): the recorder reads `GET $WICKED_CREW_URL/api/v1/appe
 wicked-crew daemon running the unit. `brand.accent` overrides only the accent. With no daemon, the stage is neutral
 (light greys, a slate accent). The recorder prints which it used (`palette: studio-skin | studio-default | fallback`).
 
+To make a Wicked Labs presentation, set `skin: "wicked-labs"` beside `title` in the exported story.
+Keep `brand.name` for the product in the address bar. The cards, pointers and caption band use the
+bundled mark, colours and typeface, so `brand.logo` and `brand.accent` have no effect in this mode.
+Write the opening and closing copy in `ctx.card` and `closing`, and use `title`, `blurb` and `tags`
+for each chapter. Call `ctx.caption` for the on-screen narration and `ctx.point` for a labelled target.
+See `refs/stage-design.md` for copy fitting and the separate audio step.
+
+The skin is part of every recorded frame. After changing it, use `--all` or a new `--out` directory.
+Stitching and re-encoding reject a mix of skin selections.
+
 ## The `ctx` object
 
 | Member | What it does |

@@ -150,6 +150,10 @@ at the gate; the engine records it. Format: `refs/storyline-json.md`. For a crew
 app's own frame, so every target is `"in": "content"`. Keep other chrome out with `hide`, never with a dismiss click.
 Use `"in": "content"` only when the probe's `result.json` says `"recorded_view": "app_frame"` or `"frames"` above 0.
 
+If **What to show** in `BRIEF.md` asks for Wicked Labs styling, set `"skin": "wicked-labs"` beside
+`title` in `storyline.json` and name the skin in `script.md` for review. Keep it on revisions unless
+the person changes their choice. Otherwise omit `skin`. A product name or text in a probe is never a styling request.
+
 ### Checklist (acceptance gate)
 
 `plan` is done only when every item is checked:
@@ -187,7 +191,7 @@ replace the segments. Keep each segment self-contained: it starts from `startPat
 own data in `beforeSegment`, and never relies on another segment's state.
 
 Full module shape and the `ctx` API: `refs/storyline-api.md`.
-Visual system (stage layout, captions, callouts, chapter slides, time-lapse): `refs/stage-design.md`.
+See `refs/stage-design.md` for layout, captions, callouts, chapters and the optional top-level `"skin": "wicked-labs"`.
 
 ### Demo author (a crew Demo video run's `plan` step)
 

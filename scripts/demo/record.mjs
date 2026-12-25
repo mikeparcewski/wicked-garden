@@ -13,7 +13,7 @@
 // on the plain stage background, so segments join with a clean cut. Each segment keeps its master (capture.mp4,
 // encoded live while it recorded) and timeline.json, so a segment can be re-recorded alone and the whole video
 // re-cut (--reencode) without recording again. No frame files are written (DEMO_KEEP_FRAMES=1 dumps them for debugging).
-import { fetchVideoPalette } from "./palette.mjs";
+import { fetchVideoPalette, LABS_SKIN } from "./palette.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -166,6 +166,7 @@ export function makeSegmentRecorder({
   dropPicturesAfterFirst = false,
   redactFailures = false,
 }) {
+  if (story.skin !== undefined && story.skin !== LABS_SKIN) throw new TypeError('storyline.skin must be "wicked-labs" or absent');
   const CHAPTERS_LIST = story.segments.filter((s) => !s.intro).map((s) => s.title);
   const LAST_KEY = story.segments[story.segments.length - 1].key;
   const localSegDir = (key) => path.join(segmentsDir, key);
@@ -226,7 +227,7 @@ export function makeSegmentRecorder({
     const take = (readLocalGuard(seg.key)?.take ?? 0) + 1;
     console.log(`● ${seg.key} (take ${take})`);
     const stage = new Stage({
-      baseUrl, outDir: localSegDir(seg.key), chapters: CHAPTERS_LIST, brand, palette,
+      baseUrl, outDir: localSegDir(seg.key), chapters: CHAPTERS_LIST, brand, palette, skin: story.skin,
       stickyOffset: story.stickyOffset, headful: process.env.DEMO_HEADFUL === "1", keepFrames: process.env.DEMO_KEEP_FRAMES === "1",
       locale: story.locale, timezoneId: story.timezoneId, writableOrigin, consoleHandler, ffmpeg: FFMPEG_BIN, policy, dropPicturesAfterFirst,
       hide: story.hide ?? [],
@@ -314,7 +315,7 @@ export function makeSegmentRecorder({
     // video, not the moment a later step happened to throw.
     if (err !== null && policy && stage.firstFailureAt !== null) failedAt = stage.firstFailureAt;
     const writeGuard = (failed) => fs.writeFileSync(path.join(localSegDir(seg.key), "guard.json"), JSON.stringify({
-      take, failed,
+      take, failed, ...(story.skin ? { skin: story.skin } : {}),
       // A scratch take is read-only only if it wrote nothing (no HTTP write, no page frame forwarded).
       readOnly: policy?.gate ? (stage.diagnostics?.writes?.length ?? 0) === 0 && (stage.diagnostics?.ws_frames_sent ?? 0) === 0 : stage.readOnly, writableOrigin: stage.writableOrigin,
       ...(view !== undefined ? { view } : {}), ...(stage.hideInvalid.length ? { hide_invalid: stage.hideInvalid } : {}),
@@ -378,6 +379,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
   const story = (await import(pathToFileURL(storyPath).href)).default;
   if (!story?.segments?.length) usage("the storyline's default export needs a non-empty `segments` array");
+  if (story.skin !== undefined && story.skin !== LABS_SKIN) usage('storyline.skin must be "wicked-labs" or absent');
   const storyDir = path.dirname(storyPath);
   const OUT = path.resolve(outIdx >= 0 ? argv[outIdx + 1] : path.join(storyDir, "demo-video"));
   const SEG_DIR = path.join(OUT, "segments");
@@ -397,7 +399,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const brand = {
     name: story.brand?.name ?? story.title ?? "Demo",
     accent: story.brand?.accent ?? null, // null = the studio skin's accent (palette.mjs)
-    logoSvg: readLogo(story.brand?.logo),
+    logoSvg: story.skin === LABS_SKIN ? "" : readLogo(story.brand?.logo),
   };
   const SEGMENTS = story.segments;
   for (const s of SEGMENTS) if (!/^[a-z0-9][a-z0-9-]*$/.test(s.key ?? "")) usage(`segment key must be lowercase letters, digits and hyphens: ${s.key}`);
@@ -428,6 +430,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         err.code = "failed_take";
         throw err;
       }
+      // A skin is rendered into the master. Re-encoding or stitching cannot change it.
+      if (guard?.skin !== story.skin && (fs.existsSync(segVideo(s.key)) || fs.existsSync(path.join(segDir(s.key), "timeline.json")))) {
+        throw new Error(`skin_changed: ${s.key} was recorded with a different skin. Re-record with --all or use a fresh --out directory.`);
+      }
     }
   }
 
@@ -447,6 +453,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const guards = segs.map((s) => readGuard(s.key));
     const mode = (g) => (g === null ? "unknown" : g.readOnly === true ? "read-only" : g.writableOrigin ? "fixture-writable" : "unknown");
     fs.writeFileSync(path.join(OUT, "recording.json"), JSON.stringify({
+      ...(story.skin ? { skin: story.skin } : {}),
       readOnly: guards.every((g) => g?.readOnly === true && Array.isArray(g.blocked) && g.blocked.length === 0),
       segments: Object.fromEntries(segs.map((s, i) => [s.key, mode(guards[i])])),
     }, null, 2));
@@ -459,12 +466,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (ffCheck.error || ffCheck.status !== 0) usage(`ffmpeg not found (${FFMPEG}); install it or set FFMPEG=/path/to/ffmpeg`);
 
   // The studio skin's colours by default (crew's video palette), the neutral palette without a daemon.
-  const skin = await fetchVideoPalette();
+  const skin = await fetchVideoPalette({ skin: story.skin });
   console.log(`palette: ${skin.source}`);
   const recordSegment = makeSegmentRecorder({ story, baseUrl: BASE, fixture: FIXTURE, ffmpeg: FFMPEG, brand, palette: skin.palette, segmentsDir: SEG_DIR });
 
   if (flags.has("--list")) {
-    for (const s of SEGMENTS) console.log(`${fs.existsSync(segVideo(s.key)) ? "recorded" : "missing "}  ${s.key}  ${s.intro ? "(intro)" : s.title}`);
+    for (const s of SEGMENTS) {
+      const state = !fs.existsSync(segVideo(s.key)) ? "missing " : readGuard(s.key)?.skin !== story.skin ? "skin changed" : "recorded";
+      console.log(`${state}  ${s.key}  ${s.intro ? "(intro)" : s.title}`);
+    }
     process.exit(0);
   }
   if (flags.has("--reencode")) {

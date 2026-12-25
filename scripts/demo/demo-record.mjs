@@ -377,7 +377,7 @@ export async function runRecord(env = process.env) {
   const reviewDir = path.join(cfg.root, "review");
   fs.mkdirSync(segDir, { recursive: true });
   fs.mkdirSync(reviewDir, { recursive: true });
-  const skin = await fetchVideoPalette({ env });
+  const skin = await fetchVideoPalette({ skin: story.skin, env });
   const recordSegment = makeSegmentRecorder({
     story, baseUrl: cfg.policy.appOrigin, ffmpeg, palette: skin.palette, segmentsDir: segDir, policy: cfg.policy,
     brand: { name: story.brand?.name ?? story.title ?? "Demo", accent: story.brand?.accent ?? null, logoSvg: "" },

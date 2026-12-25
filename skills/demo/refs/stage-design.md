@@ -4,8 +4,25 @@ The visual system the recorder draws. Everything here is stage DOM (a page wrapp
 rendered with real fonts and CSS transitions, and none of it ever sits on top of the product UI except callouts and
 the cursor, which point *at* it.
 
-Colours and typeface follow the studio skin (crew's video palette; `refs/storyline-api.md`, "Colours"); the
-cursor keeps its universal dark arrow with a white edge.
+By default the recorder uses Studio's video palette and a dark arrow with a white edge.
+
+## Wicked Labs
+
+Set `skin` to `"wicked-labs"` at the top level in either storyline format to use the bundled
+Wicked Sans typeface, Labs mark and technical illustration. These assets work offline.
+The dark cards introduce the product and number each chapter. Gold highlights follow the cursor.
+When every side of a target would cover text, the label moves into the empty margin.
+The narration band and chapter progress stay below the product window.
+
+Use one short title and one sentence per card or caption. Split a long explanation across
+successive captions. Copy that still cannot fit after scaling stops the take and asks for a shorter line.
+Captions supply on-screen narration. Add spoken narration separately during audio production.
+
+## Recording privacy
+
+The isolated browser sends Do Not Track before a probe or take starts, including in nested frames.
+Studio can skip startup analytics without changing the operator's privacy settings.
+The recorder still checks every request against the same read-only or approved scratch policy.
 
 ## Layout (1920x1080 canvas)
 

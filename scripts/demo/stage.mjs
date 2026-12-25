@@ -17,9 +17,10 @@
 // DEMO_KEEP_FRAMES=1 (keepFrames) also writes every screencast frame to frames/ with its timestamp in
 // timeline.json, for looking at what the screencast delivered; the master is still what gets cut.
 import { loadChromium } from "./_playwright.mjs";
-import { armGuard, armPolicy, underPath } from "./readonly.mjs";
+import { armGuard, armPolicy, recorderContext, underPath } from "./readonly.mjs";
 import { CAPTURE, FPS } from "./postprocess.mjs";
-import { NEUTRAL_PALETTE } from "./palette.mjs";
+import { LABS_PALETTE, LABS_SKIN, NEUTRAL_PALETTE } from "./palette.mjs";
+import * as labs from "./skins/wicked-labs/index.mjs";
 import { placeLabel } from "./label-place.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -107,7 +108,14 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 
 // `webFonts: false` (the engine-run recorder, DES-DEMO-RECORD-001 §3.4): the stage page requests nothing from the
 // network, so its own page never trips the request policy; the fonts fall back to the system's.
-export function stageHtml({ name, logoSvg, accent }, appUrl, palette = NEUTRAL_PALETTE, { webFonts = true } = {}) {
+export function stageHtml({ name, logoSvg, accent }, appUrl, palette = NEUTRAL_PALETTE, { webFonts = true, skin } = {}) {
+  const branded = skin === LABS_SKIN;
+  if (branded) {
+    palette = LABS_PALETTE;
+    webFonts = false;
+    accent = null;
+    logoSvg = "";
+  }
   const logo = (logoSvg || "").replace(/<\?xml[^>]*>/, "");
   // The storyline's own brand colour, else the studio skin's accent (palette.mjs), never a fixed red.
   const [r, g, b] = hexToRgb(accent || palette.accent);
@@ -117,7 +125,7 @@ export function stageHtml({ name, logoSvg, accent }, appUrl, palette = NEUTRAL_P
   const pulseA = `rgb(${cr},${cg},${cb})`, pulseB = `rgb(${cr},${cg},${cb > 0 ? cb - 1 : 1})`;
   const p = palette;
   const face = encodeURIComponent(p.font).replace(/%20/g, "+");
-  const lk = logo ? `${logo}<span class="nm">${esc(name)}</span>` : `<span class="nm solo">${esc(name)}</span>`;
+  const lk = branded ? labs.lockup : logo ? `${logo}<span class="nm">${esc(name)}</span>` : `<span class="nm solo">${esc(name)}</span>`;
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(name)} demo</title>
 ${webFonts ? `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=${face}:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">` : ""}
@@ -188,7 +196,8 @@ body{background:radial-gradient(1200px 700px at 50% 0%,color-mix(in srgb,var(--b
 #card .seg .meta{margin-top:34px}
 #card li{font-size:21px;color:var(--ink2);display:flex;gap:14px;align-items:baseline}#card li b{color:var(--brand);font-variant-numeric:tabular-nums;font-size:16px}
 #pulse{position:fixed;right:0;bottom:0;width:2px;height:2px;background:${pulseA};z-index:2147483647;pointer-events:none}
-</style></head><body>
+${branded ? labs.stylesheet() : ""}
+</style></head><body${branded ? ' data-skin="wicked-labs"' : ""}>
 <div id="win"><div id="bar"><div class="dots"><i></i><i></i><i></i></div><div id="url"><b>${esc(name)}</b><span id="path">/</span></div><div style="width:47px"></div></div>
 <iframe id="app" name="app" data-src="${esc(appUrl)}"></iframe></div><i id="pulse"></i>
 <div id="band"><div id="cap"></div><div id="brand"><div class="lk">${lk}</div><div id="prog"></div><div id="chap"></div></div></div>
@@ -196,23 +205,48 @@ body{background:radial-gradient(1200px 700px at 50% 0%,color-mix(in srgb,var(--b
 <div id="hl"><span></span></div>
 <span id="hlm" aria-hidden="true"></span>
 <div id="cur"><svg viewBox="0 0 26 26" width="26" height="26"><path d="M5 3l15.5 9.2-6.9 1.5 3.9 7.3-3 1.6-3.9-7.4-5.1 4.6z" fill="#0b0b0c" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
-<div id="card"><div class="in"></div></div>
+<div id="card"><div class="in"></div>${branded ? labs.header : ""}</div>${branded ? labs.marginLabel : ""}
 <script>
 const $=s=>document.querySelector(s);
+const labsSkin=${branded};
+// Measure the actual lines in the bundled face before the fade. Never cut a sentence in half.
+function fit(el,height,what) {
+  el.classList.remove('dense');
+  if(el.offsetHeight>height)el.classList.add('dense');
+  if(el.offsetHeight>height)throw new Error('Shorten the '+what+' or split it into two. It exceeds the Wicked Labs '+what+' area.');
+}
 {const f=$('#app');f.src=f.dataset.src;}
 window.__stage={
   caption(c){const host=$('#cap');const olds=[...host.querySelectorAll('.cap')];olds.forEach(o=>{o.style.transitionDuration='.28s';o.classList.add('out');setTimeout(()=>o.remove(),300)});
     const el=document.createElement('div');el.className='cap out';
     el.innerHTML='<div class="kicker"><i></i>'+c.kicker+'</div><div class="title">'+c.title+'</div>'+(c.body?'<div class="body">'+c.body+'</div>':'');
+    if(labsSkin) {
+      host.appendChild(el);
+      fit(el,host.clientHeight,'caption');
+      setTimeout(()=>{if(host.lastChild===el)el.classList.remove('out')},olds.length?300:0);
+      return;
+    }
     setTimeout(()=>{host.appendChild(el);requestAnimationFrame(()=>requestAnimationFrame(()=>el.classList.remove('out')))},olds.length?300:0);},
-  progress(n,i,label){$('#prog').innerHTML=Array.from({length:n},(_,k)=>'<i class="'+(k<i?'done':k===i?'on':'')+'"></i>').join('');$('#chap').textContent=label||''},
+  progress(n,i,label){$('#prog').innerHTML=Array.from({length:n},(_,k)=>'<i class="'+(k<i?'done':k===i?'on':'')+'"></i>').join('');
+    const chapter=$('#chap');chapter.textContent=label||'';
+    if(labsSkin&&chapter.offsetHeight>48)chapter.textContent='Chapter '+(i+1)+' of '+n;},
   path(p){$('#path').textContent=p},
   speed(on,x,lbl){const s=$('#speed');if(on){s.querySelector('.x').textContent=x+'\\u00d7';s.querySelector('.lbl').textContent=lbl||'';s.classList.add('on');
       const t0=performance.now();clearInterval(window.__spd);window.__spd=setInterval(()=>{const sec=Math.round((performance.now()-t0)/1000);
       s.querySelector('.t').textContent=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')+' real time'},250)}
     else{s.classList.remove('on');clearInterval(window.__spd)}},
   measureLabel(label){const s=$('#hlm');s.textContent=label||'';const r=s.getBoundingClientRect();return {width:r.width,height:r.height}},
-  highlight(b,label,side){const h=$('#hl');if(!b){h.classList.remove('on');return}const p=8;const fresh=!h.classList.contains('on');
+  highlight(b,label,side){const h=$('#hl');
+    if(labsSkin){
+      const m=$('#labs-point');
+      m.hidden=!b||!label||side!=='margin';
+      if(!m.hidden){
+        m.textContent=label;label='';
+        m.style.left=(b.x+b.width/2<${W/2}?16:${FRAME.x+FRAME.w+16})+'px';
+        m.style.top=Math.max(${FRAME.y},Math.min(${FRAME.y+FRAME.h}-m.offsetHeight,b.y+(b.height-m.offsetHeight)/2))+'px';
+      }
+    }
+    if(!b){h.classList.remove('on');return}const p=8;const fresh=!h.classList.contains('on');
     if(fresh)h.style.transition='opacity .35s';
     Object.assign(h.style,{left:(b.x-p)+'px',top:(b.y-p)+'px',width:(b.width+2*p)+'px',height:(b.height+2*p)+'px'});
     if(fresh){void h.offsetWidth;setTimeout(()=>{h.style.transition=''},400)}
@@ -220,7 +254,10 @@ window.__stage={
   cursor(x,y,show){const c=$('#cur');c.style.transform='translate('+(x-5)+'px,'+(y-3)+'px)';c.classList.toggle('on',show!==false)},
   ripple(x,y){const r=document.createElement('div');r.className='rip';r.style.left=x+'px';r.style.top=y+'px';document.body.appendChild(r);setTimeout(()=>r.remove(),700)},
   pulse(){const e=$('#pulse');e.dataset.on=e.dataset.on==='1'?'0':'1';e.style.background=e.dataset.on==='1'?'${pulseB}':'${pulseA}'},
-  card(html){const c=$('#card');if(html===null){c.classList.remove('on');return}c.querySelector('.in').innerHTML=html;c.querySelectorAll('[data-logo]').forEach(e=>{e.className='lk';e.innerHTML=document.querySelector('#brand .lk').innerHTML});c.classList.add('on')},
+  card(html){const c=$('#card');if(html===null){c.classList.remove('on');return}const content=c.querySelector('.in');content.innerHTML=html;
+    c.querySelectorAll('[data-logo]').forEach(e=>{e.className='lk';e.innerHTML=document.querySelector('#brand .lk').innerHTML});
+    if(labsSkin)fit(content,740,'card');
+    c.classList.add('on')},
 };
 </script></body></html>`;
 }
@@ -268,18 +305,20 @@ export class Stage {
    * @param {string} o.outDir        where frames/ and timeline.json go
    * @param {string[]} o.chapters    chapter titles (progress indicator)
    * @param {{name: string, logoSvg?: string, accent?: string}} o.brand
+   * @param {"wicked-labs"} [o.skin]   optional built-in presentation skin
    * @param {number} [o.stickyOffset=88]  px to leave above a tall element when scrolling it into view (app header)
    * @param {boolean} [o.headful=false]   show the browser window while recording
    * @param {string|null} [o.writableOrigin=null]  the fixture origin writes may go to (readonly.mjs fixtureOrigin); null = read-only
    * @param {string} [o.ffmpeg]           ffmpeg binary for the live master (default FFMPEG env or "ffmpeg")
    * @param {boolean} [o.keepFrames=false]  also write every screencast frame to frames/ (debugging; DEMO_KEEP_FRAMES=1)
    */
-  constructor({ baseUrl, outDir, chapters, brand, palette = null, stickyOffset = 88, headful = false, locale = "en-US", timezoneId, writableOrigin = null, consoleHandler = null,
+  constructor({ baseUrl, outDir, chapters, brand, palette = null, skin, stickyOffset = 88, headful = false, locale = "en-US", timezoneId, writableOrigin = null, consoleHandler = null,
     ffmpeg = process.env.FFMPEG || "ffmpeg", keepFrames = false, policy = null, dropPicturesAfterFirst = false, hide = [], focusContent = false, redactSkips = false }) {
     this.baseUrl = baseUrl.replace(/\/$/, "");
     this.outDir = outDir;
     this.ffmpeg = ffmpeg;
     this.keepFrames = keepFrames;
+    this.skin = skin;
     // accent null = the skin's (palette); a storyline's brand.accent overrides it.
     this.brand = { name: brand?.name ?? "Demo", logoSvg: brand?.logoSvg ?? "", accent: brand?.accent ?? null };
     this.palette = palette ?? NEUTRAL_PALETTE;
@@ -334,7 +373,7 @@ export class Stage {
     this.frames = [];
     this.browser = await (await loadChromium()).launch({ headless: !this.headful, args: ["--force-color-profile=srgb", "--hide-scrollbars"] });
     // A service worker answers requests the context's routes never see, so a guarded recording runs without one.
-    this.context = await this.browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1, locale: this.locale, ...(this.timezoneId ? { timezoneId: this.timezoneId } : {}), serviceWorkers: "block" });
+    this.context = await recorderContext(this.browser, { viewport: { width: W, height: H }, deviceScaleFactor: 1, locale: this.locale, ...(this.timezoneId ? { timezoneId: this.timezoneId } : {}) });
     // No writes except to the fixture origin, if one is named (readonly.mjs): the page routes below still win for the stage itself.
     // The frame the storyline drives is bound by IDENTITY once known (a page script can rename a frame); before
     // that, the stage's only child frame named "app".
@@ -388,7 +427,7 @@ export class Stage {
       if (mine && !/blockedbyclient/i.test(req.failure()?.errorText ?? "")) fail(this.appErrors, `${req.failure()?.errorText ?? "failed"} ${req.url()}`);
     });
     if (this.consoleHandler) this.page.on("console", this.consoleHandler);
-    const html = stageHtml(this.brand, this.baseUrl + firstPath, this.palette, { webFonts: !this.policy });
+    const html = stageHtml(this.brand, this.baseUrl + firstPath, this.palette, { webFonts: !this.policy, skin: this.skin });
     await this.page.route(this.baseUrl + STAGE_PATH, (route) => route.fulfill({ status: 200, contentType: "text/html", body: html }));
     this.page.on("framenavigated", (f) => {
       if (this.policy && isAppFrame(f)) {
@@ -726,7 +765,7 @@ export class Stage {
       left: Math.max(frameLeft, offset.x), right: Math.min(right, offset.x + app.width) };
     const texts = app.texts.map((r) => ({ ...r, x: r.x + offset.x, y: r.y + offset.y }));
     const side = placeLabel({ box: b, pad: 8,
-      label: size, texts, frame }, below ? "below" : "above");
+      label: size, texts, frame, margin: this.skin === LABS_SKIN }, below ? "below" : "above");
     await this.stage((s, a) => s.highlight(a.b, a.label, a.side), { b, label, side });
     if (hold) await sleep(hold);
     return b;

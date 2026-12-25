@@ -10,6 +10,12 @@ export const NEUTRAL_PALETTE = Object.freeze({
   accent: "#3f4a5a", font: "Inter", scheme: "light",
 });
 
+export const LABS_SKIN = "wicked-labs";
+export const LABS_PALETTE = Object.freeze({
+  canvas: "#141414", surface: "#202020", ink: "#ededea", ink2: "#cfcfca", muted: "#a9a9a3", line: "#41413f",
+  accent: "#ffda19", font: "Wicked Sans", scheme: "dark",
+});
+
 const HEX = /^#[0-9a-f]{6}$/i;
 const KEYS = ["canvas", "surface", "ink", "ink2", "muted", "line", "accent"];
 
@@ -21,7 +27,11 @@ export function checkedPalette(raw) {
 }
 
 /** `{ palette, source }` for one recording: crew's ("studio-skin" / "studio-default") or "fallback". */
-export async function fetchVideoPalette({ env = process.env, fetchImpl = globalThis.fetch, timeoutMs = 1500 } = {}) {
+export async function fetchVideoPalette({ skin, env = process.env, fetchImpl = globalThis.fetch, timeoutMs = 1500 } = {}) {
+  if (skin !== undefined) {
+    if (skin !== LABS_SKIN) throw new TypeError('storyline.skin must be "wicked-labs" or absent');
+    return { palette: LABS_PALETTE, source: LABS_SKIN };
+  }
   const base = String(env.WICKED_CREW_URL || env.WICKED_CREW_API || "").trim().replace(/\/+$/, "");
   if (!base || typeof fetchImpl !== "function") return { palette: NEUTRAL_PALETTE, source: "fallback" };
   const ctl = new AbortController();
