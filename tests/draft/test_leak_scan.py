@@ -298,6 +298,7 @@ def test_an_artifact_nouns_self_check_is_the_drafting_check():
 def test_a_record_name_is_caught_before_a_footnote_and_reported_once():
     request = "person-request-" + "0123456789abcdef01234567" + ".md"
     assert kinds(f"<p>Seats available, {request}<sup>1</sup></p>") == {"state-path"}
+    assert kinds(f"<p><sup>1</sup>{request}</p>") == {"state-path"}
     saved = f"conversation-room-3-to-{RUN}.md"
     for name in (saved, f"records/{saved}", f"records/{request}"):
         found = [f for f in ls.scan(f"<p>Seats available ({name})</p>")["findings"] if f["kind"] == "state-path"]

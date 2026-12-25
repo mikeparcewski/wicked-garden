@@ -65,7 +65,7 @@ _STATE_PATH = re.compile(
 # Bare owner-record filenames are valid line citations. They should never be printed
 # on a handout, in speaker notes or in accessible labels.
 _CHAT_RECORD = re.compile(
-    r"\b(?:" + _PERSON_RECORD + r"|conversation-[\w.-]{1,128}-to-" + _UUID + r"\.md)(?![a-z])",  # a footnote number can follow without a space
+    r"(?<![a-z])(?:" + _PERSON_RECORD + r"|conversation-[\w.-]{1,128}-to-" + _UUID + r"\.md)(?![a-z])",  # a footnote number can stand on either side
     re.IGNORECASE,
 )
 _CITATION_ATTRS = {"attr:data-source", "attr:data-sources", "attr:data-src-path", "attr:data-cite"}
