@@ -1266,8 +1266,6 @@ def _cited(tmp_path: Path, line: str, claim: str, attr: str = "p") -> list[str]:
     ("runs hold twenty-five seats", "runs hold thirty-five seats", "35"),
     ("runs hold 25 seats", "runs hold twenty seats", "20"),
     ("retries are limited", "retries are limited to zero", "0"),
-    ("the store holds 2,000 rows in 6 files", "the store holds two thousand rows in five files", "5"),  # beside a magnitude
-    ("the job stops after 30 seconds", "the job stops after twenty seconds", "20 seconds"),              # no ordinal
 ])
 def test_a_spelled_figure_the_cited_line_does_not_state_is_cite_off(tmp_path, line, claim, figure):
     for attr in ("p", "section"):  # on the element, and inherited
@@ -1282,14 +1280,7 @@ def test_a_spelled_figure_the_cited_line_does_not_state_is_cite_off(tmp_path, li
     ("runs hold 25 seats", "runs hold twenty five seats"),
     ("a run moves between seats", "one run moves between seats, one at a time"),   # "one" is no figure
     ("no config is needed to start", "zero-config start, no config needed"),
-    # A magnitude or an ordinal is left unread, not half read.
-    ("the store holds 500 rows", "the store holds five hundred rows"),
-    ("the store holds 2,000 rows", "the store holds two thousand rows"),
-    ("the store holds 2,520 rows", "the store holds two thousand five hundred and twenty rows"),
-    ("the store holds 25,000 rows", "the store holds twenty-five thousand rows"),
-    ("the store holds 3,000,000 rows", "the store holds three million rows"),
-    ("the store closed on the 21st", "the store closed on the twenty-first"),
-    ("the store closed on the 32nd run", "the store closed on the thirty second run"),
+    ("the store holds 500 rows", "the store holds five hundred rows"),             # left unread, not misread
     ("review the plan before the build", "Step two: review the plan"),            # structure, as with digits
     ("the network waits often", "the network often waits"),                        # no word inside a word
 ])

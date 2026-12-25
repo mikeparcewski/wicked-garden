@@ -200,21 +200,15 @@ def _canon_number(sign: str, number: str) -> str:
     return ("-" if sign in ("-", "\u2212") else "") + number
 
 
-# Figures spelled as words (#1673). Kept as written: "one" (mostly a pronoun), "zero-config" and the like, a
-# phrase with a magnitude ("two thousand five hundred"), and an ordinal ("twenty-first"). None is one plain
-# figure this can read, and half of one would refuse a right citation.
+# Figures spelled as words (#1673). "one" is left out: it is mostly a pronoun. A phrase with "hundred"
+# and a compound such as "zero-config" are matched first and kept as written: neither is one figure here.
 _SMALL = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
           "sixteen seventeen eighteen nineteen").split()
 _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 _ANY_WORD = "|".join([*_SMALL, *_TENS])
-_MAGNITUDE = r"(?:hundred|thousand|million|billion|trillion)(?:s|th|ths)?"
-_ORDINAL = "first|second|third|fourth|fifth|sixth|seventh|eighth|ninth"
-_AND = r"[\s-]+(?:and\s+)?"
 _NUMBER_WORD_RE = re.compile(
-    r"(?<![\w-])(?:(?P<keep>"
-    rf"(?:a|{_ANY_WORD})(?:{_AND}(?:{_ANY_WORD}))*[\s-]+{_MAGNITUDE}(?!\w)(?:{_AND}(?:{_ANY_WORD}|{_MAGNITUDE})(?!\w))*"
-    rf"|(?:{'|'.join(_TENS)})[\s-](?:{_ORDINAL})(?!\w)|zero-(?=[a-z])|one(?!\w))"
-    rf"|(?P<tens>{'|'.join(_TENS)})(?:[\s-](?P<unit>{'|'.join(_SMALL[1:10])}))?(?!\w)"
+    rf"(?<![\w-])(?:(?P<keep>(?:a|{_ANY_WORD})[\s-]+hundred(?:\s+(?:and\s+)?(?:{_ANY_WORD})(?:-(?:{_ANY_WORD}))?)?|zero-(?=[a-z])|one)"
+    rf"|(?P<tens>{'|'.join(_TENS)})(?:[- ](?P<unit>{'|'.join(_SMALL[1:10])}))?(?!\w)"
     rf"|(?P<small>{'|'.join(_SMALL)})(?!\w))", re.IGNORECASE)
 
 
