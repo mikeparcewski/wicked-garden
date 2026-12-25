@@ -11,7 +11,7 @@ description: |
   ranked active areas (top-N cap); (2) HOTSPOTS — hotspots + blast-radius via
   wicked-garden-search cross-referenced with churn, then READ the intersection
   through the estate graph (FetchContent, RetrieveEntity, TraverseGraph, Path);
-  (3) CAPTURE — derive memories AND policies and submit them through the estate
+  (3) CAPTURE — submit only qualifying proposals through the estate
   shim's `propose` (inert queue, safe under --readonly).
 
   Use when: "learn this repo", "onboard me to this codebase", "what should I know
@@ -48,7 +48,7 @@ Relative paths in this skill are relative to the directory that contains this SK
 |---|-------------------|----------|-------|
 | 1 | **churn** | ranked active paths/areas over a window, top-N capped | [refs/churn-sampling.md](refs/churn-sampling.md) |
 | 2 | **hotspots** (hotspots + blast-radius, then READ) | most-central symbols + blast-radius of the churn set, and real understanding of the load-bearing, volatile code | `wicked-garden-search` (reused — do NOT reimplement) + § Read the intersection |
-| 3 | **capture** | memories AND policies as inert `proposal.submit` entries | [refs/capture-proposals.md](refs/capture-proposals.md) |
+| 3 | **capture** | requested and supported `proposal.submit` entries | [refs/capture-proposals.md](refs/capture-proposals.md) |
 
 Run them in order — each phase narrows the next. A partial run still helps (churn alone
 orients; without capture it is a briefing), but the contract is **captured proposals**, not prose.
@@ -125,7 +125,18 @@ listing — via the estate tools (all read-only; in a governed run through the s
 Stop when you can state, per target, **what it does, why it changes, what it
 depends on, and what would break** — that is the input to phase 3.
 
-## Phase 3 — capture: memories AND policies as proposals
+## Phase 3 — capture only the requested proposals
+
+Before submitting anything, check which types the user requested, the evidence
+they require and the maximum number of proposals. Apply that limit across the
+whole request, including retries. Check prior submissions before adding a record.
+
+If the user asks for one memory from a witnessed run, submit at most one
+`memory` supported by that run. A fact found by reading code is knowledge.
+A suggested convention is a policy. Neither qualifies as a memory. If no
+memory qualifies, report zero and submit nothing. On a general onboarding
+request, consider each supported type with no minimum for any type.
+
 
 Turn understanding into reviewable records (knowledge, memory, policy) via the estate
 **`proposal.submit`** tool (inert queue; a PERMITTED safe write even under

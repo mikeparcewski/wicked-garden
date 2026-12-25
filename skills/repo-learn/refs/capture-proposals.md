@@ -1,9 +1,14 @@
 # Capture — knowledge, memories AND policies as estate proposals
 
+The user's requested record types, evidence and quantity limit apply before
+you submit. Count qualifying proposals already submitted for this request.
+A memory-only request can legitimately produce zero records. In that case
+report zero without submitting a knowledge or policy proposal.
+
 The learning phase ends by writing back records through the estate
 **`proposal.submit`** tool (reached through the estate shim): **knowledge** (how the
 code works, read from it), **memories** (what you witnessed or were told) and
-**policies** (what *should hold* in it). Both land in
+**policies** (what *should hold* in it). These records land in
 estate's **inert proposal queue** — a type-generic write surface that is a PERMITTED safe
 write **even under `--readonly`**, because a proposal is never recalled or applied until
 an operator approves it. The shim's `wicked-estate-mcp --readonly` opens the operator
