@@ -10,6 +10,7 @@
   "main": "dist/server.js",
   "files": [
     "dist",
+    "LICENSE",
     "tools.json",
     "mcp-server.config.json"
   ],

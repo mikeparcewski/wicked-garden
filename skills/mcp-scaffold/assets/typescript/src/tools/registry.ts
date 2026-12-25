@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: __YEAR__ the __SERVER_NAME__ authors
+import { randomUUID } from "node:crypto";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { UserError, type Context, type FastMCP, type Tool, type ToolParameters } from "fastmcp";
 import { z } from "zod";
@@ -140,7 +141,9 @@ export function defineTool<P extends ToolParameters>(
   const call = async (args: Args, context: Ctx, surface: Surface) => {
     // the surface (mcp | rest) rides every metric too, so a dashboard can split the two callers
     const attrs = { "mcp.server.name": config.key, "mcp.tool.name": tool.name, "mcp.surface": surface };
-    const requestId = context.requestId === undefined ? "" : String(context.requestId);
+    // FastMCP exposes the optional _meta.requestId here. Use one fallback for both log and span.
+    const suppliedId = String(context.requestId ?? "");
+    const requestId = suppliedId.trim() ? suppliedId : `call-${randomUUID()}`;
     const sessionId = context.sessionId ?? "";
     return tracer.startActiveSpan("mcp.tool.call", { attributes: { ...attrs, "mcp.request.id": requestId } }, async (span) => {
       const started = performance.now();

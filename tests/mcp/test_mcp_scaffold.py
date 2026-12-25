@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import textwrap
 from pathlib import Path
 
@@ -206,7 +207,8 @@ def test_typescript_is_the_default_and_stamps_the_name(tmp_path):
     assert TS_SCRIPTS <= set(package["scripts"])
     assert package["engines"]["node"].startswith(">=22")
     assert package["type"] == "module"
-    assert set(package["files"]) == {"dist", "tools.json", "mcp-server.config.json"}
+    assert package["license"] == "MIT"
+    assert set(package["files"]) == {"dist", "LICENSE", "tools.json", "mcp-server.config.json"}
     config = json.loads((tmp_path / "mcp-server.config.json").read_text(encoding="utf-8"))
     assert config["key"] == "acme-notes" and config["version"] == "0.1.0"
     assert config["auth"]["scheme"] == "bearer"
@@ -215,6 +217,31 @@ def test_typescript_is_the_default_and_stamps_the_name(tmp_path):
     assert "acme-notes" in (tmp_path / "src" / "server.ts").read_text(encoding="utf-8")
     assert (tmp_path / ".gitignore").is_file() and (tmp_path / ".env.example").is_file()
     assert "ACME_NOTES_TOKEN=" in (tmp_path / ".env.example").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(shutil.which("npm") is None, reason="npm is required to inspect the actual tarball")
+def test_typescript_npm_pack_contains_the_stamped_mit_license(tmp_path):
+    """Exercise npm's actual pack list offline, without installing dependencies or running scripts."""
+    out = tmp_path / "server"
+    made = _scaffold_ts(out)
+    assert made.returncode == 0, made.stderr
+    assert "LICENSE" in json.loads(made.stdout)["files"]
+    license_text = (out / "LICENSE").read_text(encoding="utf-8")
+    header = (out / "LICENSE-HEADER.txt").read_text(encoding="utf-8")
+    author = re.search(r"SPDX-FileCopyrightText: (\d{4} the acme-notes authors)", header)
+    assert author and f"Copyright (c) {author.group(1)}" in license_text
+    assert "Permission is hereby granted, free of charge" in license_text
+    assert 'THE SOFTWARE IS PROVIDED "AS IS"' in license_text
+    npm = shutil.which("npm")
+    packed = subprocess.run(
+        [npm, "pack", "--offline", "--ignore-scripts", "--json"],
+        cwd=out, capture_output=True, text=True, timeout=TIMEOUT_S,
+        env={**os.environ, "npm_config_cache": str(tmp_path / "cache")},
+    )
+    assert packed.returncode == 0, packed.stderr
+    with tarfile.open(out / json.loads(packed.stdout)[0]["filename"], "r:gz") as archive:
+        assert archive.extractfile("package/LICENSE").read().decode("utf-8") == license_text
+        assert "package/.env" not in archive.getnames()
 
 
 def test_typescript_files_carry_spdx_and_no_placeholder_or_secret(tmp_path):
@@ -257,15 +284,17 @@ def test_typescript_scaffolds_into_a_dir_holding_unrelated_files(tmp_path):
     assert (tmp_path / "src" / "server.ts").is_file()
 
 
-def test_typescript_refuses_a_collision_before_writing_anything(tmp_path):
-    (tmp_path / "src").mkdir()
-    (tmp_path / "src" / "server.ts").write_text("mine\n", encoding="utf-8")
+@pytest.mark.parametrize("existing", ["src/server.ts", "LICENSE"])
+def test_typescript_refuses_a_collision_before_writing_anything(tmp_path, existing):
+    target = tmp_path / existing
+    target.parent.mkdir(exist_ok=True)
+    target.write_text("mine\n", encoding="utf-8")
 
     made = _scaffold_ts(tmp_path)
 
     assert made.returncode == 2
-    assert "server.ts" in made.stderr and "exists" in made.stderr
-    assert (tmp_path / "src" / "server.ts").read_text(encoding="utf-8") == "mine\n"
+    assert target.name in made.stderr and "exists" in made.stderr
+    assert target.read_text(encoding="utf-8") == "mine\n"
     assert not (tmp_path / "package.json").exists(), "nothing is written when one file collides"
 
 
