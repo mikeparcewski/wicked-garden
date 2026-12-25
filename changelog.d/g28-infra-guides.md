@@ -1,2 +1,2 @@
 category: added
-Eight provider-specific infrastructure planning guides (Alibaba Cloud, AWS, Azure, DigitalOcean, GCP, IBM Cloud, Kubernetes and OCI) are now available as read-only skills, and the docs explain how to add another provider.
+Eight provider guides in the skill catalog describe read-only planning for Alibaba Cloud, AWS, Azure, DigitalOcean, GCP, IBM Cloud, Kubernetes and OCI. The guide format explains how to add another provider.
