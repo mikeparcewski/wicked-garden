@@ -13,8 +13,10 @@ seats' CLI configs under the worker home (``$WICKED_WORKER_HOME``, else ``~/.wic
 ``claude/.claude.json``, ``codex/config.toml``, ``opencode/config/opencode/``). ``--target
 operator`` does all of that AND registers the server in the operator's own CLI configs.
 ``--dry-run`` writes nothing and prints ONE JSON line, the plan the consent gate shows:
-``{"dry_run": true, "key", "choices": [{"id", "label", "default"?, "writes": [{"path", "what",
-"cli"?, "operator_owned"}]}], "skipped": [{"cli", "why"}]}``. When the plan could not ask
+``{"dry_run": true, "key", "key_check", "choices": [{"id", "label", "default"?, "writes": [{"path", "what",
+"cli"?, "operator_owned"}]}], "skipped": [{"cli", "why"}]}``. ``key_check`` is ``not_checked`` when the
+registry could not be read for a server that already uses the key (no daemon, or one that gives the
+plan no credential); the registry row says so too (garden#1718). When the plan could not ask
 wicked-installer (not on PATH, too old, did not run) every requested CLI is a skipped row with the
 remedy, and the choice ids carry ``_no-cli`` (``worker_no-cli``): the gated step passes the id back
 as ``--target``, and the install then writes no CLI config even if an installer has appeared since,
@@ -52,7 +54,9 @@ daemon's registry. Neither set exits 2 naming the remedy.
    only of THIS install: before anything is staged, a registry entry under the key that is a
    different server (another ``kind``, command or args — e.g. a REST server named the same)
    refuses the install (exit 1) naming it, and nothing is written; the check runs again right
-   before the save, so a key claimed while staging is never overwritten either.
+   before the save, so a key claimed while staging is never overwritten either. A registry that
+   answers the check with any error refuses the install; one that does not answer right before the
+   save is not saved to (``"registered": false`` with the reason).
 6. **CLI configs** through ``wicked-installer mcp upsert`` (never written here), run only from
    PATH: it is never downloaded, so the install writes exactly what the plan listed (garden#1540).
    No installer on PATH, or one without the verb, is reported with the remedy, not failed; the
@@ -504,23 +508,21 @@ def installed_rel(npm_spec: str | None) -> Path:
     return Path("dist", "server.js")
 
 
-def check_key(origin: str, key: str, server_js: Path, *, plan: bool = False) -> dict | None:
+def check_key(origin: str, key: str, server_js: Path, *, plan: bool = False) -> str | None:
     """Refuse when the registry holds a DIFFERENT server under ``key`` (garden#1250).
 
     The same key is the update only when the entry is this install (``mcp-stdio``, ``node``,
-    the same staged path). No daemon: nothing to collide with here (registration reports it).
-    Answers the existing entry's identity when it is this install, else None."""
+    the same staged path). Answers None when the key was checked, else why it was not: the caller
+    says so, or does not save. Any refusal by the daemon, 404 included, is a Failure."""
     try:
         status, body = http_json("GET", f"{origin}/api/v1/mcp/servers")
     except (urllib.error.URLError, OSError):
-        return None
-    if status == 404:  # a daemon without the registry list route: registration will say so
-        return None
+        return f"no daemon at {origin}"
     if plan and status in (401, 403):
         # The dry run holds no consent, so a daemon with auth required gives it no credential (the unit capability is armed
         # for the consented install step alone, wicked-core#2237). The plan only shows writes; the install checks the key
         # again with its capability, before staging and again before the save (wicked-crew#2201).
-        return None
+        return f"the registry did not let the plan read it (HTTP {status})"
     if status >= 400:
         raise Failure(1, f"cannot read the registry to check the key {key!r} (HTTP {status}): "
                          f"{_message(body)}; nothing was installed")
@@ -529,9 +531,8 @@ def check_key(origin: str, key: str, server_js: Path, *, plan: bool = False) -> 
     if existing is None:
         return None
     ours = {"kind": "mcp-stdio", "command": "node", "args": [str(server_js)]}
-    theirs = {k: existing.get(k) for k in ours}
-    if theirs == ours:
-        return theirs
+    if {k: existing.get(k) for k in ours} == ours:
+        return None
     what = existing.get("kind") or "unknown-kind"
     where = existing.get("url") or " ".join([str(existing.get("command") or ""),
                                              *map(str, existing.get("args") or [])]).strip()
@@ -764,8 +765,9 @@ def do_install(args) -> tuple[int, dict]:
     try:
         # Again right before the save: the key may have been claimed while this staged, or the
         # first check found no daemon to ask (the registry has no conditional save to lean on).
-        check_key(origin, key, current_js)
-        reg = register(origin, key, current_js, var)
+        # A key that cannot be checked now is not saved: the save could replace another server.
+        unchecked = check_key(origin, key, current_js)
+        reg = {"registered": False, "reason": unchecked} if unchecked else register(origin, key, current_js, var)
     except Failure as err:
         reg = {"registered": False, "error": str(err)}
         code = 1
@@ -837,7 +839,7 @@ def do_plan(args) -> dict:
     root = install_root(args.install_root)
     origin = crew_origin(args.crew_url)
     current_js = root / key / "current" / installed_rel(args.from_npm)
-    check_key(origin, key, current_js, plan=True)
+    unchecked = check_key(origin, key, current_js, plan=True)
     key_root = root / key
     base = [{"path": str(key_root / "current"), "what": "install root",
              "operator_owned": operator_owned(str(key_root), root)}]
@@ -846,7 +848,9 @@ def do_plan(args) -> dict:
                      "operator_owned": operator_owned(str(key_root), root)})
     base += [{"path": str(key_root / "installed.json"), "what": "the install record",
               "operator_owned": operator_owned(str(key_root), root)},
-             {"path": f"{origin}/api/v1/mcp/servers/{key}", "what": "wicked-crew MCP tools registry entry",
+             {"path": f"{origin}/api/v1/mcp/servers/{key}", "what": "wicked-crew MCP tools registry entry" + (
+                 f" (NOT CHECKED whether another server already uses the key {key}: {unchecked}; "
+                 "the install checks before it writes)" if unchecked else ""),
               "operator_owned": False}]
     skipped: list = []
     worker_writes = list(base)
@@ -863,7 +867,8 @@ def do_plan(args) -> dict:
         if any(isinstance(e, str) and e.startswith(SKIPPED) for e in (worker_plan, operator_plan)):
             suffix = NO_CLI
     lock = lockfile_state(server_dir, args.from_npm)
-    return {"dry_run": True, "key": key, **({"lockfile": lock} if lock else {}), "choices": [
+    return {"dry_run": True, "key": key, "key_check": "not_checked" if unchecked else "checked",
+            **({"lockfile": lock} if lock else {}), "choices": [
         {"id": f"worker{suffix}", "label": CHOICE_LABELS["worker"], "default": True, "writes": worker_writes},
         {"id": f"operator{suffix}", "label": CHOICE_LABELS["operator"], "writes": operator_writes}],
         "skipped": skipped}
