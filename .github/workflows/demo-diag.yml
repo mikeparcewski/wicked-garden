@@ -1,23 +1,20 @@
-name: TEST ONLY demo diagnosis
+name: TEST ONLY demo layout
 on:
   pull_request:
 permissions:
   contents: read
 jobs:
-  diag:
-    name: ${{ matrix.what }}
-    runs-on: ubuntu-latest
+  layout:
+    name: layout on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { what: "1758", ref: f52e19b9dbdcb6d6e21c7ccaaca48fbedb4b237e }
-          - { what: "main", ref: a77ae8dc81405f479176f2ce0a72aa74d71a6323 }
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ matrix.ref }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
@@ -26,12 +23,12 @@ jobs:
         with:
           node-version: "26"
       - run: pip install pytest pyyaml
-      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg && node scripts/demo/setup.mjs
-      - name: Layout test, 3 times
-        if: ${{ !cancelled() && matrix.what == '1758' }}
+      - name: ffmpeg
+        run: if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; else brew install ffmpeg; fi
+      - run: node scripts/demo/setup.mjs
+      - name: All tests of this file, none skipped
+        shell: bash
         run: |
-          bad=0; for i in 1 2 3; do python -m pytest tests/demo/test_labs_video.py -k test_cards_and_annotations -rA --tb=short -q || bad=$((bad+1)); done; echo "RESULT layout: $bad of 3 failed"
-      - name: Encoder test, 3 times
-        if: ${{ !cancelled() }}
-        run: |
-          bad=0; for i in 1 2 3; do python -m pytest tests/demo/test_live_encode.py -k test_an_encoder_that_dies -rA --tb=short -q || bad=$((bad+1)); done; echo "RESULT encoder: $bad of 3 failed"
+          set -o pipefail
+          python -m pytest tests/demo/test_labs_video.py -v -rs --tb=short | tee demo.log
+          ! grep -E " SKIPPED" demo.log
