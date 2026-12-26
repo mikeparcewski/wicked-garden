@@ -69,6 +69,13 @@ class UnattendedJobs(unittest.TestCase):
             with self.subTest(extra=extra):
                 self.assertEqual(_prompt(extra).get("decision"), "block")
 
+    def test_a_person_on_another_device_is_still_asked(self) -> None:
+        bridge = {"CLAUDE_CODE_ENVIRONMENT_KIND": "bridge", "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}
+        for extra in (bridge, {**bridge, "CLAUDE_CODE_SESSION_ATTENDED": "0"}):
+            with self.subTest(extra=extra):
+                self.assertEqual(_prompt(extra).get("decision"), "block")
+                self.assertIn("setup", json.dumps(_start(extra)).lower())
+
     def test_an_unattended_session_is_not_told_to_start_the_wizard(self) -> None:
         self.assertNotIn("hookSpecificOutput", _start({"CLAUDE_CODE_SESSION_ATTENDED": "0"}))
         self.assertIn("setup", json.dumps(_start({"CLAUDE_CODE_SESSION_ATTENDED": "1"})).lower())

@@ -586,7 +586,13 @@ def _setup_complete_on_disk() -> bool:
 
 
 def _is_unattended() -> bool:
-    """True when Claude Code says nobody is there to answer (`claude -p`, SDK jobs)."""
+    """True when Claude Code says nobody is there to answer (`claude -p`, SDK jobs).
+
+    A person steering a session from another device (Remote Control) runs through a
+    bridge that can report the same values as a job, so a bridge counts as attended.
+    """
+    if os.environ.get("CLAUDE_CODE_ENVIRONMENT_KIND") == "bridge":
+        return False
     attended = os.environ.get("CLAUDE_CODE_SESSION_ATTENDED")
     if attended is not None:
         return attended == "0"
