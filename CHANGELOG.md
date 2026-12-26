@@ -14,6 +14,8 @@
 
 ### Changed
 
+- Claude Code handles permission prompts according to your own settings.
+
 - The draft publication scan now looks in visible text and notes for the file names crew usually gives to private request and conversation records. It can miss some, so read the text before you publish. The draft instructions say to cite such records only in `data-source` and to give readers a plain label.
 
 - The editor scaffold guide now asks a Page editor to state which fragments it supports. The generated README of an editor that can change Pages describes an optional check with an exported Page: edit a line with a real click, check one write at the current version, reopen, reverse the edit and compare. The guide says that the host sample cannot confirm support for named-theme fragments.

@@ -209,18 +209,6 @@
         ]
       }
     ],
-    "PermissionRequest": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/invoke.py\" permission_request || python \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/invoke.py\" permission_request || py -3 \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/invoke.py\" permission_request",
-            "timeout": 2000
-          }
-        ]
-      }
-    ],
     "Notification": [
       {
         "matcher": "*",
