@@ -10,8 +10,9 @@ a unit test.
 Invariants (spec §5):
   I1 — synchronous + in-line: exactly one blocking vault call per invocation;
        no events are consulted. An event NEVER satisfies a gate.
-  I2 — fail-closed: vault unresolvable OR unrunnable OR non-JSON ->
-       gate "unavailable" / overall "ERROR", satisfied False. Never a pass.
+  I2 — fail-closed: vault unresolvable OR unrunnable OR non-JSON OR a non-zero
+       exit that is not a REJECT -> gate "unavailable" / overall "ERROR",
+       satisfied False. Never a pass.
   I3 — fail-soft on the verifier spec only: a present ``verifier_spec`` is
        forwarded to the vault; its ABSENCE never blocks and never vacates the
        gate — the vault falls back to generic detection.
@@ -108,6 +109,8 @@ def run_gate(produces: str, *, scope: str,
         }
 
     overall = parsed.get("overall", "ERROR")
+    if result.returncode != 0 and overall != "REJECT":
+        overall = "ERROR"  # a vault that says PASS and exits non-zero did not finish: no pass (I2)
     return {
         "satisfied": overall == "PASS",
         "re_derived": True,

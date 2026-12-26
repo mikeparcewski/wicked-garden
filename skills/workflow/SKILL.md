@@ -4,7 +4,7 @@ description: |
   Reference for how the wicked-crew workflow engine operates — phase catalog, gate enforcement,
   rigor tiers, and facilitator rubric. Use when understanding or troubleshooting crew phase
   mechanics (gate config, CONDITIONAL resolution, phase dependencies).
-  NOT for starting a project (use crew:start) or proposing a process plan (use propose-process).
+  NOT for starting work (use the wicked-garden-archetype skill, or start a run in wicked-crew).
 metadata:
   role: worker
   phases: "*"
@@ -31,7 +31,7 @@ User project description
         ▼
 propose-process facilitator
   ├── Score 9 risk factors (0-3 each)
-  ├── Read skills/**/SKILL.md (context:fork) frontmatter → pick specialists
+  ├── Read skills/**/SKILL.md (metadata.role: worker) frontmatter → pick specialists
   ├── Pick phases per the workflow definition (crew WorkflowDef — workflows-as-data)
   ├── Set rigor_tier (minimal / standard / full)
   └── Emit process-plan.md + full task chain
@@ -111,7 +111,7 @@ legacy beta.3 projects: the `adopt-legacy` migration guide was removed in v9 —
 ## Specialist Discovery
 
 Crew discovers specialists by reading `skills/**/SKILL.md` frontmatter directly
-at runtime — only skills declaring `context: fork` are dispatchable workers
+at runtime — only skills declaring `metadata.role: worker` are dispatchable workers
 (resolved by `scripts/crew/specialist_resolver.py`). No static `enhances` map.
 Fallback fork skills (facilitator, researcher, implementer, reviewer) handle
 phases when no specialist matches.

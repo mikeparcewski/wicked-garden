@@ -26,6 +26,8 @@ The hook is stdlib-only.
 Always fails open — any unhandled exception returns {"continue": true}.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import re

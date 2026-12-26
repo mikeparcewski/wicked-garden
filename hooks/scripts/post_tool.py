@@ -20,6 +20,8 @@ Traces are written to a session-scoped JSONL file in $TMPDIR (local only).
 Always fails open — any unhandled exception returns {"continue": true}.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import re

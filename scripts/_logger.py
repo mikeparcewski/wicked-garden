@@ -16,6 +16,8 @@ Level hierarchy: normal (0) < verbose (1) < debug (2)
 Effective level is resolved from: WICKED_LOG_LEVEL env var > SessionState.log_level > "normal"
 """
 
+from __future__ import annotations
+
 import json
 import os
 from datetime import datetime, timezone

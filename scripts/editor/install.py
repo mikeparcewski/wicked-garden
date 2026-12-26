@@ -89,11 +89,13 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from _pack import (  # noqa: E402
     INSTALL_GRANTED, ID_RE, MANIFEST_NAME, PackError, editor_card_fields, entry_path, find_editor_packs,
     pack_entries_of, plugin_extra_paths, read_manifest,
 )
+from _unit_http import is_loopback, send  # noqa: E402
 
 # A choice id: the target, optionally bound to the plan by the digest of the manifest it showed. The id
 # rides the consent gate's answer token and an env var: [A-Za-z0-9_-], at most 32 (core consent_plan.rs).
@@ -122,6 +124,9 @@ def crew_origin(flag: str | None) -> str:
     if not origin:
         raise Failure(2, "no wicked-crew origin: $WICKED_CREW_URL is unset (crew sets it for every governed unit) "
                          "and no --crew-url was given; pass --crew-url <the daemon's URL> — never assume a port")
+    if _UNIT_TOKEN and not is_loopback(origin):
+        raise Failure(2, f"{origin} is not a loopback address: the unit's capability goes only to one "
+                         "(localhost, 127.x.x.x or [::1]); nothing was sent")
     return origin.rstrip("/")
 
 
@@ -155,11 +160,7 @@ def http_json(method: str, url: str, body: dict | None = None) -> tuple[int, dic
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(url, data=data, method=method,
                                  headers={"content-type": "application/json", "accept": "application/json", **consent_headers()})
-    try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as res:  # noqa: S310 (the run's own daemon)
-            status, raw = res.status, res.read()
-    except urllib.error.HTTPError as err:
-        status, raw = err.code, err.read()
+    status, raw = send(req, timeout=HTTP_TIMEOUT_S, secret=_UNIT_TOKEN)
     try:
         parsed = json.loads(raw or b"{}")
     except ValueError:
@@ -668,7 +669,7 @@ def do_install(args) -> tuple[int, dict]:
             request["approve"] = approve  # the skills and blocks the plan listed (wicked-crew#1703)
         status, body = http_json("POST", f"{origin}/api/v1/editors", request)
     except urllib.error.URLError as err:
-        # urlopen wraps what fails while connecting and sending: the request never reached crew whole.
+        # urllib wraps what fails while connecting and sending: the request never reached crew whole.
         unswap(key_root, had_previous)
         marker.unlink(missing_ok=True)
         raise Failure(1, f"no daemon at {origin} ({err.reason}); nothing was installed") from err

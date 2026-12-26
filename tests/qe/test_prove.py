@@ -117,10 +117,42 @@ class AttestationForwardingTests(unittest.TestCase):
             return {"satisfied": True, "re_derived": True, "overall": "PASS"}
 
         with mock.patch.object(pv.vault_gate, "resolve_vault", return_value=["echo"]), \
-             mock.patch.object(pv, "_vault", lambda *a, **k: None), \
+             mock.patch.object(pv, "_vault", lambda *a, **k: subprocess.CompletedProcess([], 0, "", "")), \
              mock.patch.object(pv.vault_gate, "gate_satisfied", fake_gate):
             pv.prove("c", "true", with_attestations=True)
         self.assertTrue(captured.get("wa"), "with_attestations not forwarded to gate")
+
+
+class FailedVaultStepTests(unittest.TestCase):
+    """garden#1653: a vault step that did not take leaves an earlier run's contract and evidence in
+    place, and the gate would pass on them. No verdict may come from that."""
+
+    def _prove(self, failing):
+        import unittest.mock as mock
+
+        def fake_vault(prefix, pd, *args):
+            code = 1 if args[0] == failing else 0
+            return subprocess.CompletedProcess([], code, "", "disk full" if code else "")
+
+        stale_pass = mock.Mock(return_value={"satisfied": True, "re_derived": True, "overall": "PASS"})
+        with mock.patch.object(pv.vault_gate, "resolve_vault", return_value=["vault"]), \
+             mock.patch.object(pv, "_vault", fake_vault), \
+             mock.patch.object(pv.vault_gate, "gate_satisfied", stale_pass):
+            return pv.prove("c", "true"), stale_pass
+
+    def test_each_failed_step_ends_without_a_pass(self):
+        for step in ("init", "declare-contract", "record"):
+            with self.subTest(step=step):
+                out, gate = self._prove(step)
+                self.assertFalse(out["satisfied"])
+                self.assertFalse(out["re_derived"])
+                self.assertIn(f"{step} failed (exit 1): disk full", out["error"])
+                gate.assert_not_called()
+
+    def test_with_every_step_done_the_gate_decides(self):
+        out, gate = self._prove(None)
+        self.assertTrue(out["satisfied"])
+        gate.assert_called_once()
 
 
 class FailClosedTests(unittest.TestCase):

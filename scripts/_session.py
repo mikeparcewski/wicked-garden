@@ -22,6 +22,8 @@ Usage (hook scripts):
     state.update(setup_complete=True)
 """
 
+from __future__ import annotations
+
 import json
 import os
 import sys

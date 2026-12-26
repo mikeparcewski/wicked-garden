@@ -73,6 +73,6 @@ Write the manifest per `docs/EVIDENCE.md` and emit
 
 ## References
 
-- [refs/integration.md](refs/integration.md) — contract
-- [refs/evidence.md](refs/evidence.md) — manifest schema
-- [refs/scenario-format.md](refs/scenario-format.md) — scenario input format
+- the `wicked-garden-qe` skill's `refs/integration.md` — contract
+- the `wicked-garden-qe` skill's `refs/evidence.md` — manifest schema
+- the `wicked-garden-qe` skill's `refs/scenario-format.md` — scenario input format
