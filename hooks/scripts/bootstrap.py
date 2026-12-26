@@ -1228,6 +1228,14 @@ def main():
                         setup_confirmed=False,
                     )
 
+            # Same rule as prompt_submit._is_unattended: nobody can answer the setup wizard.
+            attended = os.environ.get("CLAUDE_CODE_SESSION_ATTENDED")
+            if attended == "0" or (
+                attended is None and os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli"
+            ):
+                print(json.dumps({"continue": True}))
+                return
+
             print(json.dumps({
                 "hookSpecificOutput": {
                     "hookEventName": "SessionStart",

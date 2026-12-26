@@ -585,6 +585,14 @@ def _setup_complete_on_disk() -> bool:
     return isinstance(config, dict) and bool(config.get("setup_complete", False))
 
 
+def _is_unattended() -> bool:
+    """True when Claude Code says nobody is there to answer (`claude -p`, SDK jobs)."""
+    attended = os.environ.get("CLAUDE_CODE_SESSION_ATTENDED")
+    if attended is not None:
+        return attended == "0"
+    return os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli"
+
+
 def _check_setup_gate(prompt: str) -> str | None:
     """Check if wicked-garden setup is needed.
 
@@ -935,6 +943,11 @@ def main():
     # Setup gate — block the prompt (JSON `decision: block`, exit 0) if no
     # config. MUST run before HOT continuations so setup can never be bypassed.
     setup_block = _check_setup_gate(prompt)
+    if setup_block and _is_unattended():
+        # Nobody can run setup here, and a held prompt ends `claude -p` with exit 0
+        # and no work done. Let the job run without garden's steering.
+        print(json.dumps({"continue": True}))
+        return
     if setup_block:
         print(json.dumps({"decision": "block", "reason": setup_block}))
         return

@@ -1,2 +1,2 @@
 category: fixed
-An engine-run QE acceptance review reads its package file before it records a verdict, so a missing or unreadable file stops the review and leaves no verdict without a manifest. (Refs #1703)
+When the playbook script runs in an engine-started QE acceptance review, it reads Garden’s `package.json` before recording a verdict. If it cannot read the file, the script stops before storing a verdict. Core can still record a verdict from the reviewer’s reply without a manifest. (Refs #1703)
