@@ -1,0 +1,2 @@
+category: fixed
+When no daemon answers, or it answers 401, 403 or 404, the MCP server install plan says in every choice, and as `key_check`, that it could not check whether another server already uses the key. The install refuses before it writes anything when its first check gets an error answer, a 404 included. It checks again right before the save, and does not save a key it could not check then. (Refs #1718)
