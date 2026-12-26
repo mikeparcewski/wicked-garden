@@ -136,7 +136,7 @@ def _detect_evidence_sink(root: Path) -> dict:
 
 
 def _detect_claims_surface(root: Path) -> dict:
-    # structured claims doc? (frontmatter `claims:` block, command_iq build.md shape)
+    # structured claims doc? (frontmatter `claims:` block, private-corpus build.md shape)
     search_roots = [root / ".projects", root / "docs", root]
     hits = []
     for sr in search_roots:
