@@ -2,6 +2,62 @@
 
 ## [Unreleased]
 
+## [12.76.0] — 2026-12-28
+
+### Added
+
+- Choose `"skin": "wicked-labs"` in a demo storyline for branded opening and closing cards, numbered chapters, pointers and captions. The artwork and fonts ship with the recorder.
+
+- The vendored domain model schema now accepts an optional list of statements that no requirement holds, and the domain model check reports one that lacks its key or status.
+
+- Eight provider guides in the skill catalog describe read-only planning for Alibaba Cloud, AWS, Azure, DigitalOcean, GCP, IBM Cloud, Kubernetes and OCI. The guide format explains how to add another provider.
+
+### Changed
+
+- Claude Code handles permission prompts according to your own settings.
+
+- The draft publication scan now looks in visible text and notes for the file names crew usually gives to private request and conversation records. It can miss some, so read the text before you publish. The draft instructions say to cite such records only in `data-source` and to give readers a plain label.
+
+- The editor scaffold guide now asks a Page editor to state which fragments it supports. The generated README of an editor that can change Pages describes an optional check with an exported Page: edit a line with a real click, check one write at the current version, reopen, reverse the edit and compare. The guide says that the host sample cannot confirm support for named-theme fragments.
+
+- The repository learning guide now tells the worker to submit only the proposal types the user asked for, within the stated limit, and to report zero when nothing qualifies.
+
+- The search answer guidance now tells the answering seat to keep every condition the person states inside the read-only SELECT and to show only the number or rows that were asked for.
+
+- The QE acceptance skills tell the agent to name in the scenario what every declared case asserts, and to plan a step that can produce evidence for every criterion. The reviewer is told to report a criterion the executor added and not to count it towards a pass. These are instructions to the agent; no real run has shown their effect yet. (Refs #1688, #1716)
+
+### Fixed
+
+- When you recover an interrupted demo retake that was recorded with this version, the recording report shows an unknown write status if the last completed check belongs to a different take. For recordings from earlier versions, the report can still show the status of an older take.
+
+- The isolated demo browser now signals Do Not Track in probes and recordings so Studio can skip startup analytics. The recorder still enforces the approved write policy.
+
+- The domain model check now reports a statement id that appears more than once in `metadata.statements`. (Refs #1767)
+
+- The draft check now finds the name of a private request or conversation file when other characters touch it, when invisible characters are inside it, or when an element with the `hidden` attribute splits it. It can still miss a name split by an element hidden with CSS. (Refs #1768)
+
+- When a demo take ends before its first usable frame and the encoder reported an error, the report now shows that error. Without one it still says "no frames recorded".
+
+- The hooks load on Python 3.9, the version of stock macOS `python3`. Before, the hooks for session start, prompts, finished tool calls and completed tasks failed to load there, with a Python error on stderr. In a session with a person where setup was never completed, the prompt hook now holds prompts, as it does on newer Pythons, and asks for setup. A prompt that starts with `wicked-garden setup` or `/help` goes through, and so do later ones, until the session starts again, is resumed or is compacted. Then the hook asks again, for as long as setup is unfinished. The prerequisite list, the second step of setup, no longer crashes on 3.9. CI loads every hook script and the scripts setup runs on 3.9. Stale lines about archetype counts, worker skills and skill references are corrected too. (Refs #1723)
+
+- When no daemon answers, or it answers 401, 403 or 404, the MCP server install plan says in every choice, and as `key_check`, that it could not check whether another server already uses the key. The install refuses before it writes anything when its first check gets an error answer, a 404 included. It checks again right before the save, and does not save a key it could not check then. (Refs #1718)
+
+- New TypeScript MCP servers now use the same request ID in logs and traces for each tool call. They keep the supplied ID or generate one when it is missing or blank.
+
+- Generated TypeScript MCP servers now include the MIT license in the project and npm package. Their quick start uses a disposable local credential and explains how to check HTTP authentication separately.
+
+- `prove` no longer passes on an earlier run's record when one of its own vault steps fails. When `init`, `declare-contract` or `record` exits with an error, `prove` stops, names that step and exits non-zero. A gate check whose vault exits with an error is not a pass either. (Fixes #1653)
+
+- When the playbook script runs in an engine-started QE acceptance review, it reads Garden’s `package.json` before recording a verdict. If it cannot read the file, the script stops before storing a verdict. Core can still record a verdict from the reviewer’s reply without a manifest. (Refs #1703)
+
+- An unattended Claude Code job, such as `claude -p`, is no longer held when garden's setup was never finished. Before, the prompt hook held the prompt, and Claude Code ended with success although no work was done. The job now runs without garden's steering. A person in a session is still asked to finish setup, also when they steer it from another device with Remote Control. Garden relies on what Claude Code reports: another kind of session that it reports as unattended is not asked.
+
+- The domain model check accepts a value claim whose `of` is one number, as the extraction contract writes it, and not only a list. (Refs #1767)
+
+### Security
+
+- The editor and MCP server install scripts talk to the daemon directly: a configured HTTP proxy is not used and a redirect is refused. This holds for an install by hand too. When the script holds a unit's capability, it stops before anything is sent unless the daemon's address is a loopback one (`localhost`, `127.x.x.x` or `[::1]`). (Fixes #1711)
+
 ## [12.75.7] — 2026-12-20
 
 ### Changed
@@ -2196,7 +2252,8 @@ through `v9.2.18`. Major themes across that span:
 
 For each of those releases, see the corresponding tag in git history.
 
-[Unreleased]: https://github.com/mikeparcewski/wicked-garden/compare/v12.68.4...HEAD
+[Unreleased]: https://github.com/mikeparcewski/wicked-garden/compare/v12.76.0...HEAD
+[12.76.0]: https://github.com/mikeparcewski/wicked-garden/compare/v12.75.7...v12.76.0
 [12.68.4]: https://github.com/mikeparcewski/wicked-garden/compare/v12.68.3...v12.68.4
 [12.68.3]: https://github.com/mikeparcewski/wicked-garden/compare/v12.68.2...v12.68.3
 [12.68.2]: https://github.com/mikeparcewski/wicked-garden/compare/v12.68.1...v12.68.2
