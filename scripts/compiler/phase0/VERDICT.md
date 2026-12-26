@@ -17,7 +17,7 @@ repo, the "compiler" is really templating-with-manual-wiring.
 
 | Repo | Ecosystem | Detected `test_command` | Conf | Notes |
 |---|---|---|---|---|
-| command_iq | node pnpm **monorepo** | `pnpm test` (→ turbo wrapper) | 0.9 | real `claims:` frontmatter + real evidence dir both detected |
+| private-corpus | node pnpm **monorepo** | `pnpm test` (→ turbo wrapper) | 0.9 | real `claims:` frontmatter + real evidence dir both detected |
 | wicked-bus | node single-package | `npm test` (→ `vitest run`) | 0.9 | `coverage/` evidence dir detected |
 | Enterprise-AISDLC | python | `python3 -m pytest` | 0.55 | **ambiguity flagged**: Makefile `test:` AND pytest both present |
 | memos | **go** (foreign, no package.json) | `go test ./...` | 0.9 | clean foreign-ecosystem detection |
@@ -38,7 +38,7 @@ repo, the "compiler" is really templating-with-manual-wiring.
 
 ## Honest caveats (what Phase-0 did NOT prove)
 
-- **Claims surface is the real next problem.** Only command_iq had a
+- **Claims surface is the real next problem.** Only private-corpus had a
   structured `claims:` convention to detect. The other 3 fell back to
   `commit-msg` (a stub). The lint LOGIC was proven via staged fixtures,
   but in practice 3/4 repos have no claims doc to check. → Phase-2 emit

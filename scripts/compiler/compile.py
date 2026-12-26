@@ -78,7 +78,7 @@ def claim_specs(bindings: dict) -> list[dict]:
                 "source": b.get("source"), "confidence": b.get("confidence"),
             })
     # claims_surface: when the repo carries structured `claims:` docs (the
-    # command_iq shape), emit a claims-lint and gate on it too — every
+    # private-corpus shape), emit a claims-lint and gate on it too — every
     # success-claim in the docs must point to backing evidence. The lint is
     # just another verifiable command; the vault re-derives it like the rest.
     cs = bindings.get("claims_surface") or {}
