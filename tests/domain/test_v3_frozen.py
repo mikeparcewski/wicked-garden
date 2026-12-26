@@ -27,7 +27,8 @@ PROOF = {
     "prompts/repair_m.txt": "62779b9799c402a3c46c0a4858e5637544a7e27060093f145f8cf7cf50cd69b1",
     "cards/generic.md": "f1d2d08d5059d2cc1d1af53460d299f900e5b757aa225bd030a80d1a09e9c763",
     # garden#1548 (DES-1548, coord-approved): the derived kind counts a record update; statements carry concerns; the proof froze 6657f142ea3d.
-    "contract.json": "8a2be4460ac7305495d5a8d5f2c9f25a9f2a296e1317ca2f6adbcf23ba3baea4",
+    # garden#1767: contract text: both forms are valid; #1548 froze 8a2be4460ac7.
+    "contract.json": "bc175072638d93ca730ab77771afe3ec9377177e42870d82d38ac411048ee951",
     # garden#1599 (DES-1599, coord-approved): each DETAIL carries its own kind, the housekeeping list is spelled out, a business RULE cites only business statements; the proof froze 00ddf9bf9ccb.
     # garden#1545 (DES-1545-t18 B-min, coord-approved): every business sentence cites only business statements, a lookup, a re-read or a write of
     # values set elsewhere that only handles its status is housekeeping, and a mixed DETAIL is split in two (garden#1607); #1599 froze f9514b6ba567.
