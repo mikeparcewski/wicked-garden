@@ -14,9 +14,9 @@
   },
   "dependencies": {
     "@astrojs/react": "^7.0.0",
-    "@fontsource-variable/archivo": "^5.2.8",
-    "@fontsource-variable/hanken-grotesk": "^5.0.0",
-    "@fontsource-variable/jetbrains-mono": "^5.0.0",
+    "@fontsource-variable/archivo": "^6.0.0",
+    "@fontsource-variable/hanken-grotesk": "^6.0.0",
+    "@fontsource-variable/jetbrains-mono": "^6.0.0",
     "astro": "^7.0.0",
     "motion": "^15.0.0",
     "react": "^19.0.0",
