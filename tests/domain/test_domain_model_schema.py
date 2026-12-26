@@ -340,3 +340,38 @@ def test_a_non_string_id_is_reported_not_raised():
     _rules(doc)[0]["id"] = {}
     errors = validate_document(doc)
     assert errors and all(isinstance(e, str) for e in errors)
+
+
+# --- garden#1767: `of` is one claim index or a list of them ----------------------
+
+def _with_of(of, listed=False):
+    """The core-built model with a value claim (index 3) on its Checked statement (claims 0 to 2)."""
+    doc = core_v3()
+    rule = next(r for r in _rules(doc) if r["status"] == "Checked")
+    if listed:
+        rule = copy.deepcopy(rule)
+        rule["id"] += "~r0"
+        doc["metadata"]["statements"] = [rule]
+    rule["claims"].append({"i": 3, "type": "value", "text": "`1.5`", "ranges": rule["claims"][0]["ranges"], "of": of})
+    return doc
+
+
+def test_a_value_claim_names_one_claim_by_its_number_or_by_a_list():
+    for listed in (False, True):
+        for of in (0, 2, [0], [0, 1], []):
+            doc = _with_of(of, listed=listed)
+            before = copy.deepcopy(doc)
+            assert validate_document(doc) == [], (listed, of)
+            assert doc == before  # the check reads the document, it does not rewrite it
+
+
+def test_of_is_a_whole_number_in_either_form():
+    for bad in (0.0, 0.5, True, "0", None, {}):
+        assert any("/of" in e and "is not of type" in e for e in validate_document(_with_of(bad))), bad
+        assert any("/of/0" in e and "is not of type" in e for e in validate_document(_with_of([bad]))), bad
+
+
+def test_the_vendored_schema_itself_is_not_widened():
+    validate_document(_with_of(0))
+    of = load_schema()["$defs"]["rule"]["properties"]["claims"]["items"]["properties"]["of"]
+    assert of == {"type": "array", "items": {"type": "integer"}}

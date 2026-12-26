@@ -24,6 +24,11 @@ vendored ``domain-model.schema.json`` uses):
    round-trip join, and the SymbolId-reference shape of legacy_components /
    provenance.ref (a reference, never a bare copy of the symbol's body).
 
+A value claim's ``of`` may be one whole number or a list of them (garden#1767): the
+extraction contract writes one, and wicked-core before 0.20.0 carried it so into the
+model. The vendored schema knows the list only and stays byte-identical to its owner,
+so the check widens that one field itself.
+
 Usage:
     validate_domain_model.py doc.json [doc2.json ...]
 
@@ -32,6 +37,7 @@ Exit 0 iff every document is conformant; prints one line per error otherwise.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import sys
@@ -46,6 +52,15 @@ SCHEMA_PATH = _REPO_ROOT / "skills" / "domain" / "vendor" / "domain-model.schema
 @lru_cache(maxsize=1)
 def load_schema() -> dict[str, Any]:
     return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def _checked_schema() -> dict[str, Any]:
+    """The vendored schema, with ``of`` also taken as one whole number (garden#1767)."""
+    schema = copy.deepcopy(load_schema())
+    of = schema["$defs"]["rule"]["properties"]["claims"]["items"]["properties"]["of"]
+    of["type"] = ["integer", "array"]
+    return schema
 
 
 @lru_cache(maxsize=1)
@@ -208,7 +223,7 @@ def _conforms(instance: Any, schema: dict[str, Any], root: dict[str, Any]) -> bo
 
 def _schema_errors(doc: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    _validate(doc, load_schema(), "", load_schema(), errors)
+    _validate(doc, _checked_schema(), "", _checked_schema(), errors)
     # Stable order for deterministic output / diffs.
     return sorted(errors)
 
