@@ -244,6 +244,13 @@ column in the ledger). If the baseline artifact is absent, this is
 
 Review any specification notes from the test plan writer. Factor these into your verdict — a FAIL caused by a specification mismatch is `SPECIFICATION_BUG`, not `IMPLEMENTATION_BUG`.
 
+**Criteria the executor added.** This holds for every review. A criterion under the scenario's
+`## Added from the run's acceptance list` heading was put there by the executor. Report each one by
+name, and compare it with the run's acceptance list when your input holds that list; say so when it
+does not. A criterion the list does not hold is no claim of the scenario. An added criterion never
+counts towards a PASS, compared or not: a PASS rests on the scenario's other criteria alone, and
+with none of those left the verdict is FAIL with `reason: inconclusive`.
+
 ### 5. Evaluate Step-Level Verdicts
 
 | Step Verdict | Condition |

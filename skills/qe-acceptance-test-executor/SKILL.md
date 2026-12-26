@@ -214,11 +214,17 @@ Stdio-only steps stay seat steps.
    named `test()` blocks and keep each planned assertion and its link to the corresponding step.
    Rerun the check with the final filenames. If full coverage still exceeds either limit, report
    the size, case count, and affected checks before declaring any cases.
-4. Write `{EVIDENCE_DIR}/acceptance/acceptance.json`, flat beside the cases (below), only after
+4. Compare the cases with `{EVIDENCE_DIR}/scenario.md` before you declare them: it must state what
+   every `test()` asserts. The reviewer judges a case that asserts something the scenario does not
+   claim as defective, also when it passed. When an acceptance criterion of the run is missing there
+   (the plan's `SCENARIO GAP` lines name them), append it to that copy under
+   `## Added from the run's acceptance list`, in the list's own words. Only add: never remove or
+   reword a claim, and never add one that is not in that list; drop such an assertion instead.
+5. Write `{EVIDENCE_DIR}/acceptance/acceptance.json`, flat beside the cases (below), only after
    the preflight exits successfully.
-5. Run `node --check` on every case file in the seat and record each result in a step file. That
+6. Run `node --check` on every case file in the seat and record each result in a step file. That
    needs no listener.
-6. On a redo, your input may carry the previous attempt's engine acceptance record: read why each
+7. On a redo, your input may carry the previous attempt's engine acceptance record: read why each
    case failed or did not run, then fix the case if the case was wrong. Never weaken an assertion
    to make a case pass.
 

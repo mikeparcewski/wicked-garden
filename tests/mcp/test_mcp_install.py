@@ -253,6 +253,7 @@ def test_second_install_updates_in_place(rig):
 
 def test_secret_missing_is_disclosed_not_failed(rig):
     with FakeDaemon() as daemon:
+        daemon.routes[("GET", SAVE)] = (200, {"servers": [], "discovered": []})
         daemon.routes[("POST", PREVIEW)] = (409, {"code": "secret_missing", "message": "env ref unresolved"})
         code, out = rig.run("--dir", str(rig.srv), "--crew-url", daemon.origin, "--json")
 
@@ -310,6 +311,7 @@ def test_an_installer_without_the_verb_is_skipped(rig):
 
 def test_registry_refusal_exits_1_with_the_daemons_message(rig):
     with FakeDaemon() as daemon:
+        daemon.routes[("GET", SAVE)] = (200, {"servers": [], "discovered": []})
         daemon.routes[("POST", PREVIEW)] = (400, {"error": "args[0] must be absolute"})
         code, out = rig.run("--from-run", "--crew-url", daemon.origin, "--cli", "none")
 
@@ -696,7 +698,7 @@ def _dry_run(rig, daemon):
                           capture_output=True, text=True, timeout=120, env=rig.env, cwd=rig.tree)
 
 
-@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("status", [401, 403, 404])
 def test_the_dry_run_plans_on_a_daemon_that_gives_it_no_credential(rig, status):
     """wicked-crew#2201: under auth required the plan unit holds no capability (it is armed for the consented install alone), so
     the registry read answers 401. The plan only shows writes: it must still plan, and the install re-checks the key with its own."""
@@ -708,6 +710,44 @@ def test_the_dry_run_plans_on_a_daemon_that_gives_it_no_credential(rig, status):
     plan = json.loads(done.stdout.strip().splitlines()[-1])
     assert plan["dry_run"] is True and plan["key"] == "acme-notes" and [c["id"] for c in plan["choices"]] == ["worker", "operator"]
     assert not rig.root.exists() and rig.calls("npm") == []
+    _says_unchecked(plan, f"HTTP {status}")
+
+
+def _says_unchecked(plan, why):
+    """garden#1718: the person consents to what the card lists, so every choice says the key went unchecked."""
+    assert plan["key_check"] == "not_checked"
+    for choice in plan["choices"]:
+        row, = [w["what"] for w in choice["writes"] if "registry entry" in w["what"]]
+        assert "NOT CHECKED" in row and "key acme-notes" in row and why in row
+
+
+def test_the_dry_run_with_no_daemon_says_the_key_went_unchecked(rig):
+    code, plan = rig.run("--from-run", "--dry-run", "--json", "--crew-url", closed_origin())
+    assert code == 0, plan
+    _says_unchecked(plan, "no daemon at")
+
+
+def test_an_install_on_a_registry_with_no_list_route_refuses_before_writing(rig):
+    """garden#1718: a 404 is an answer that checked nothing; it is not a free key. The plan says so, the install refuses."""
+    with FakeDaemon() as daemon:
+        _registry(daemon)
+        del daemon.routes[("GET", SAVE)]
+        code, out = rig.run("--from-run", "--crew-url", daemon.origin)
+    assert code == 1, out
+    assert "cannot read the registry" in out["error"] and "HTTP 404" in out["error"]
+    assert [r["method"] for r in daemon.requests] == ["GET"] and not rig.root.exists()
+
+
+def test_a_check_that_fails_right_before_the_save_saves_nothing(rig):
+    """The daemon drops only the second read of the list: the key is unknown, so nothing is previewed or saved."""
+    lists = iter([(200, {"servers": [], "discovered": []})])
+    with FakeDaemon() as daemon:
+        _registry(daemon)
+        daemon.routes[("GET", SAVE)] = lambda _req: next(lists)  # the second read raises: the connection is cut
+        code, out = rig.run("--from-run", "--crew-url", daemon.origin)
+    assert code == 0, out
+    assert out["registered"] is False and "no daemon at" in out["reason"]
+    assert [r["method"] for r in daemon.requests] == ["GET", "GET"], "nothing previewed or saved"
 
 
 def test_the_dry_run_still_refuses_a_registry_that_errors(rig):
@@ -772,7 +812,7 @@ def test_the_dry_run_plans_each_target_and_writes_nothing(rig):
     lines = done.stdout.strip().splitlines()
     assert len(lines) == 1, "ONE JSON line on stdout"
     plan = json.loads(lines[0])
-    assert plan["dry_run"] is True and plan["key"] == "acme-notes"
+    assert plan["dry_run"] is True and plan["key"] == "acme-notes" and plan["key_check"] == "checked"
     worker, operator = plan["choices"]
     assert (worker["id"], worker["default"], operator["id"]) == ("worker", True, "operator")
     assert worker["label"] == "Install for workers" and operator["label"] == "Also install into my CLIs"
