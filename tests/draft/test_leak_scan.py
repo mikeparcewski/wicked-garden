@@ -303,3 +303,60 @@ def test_a_record_name_is_caught_before_a_footnote_and_reported_once():
     for name in (saved, f"records/{saved}", f"records/{request}"):
         found = [f for f in ls.scan(f"<p>Seats available ({name})</p>")["findings"] if f["kind"] == "state-path"]
         assert len(found) == 1, (name, found)
+
+
+def test_a_record_name_is_found_when_other_characters_touch_it():
+    request = "person-request-" + "0123456789abcdef01234567" + ".md"
+    saved = f"conversation-room-3-to-{RUN}.md"
+    person = f"person-room-3-to-{RUN}.md"
+    cases = {
+        "letters before": "<p>See{n}</p>",
+        "letters after": "<p>{n}and more</p>",
+        "letters of the neighbouring elements": "<p><b>Source</b><i>{n}</i><b>page</b></p>",
+        "speaker notes": "<aside class='notes'>See{n}next</aside>",
+        "a label": '<img alt="See{n}next" />',
+        "a comment": "<!-- See{n}next -->",
+        "a hidden element beside it": "<p>Seats<span hidden>x</span>{n}<span hidden>x</span></p>",
+    }
+    for name in (request, saved, person):
+        for case, html in cases.items():
+            found = ls.scan(html.replace("{n}", name))["findings"]
+            assert [f["kind"] for f in found] == ["state-path"], (case, name, found)
+        for mark in ("​", "‍", "⁠", "﻿", "­", "&shy;", "&#8203;", "<wbr>"):
+            split = name[:9] + mark + name[9:-6] + mark + name[-6:]
+            for html in (f"<p>Seats ({split})</p>", f"<p>Seats (records/{split})</p>"):
+                found = ls.scan(html)["findings"]
+                assert [f["kind"] for f in found] == ["state-path"], (ascii(mark), html, found)
+
+
+def test_a_record_name_split_by_a_hidden_element_is_found_once():
+    request = "person-request-" + "0123456789abcdef01234567" + ".md"
+    for folder in ("", "records/"):
+        split = f"{folder}{request[:20]}<span hidden>x y</span>{request[20:]}"
+        for html, where in ((f"<p>Seats ({split})</p>", "text"),
+                            (f"<aside class='notes'>Seats (<b>{split}</b>)</aside>", "notes")):
+            found = ls.scan(html)["findings"]
+            assert [(f["kind"], f["where"]) for f in found] == [("state-path", where)], (html, found)
+    # a hidden element elsewhere in the paragraph does not report a name twice
+    for folder in ("", "records/"):
+        found = ls.scan(f"<p>Seats ({folder}{request}) <span hidden>x</span></p>")["findings"]
+        assert len(found) == 1, found
+
+
+def test_a_record_cited_with_its_folder_is_found_when_letters_follow_it():
+    for name in ("person-request-" + "0123456789abcdef01234567" + ".md", f"person-room-3-to-{RUN}.md"):
+        for attr in ("data-source", "data-sources", "data-src-path", "data-cite"):
+            found = ls.scan(f'<p {attr}="records/{name}next">Seats available</p>')["findings"]
+            assert [f["kind"] for f in found] == ["state-path"], (attr, name, found)
+            assert ls.scan(f'<p {attr}="{name}next">Seats available</p>')["ok"] is True  # a bare name is a citation
+
+
+def test_public_names_with_touching_or_invisible_characters_stay_clean():
+    for name in ("person-guide.md", "person-request-guide.md", "person-add-to-team.md", "conversation-notes.md"):
+        for html in (f"<p>See{name}next</p>", f"<p>person​-{name[7:]}</p>",
+                     f"<p>{name[:9]}<span hidden>x</span>{name[9:]}</p>"):
+            assert ls.scan(html)["ok"] is True, html
+
+
+def test_an_invisible_character_still_separates_words_for_the_other_checks():
+    assert kinds("<p>I used​SearchEntity to draft this.</p>") == {"narration"}

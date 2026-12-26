@@ -254,6 +254,25 @@ def test_unassigned_statements_are_validated_even_outside_a_rule_group():
     assert any("statements/0" in e and "provenance.ref" in e for e in validate_document(doc))
 
 
+def test_a_repeated_id_in_the_unassigned_statements_is_reported():
+    doc = core_v3()
+    first, second = (copy.deepcopy(r) for r in _rules(doc)[:2])
+    doc["metadata"]["statements"] = [first, second]
+    assert validate_document(doc) == []  # two different ids
+    second["id"] = first["id"]  # another statement under the same id
+    errors = validate_document(doc)
+    assert errors == [f"metadata/statements/1: duplicate id {first['id']} within metadata.statements"]
+
+
+def test_a_malformed_unassigned_statement_id_is_an_error_not_a_crash():
+    doc = core_v3()
+    first, second = (copy.deepcopy(r) for r in _rules(doc)[:2])
+    first["id"] = second["id"] = ["RULE-001"]
+    doc["metadata"]["statements"] = [first, second, 7]
+    errors = validate_document(doc)
+    assert errors and not any("duplicate id" in e for e in errors)
+
+
 def test_a_1_2_0_statement_must_carry_its_key_and_status():
     doc = core_v3()
     rule = _rules(doc)[0]

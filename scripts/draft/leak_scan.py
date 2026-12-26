@@ -56,18 +56,18 @@ _PERSON_RECORD = r"person-(?:request-[0-9a-f]{24}|[\w.-]{1,128}-to-" + _UUID + r
 _STATE_PATH = re.compile(
     r"(?:\.wicked-crew\b|\.wicked-qe\b|wicked-interactive" + _SEP + r"docs\b|interactive-(?:drafts|chats|edits|reviews)\b"
     r"|\battempt-[0-9a-f]{8}-[0-9a-f-]{8,}|\b(?:sources|records)" + _SEP + r"(?:(?:brief|conversation|message|run|doc|attachment|page|MANIFEST)-|"
-    + _PERSON_RECORD + r"(?![a-z]))"
+    + _PERSON_RECORD + r")"
     r"|\brefine-[0-9a-f]{8}-[0-9a-f-]{8,}"
     # a home directory (macOS, Linux, Windows) or a temp folder of the host
     r"|/(?:Users|home)/[^/\s\"'<>]+/|[A-Za-z]:\\Users\\|/private/(?:tmp|var/folders)/|/tmp/crew-)",
     re.IGNORECASE,
 )
 # Bare owner-record filenames are valid line citations. They should never be printed
-# on a handout, in speaker notes or in accessible labels.
-_CHAT_RECORD = re.compile(
-    r"(?<![a-z])(?:" + _PERSON_RECORD + r"|conversation-[\w.-]{1,128}-to-" + _UUID + r"\.md)(?![a-z])",  # a footnote number can stand on either side
-    re.IGNORECASE,
-)
+# on a handout, in speaker notes or in accessible labels. Any character may touch them: the code
+# inside the name, not its edges, is what tells it from a public file.
+_CHAT_RECORD = re.compile(_PERSON_RECORD + r"|conversation-[\w.-]{1,128}-to-" + _UUID + r"\.md", re.IGNORECASE)
+# Characters a reader does not see: soft hyphen, zero-width, direction and variation marks.
+_INVISIBLE = re.compile("[\u00ad\u034f\u061c\u180b-\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]")
 _CITATION_ATTRS = {"attr:data-source", "attr:data-sources", "attr:data-src-path", "attr:data-cite"}
 # The self-check's own verdict words. "self-check" alone is subject vocabulary ("the device runs a self-check");
 # only the drafting check's verdict or its running is execution metadata.
@@ -117,6 +117,10 @@ def _excerpt(text: str, start: int, end: int) -> str:
     hi = min(len(text), end + 30)
     out = re.sub(r"\s+", " ", text[lo:hi]).strip()
     return out[:_EXCERPT]
+
+
+def _record_names(text: str) -> list[str]:
+    return [m.group() for m in _CHAT_RECORD.finditer(_INVISIBLE.sub("", text))]
 
 
 def _in_notes(node: Node) -> bool:
@@ -413,15 +417,17 @@ def _units(html: str) -> list[tuple[str, str, str]]:
     units: list[tuple[str, str, str]] = []
     css_sources: list[tuple[str, str]] = []  # read together: a custom property set in one is used in another
 
-    def block_text(node: Node) -> str:
+    def block_text(node: Node, skip_hidden: bool = False) -> str:
         out: list[str] = []
         for c in node.children:
+            if skip_hidden and "hidden" in c.attrs:
+                continue
             if c.tag == "#text":
                 out.append(c.text)
             elif c.tag == "br":
                 out.append(" ")  # a rendered line break is a word boundary
             elif c.tag in _INLINE:
-                out.append(block_text(c))
+                out.append(block_text(c, skip_hidden))
         return "".join(out)
 
     for node in doc.root.walk():
@@ -452,7 +458,12 @@ def _units(html: str) -> list[tuple[str, str, str]]:
             continue  # its words are read with the block it sits in
         text = block_text(node)
         if text.strip():
-            units.append(("notes" if _in_notes(node) else "text", locator, text))
+            where = "notes" if _in_notes(node) else "text"
+            units.append((where, locator, text))
+            # An element with the `hidden` attribute can split a private record's name that the reader sees whole.
+            # One hidden with CSS is not recognized here, so a name it splits can still be missed.
+            joined = _record_names(text)
+            units += [(where, locator, name) for name in _record_names(block_text(node, True)) if name not in joined]
     return units + _css_units(css_sources)
 
 
@@ -477,14 +488,14 @@ def scan(html: str, run_ids: list[str] | None = None) -> dict:
             continue
         # HTML renders a run of whitespace (a line break in the source) as one space; so is it read, on every surface.
         text = re.sub(r"\s+", " ", raw)
-        paths = list(_STATE_PATH.finditer(text))
-        for m in paths:
+        for m in _STATE_PATH.finditer(text):
             hit("state-path", where, locator, text, m)
         if where not in _CITATION_ATTRS:
-            for m in _CHAT_RECORD.finditer(text):
-                # Named with its folder it is reported once, above.
-                if not any(p.start() < m.end() and m.start() < p.end() for p in paths):
-                    hit("state-path", where, locator, text, m)
+            # Named with its folder it is reported once, above. Only this check drops invisible characters:
+            # for the word checks below they still separate words.
+            bare = _INVISIBLE.sub("", _STATE_PATH.sub(" ", text))
+            for m in _CHAT_RECORD.finditer(bare):
+                hit("state-path", where, locator, bare, m)
         for rx in id_res:
             m = rx.search(text)
             if m is not None:

@@ -230,7 +230,14 @@ def _extra_invariants(doc: dict[str, Any]) -> list[str]:
     # A statement no requirement holds carries the same provenance as a business rule.
     meta = doc.get("metadata")
     unassigned = meta.get("statements") if isinstance(meta, dict) else None
+    listed: set[str] = set()
     for i, item in enumerate(unassigned if isinstance(unassigned, list) else []):
+        # A group cites these statements by id, so an id names one of them.
+        iid = item.get("id") if isinstance(item, dict) else None
+        if isinstance(iid, str):
+            if iid in listed:
+                errors.append(f"metadata/statements/{i}: duplicate id {iid} within metadata.statements")
+            listed.add(iid)
         prov = item.get("provenance") if isinstance(item, dict) else None
         ref = prov.get("ref") if isinstance(prov, dict) else None
         if ref is not None and not _looks_like_reference(ref):
