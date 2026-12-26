@@ -501,8 +501,8 @@ In an engine-started review, get `{QE_PACKAGE_JSON}` with
 `wicked-garden path package.json` from your current directory.
 
 ```javascript
-// 0. An engine review reads its package file first: a bad one stops here, before a verdict exists
-//    that no manifest could be built for. Any other repository may have no package.json: its verdict
+// 0. An engine review reads its package file first: a bad one stops this script here. The engine
+//    may still record the verdict from your reply. Any other repository may have no package.json: its verdict
 //    is recorded all the same, and only the manifest (step 3) needs the file.
 import { readFileSync } from 'node:fs';
 const versionIn = (file) => JSON.parse(readFileSync(file, 'utf8')).version;

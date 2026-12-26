@@ -1,0 +1,2 @@
+category: fixed
+An unattended Claude Code job, such as `claude -p`, is no longer held when garden's setup was never finished. Before, the prompt hook held the prompt, and Claude Code ended with success although no work was done. The job now runs without garden's steering. A person in a session is still asked to finish setup, also when they steer it from another device with Remote Control. Garden relies on what Claude Code reports: another kind of session that it reports as unattended is not asked.

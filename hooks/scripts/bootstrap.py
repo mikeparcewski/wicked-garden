@@ -1228,6 +1228,16 @@ def main():
                         setup_confirmed=False,
                     )
 
+            # Same rule as prompt_submit._is_unattended: nobody can answer the setup wizard.
+            # A bridge (Remote Control) has a person at the other end.
+            attended = os.environ.get("CLAUDE_CODE_SESSION_ATTENDED")
+            bridge = os.environ.get("CLAUDE_CODE_ENVIRONMENT_KIND") == "bridge"
+            if not bridge and (attended == "0" or (
+                attended is None and os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli"
+            )):
+                print(json.dumps({"continue": True}))
+                return
+
             print(json.dumps({
                 "hookSpecificOutput": {
                     "hookEventName": "SessionStart",
