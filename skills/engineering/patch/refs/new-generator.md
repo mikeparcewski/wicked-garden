@@ -200,10 +200,12 @@ from generators import {language}_generator
 
 ### Step 6: Run Tests
 
-From a Garden source checkout with the test dependencies installed, run both checks.
+These tests are part of the Garden source, not of the installed package. Set `GARDEN_CHECKOUT` to
+your source checkout, install the test dependencies there and run both checks.
 ```bash
-python3 scripts/engineering/patch/tests/test_conformance.py
-python3 -m pytest scripts/engineering/patch/tests/ -q
+cd "$GARDEN_CHECKOUT/scripts/engineering/patch"
+python3 tests/test_conformance.py
+python3 -m pytest tests/ -q
 ```
 
 Verify:
