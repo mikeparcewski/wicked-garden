@@ -535,7 +535,7 @@ def _check_vault_dependency():
 
         return (
             "[wicked-vault] REQUIRED but not installed.\n"
-            "Install now: npx wicked-vault-install  (or: npm i -g wicked-vault)\n"
+            "Install now: npm install -g wicked-vault@latest\n"
             "wicked-vault is the evidence backend wicked-loom re-runs every "
             "gate's verifier against — without it, produces-gates fail closed."
         )
