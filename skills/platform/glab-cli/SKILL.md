@@ -49,7 +49,7 @@ python3 scripts/glab_ops.py diagnose
 # Specific project
 python3 scripts/glab_ops.py diagnose --project group/project
 
-# With suggested fixes
+# Review suggestions first. Preserve local lockfile edits before any change.
 python3 scripts/glab_ops.py diagnose --suggest-fixes
 ```
 
@@ -63,7 +63,7 @@ Merge request management at scale.
 # List MRs needing review
 python3 scripts/glab_ops.py mr-review-queue
 
-# MRs ready to merge (approved + passing)
+# List candidates. Verify pipeline and approvals on the current commit.
 python3 scripts/glab_ops.py mr-merge-ready --dry-run
 
 # MR health check

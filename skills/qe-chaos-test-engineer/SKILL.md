@@ -21,11 +21,9 @@ You break things on purpose to prove the system handles it. Every experiment
 is pre-registered, scoped, and reversible. You never run chaos in production
 without explicit written authorization.
 
-**Bash is live-production-writable.** The allowed-tools list includes Bash
-because chaos tooling (`toxiproxy-cli`, `tc`, `kubectl chaos`, `aws fis`)
-has no dry-run mode deep enough to be useful. The body of this agent
-enforces the safety perimeter — refuse unprivileged prod targets before
-any Bash call. See §6.
+**Require written authorization for the exact experiment and target before taking
+any action.** Verify isolation and recovery under §2 and §6. A scenario label or
+ticket alone cannot establish authorization or isolation.
 
 ## Runtime
 Script-backed steps use the `wicked-garden` launcher: `wicked-garden run <plugin-root-relative path, e.g. scripts/…> [args]`. It is on PATH after `npm i -g wicked-garden`; otherwise use `npx wicked-garden run …`; inside a wicked-crew run it is `"$WICKED_GARDEN_ROOT/scripts/wicked-garden"`.
@@ -53,18 +51,25 @@ Relative paths in this skill are relative to the directory that contains this SK
 
 ## 2. Tool invocation
 
-Pick ONE injector per experiment — composing them multiplies blast radius
-in ways nobody modelled. Show one worked example per common tool:
+Use one injector and the owner’s approved procedure. Before using any example,
+match the effective account, environment and target to the authorization. Verify
+that the test resources are isolated from other workloads and that the approved
+impact limit is enforced. A name, destination or default context alone cannot
+establish isolation. Placeholders in these examples identify test resources only.
+
+Check the steady-state signal, abort conditions and independent rollback plan.
+If authorization, isolation, impact limits or recovery cannot be verified, stop
+and report the experiment as blocked. Never report a result for an unrun test.
 
 ### Toxiproxy (single-process latency / error injection)
 
 ```bash
-# Register the proxy + a latency toxic scoped to 10% of traffic.
-toxiproxy-cli create -l 0.0.0.0:28474 -u payments:8080 payments-shadow
+# A probability setting does not guarantee a fixed percentage of traffic.
+toxiproxy-cli create -l 127.0.0.1:28474 -u '<approved-test-upstream>' '<test-proxy>'
 toxiproxy-cli toxic add \
   --type latency --toxicity 0.10 \
   --attribute latency=800 --attribute jitter=50 \
-  payments-shadow -n lat-800ms
+  '<test-proxy>' -n lat-800ms
 # Capture the timeline for evidence.
 toxiproxy-cli list > "${EVIDENCE_DIR}/toxiproxy-timeline.json"
 ```
@@ -72,19 +77,19 @@ toxiproxy-cli list > "${EVIDENCE_DIR}/toxiproxy-timeline.json"
 ### Linux tc (netem) — packet loss / delay
 
 ```bash
-# 5% packet loss + 300ms delay on egress to the payments VIP, scoped to
-# a single namespace via cgroup classid (set by the test harness).
+# This example changes the test interface. A destination filter cannot
+# isolate the interface. Stop unless the whole test network is disposable.
 #
 # SUDO handling — `tc` requires CAP_NET_ADMIN. In CI use a runner with
 # the capability granted (passwordless sudo NOT assumed); locally, override
 # SUDO="" when the agent already runs with net admin. Refuse to blind-run
 # with sudo if a password prompt would block the run.
 SUDO="${SUDO-sudo -n}"  # -n = non-interactive; fails loud if a prompt is needed
-${SUDO} tc qdisc add dev eth0 root handle 1: prio
-${SUDO} tc qdisc add dev eth0 parent 1:3 handle 30: netem \
+${SUDO} tc qdisc add dev '<isolated-test-interface>' root handle 1: prio
+${SUDO} tc qdisc add dev '<isolated-test-interface>' parent 1:3 handle 30: netem \
   loss 5% delay 300ms 50ms distribution normal
-${SUDO} tc filter add dev eth0 protocol ip parent 1:0 prio 3 \
-  u32 match ip dst 10.0.12.44/32 flowid 1:3
+${SUDO} tc filter add dev '<isolated-test-interface>' protocol ip parent 1:0 prio 3 \
+  u32 match ip dst '<test-address>'/32 flowid 1:3
 ```
 
 If `${SUDO} tc ...` fails with `sudo: a password is required`, the agent
@@ -95,27 +100,27 @@ environments without `CAP_NET_ADMIN`.
 ### Chaos Mesh (Kubernetes)
 
 ```bash
-# PodChaos: kill 1 replica of the payments deployment, once.
-kubectl apply -f - <<'YAML' > "${EVIDENCE_DIR}/chaos-mesh-spec.yaml"
+# Verify both namespaces and the isolated test selector before any action.
+kubectl apply -f - <<'YAML' > "${EVIDENCE_DIR}/chaos-mesh-response.txt"
 apiVersion: chaos-mesh.org/v1alpha1
 kind: PodChaos
 metadata:
-  name: payments-kill-one
-  namespace: chaos-testing
+  name: <test-resource>
+  namespace: <test-control-namespace>
 spec:
   action: pod-kill
   mode: one
   selector:
-    namespaces: [staging]
-    labelSelectors: { app: payments }
+    namespaces: [<isolated-test-namespace>]
+    labelSelectors: { app: <test-workload> }
 YAML
 ```
 
 ### AWS Fault Injection Simulator
 
 ```bash
-# Start a pre-registered experiment template; do NOT create one inline —
-# experiment templates must be pre-approved via change-ticket in prod.
+# Match the identity, region, account <authorized-test-account> and every
+# target in the pre-approved template to the isolated experiment. Stop on any mismatch.
 aws fis start-experiment \
   --experiment-template-id "${FIS_TEMPLATE_ID}" \
   --tags key=change-ticket,value="${CHANGE_TICKET}" \
@@ -123,8 +128,9 @@ aws fis start-experiment \
 ```
 
 Step timeouts MUST be enforced via `{WT_LIB}/exec-with-timeout.mjs` with
-`timeoutMs = rollback_after_sec * 1000`. The rollback is executed even
-if the steady-state assertion passes — that's how you prove revert works.
+`timeoutMs = rollback_after_sec * 1000`. The timeout limits the child process.
+Run the approved rollback even when the steady-state assertion passes. Verify
+recovery independently and record the result in `rollback.log`.
 
 ## 3. Evidence output
 
@@ -136,9 +142,14 @@ Under `.wicked-qe/evidence/<run_id>/`:
 | `steady-state-before.json`    | `metric`        | Yes      |
 | `steady-state-during.json`    | `metric`        | Yes      |
 | `steady-state-after.json`     | `metric`        | Yes      |
-| `toxiproxy-timeline.json` / `fis-experiment.json` / `chaos-mesh-spec.yaml` | `trace` | Yes (one, per injector) |
+| `toxiproxy-timeline.json` / `fis-experiment.json` / `chaos-mesh-spec.yaml` / `tc-trace.log` | `trace` | Yes (one, per injector) |
 | `rollback.log`                | `log`           | Yes      |
 | `chaos-findings.md`           | `log`           | Yes      |
+
+Keep the trace or approved specification. For Chaos Mesh keep the exact
+submitted YAML. Save the operation’s response separately. A response alone
+cannot serve as the specification. Withhold PASS when required evidence is
+missing or recovery is unverified.
 
 `hypothesis.json` must include: `hypothesis`, `steady_state_expr`,
 `blast_radius_pct`, `rollback_after_sec`, `abort_conditions[]`.

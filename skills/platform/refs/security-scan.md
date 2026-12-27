@@ -16,7 +16,9 @@ files when given a PR number). Then run, gracefully skipping any absent tool:
 
 ```bash
 SC=$(command -v semgrep || true); GL=$(command -v gitleaks || true); NPM=$(command -v npm || true)
-TMP="${TMPDIR:-/tmp}"
+# Keep this run’s reports separate. Stop if the directory already exists.
+TMP="${TMPDIR:-${TEMP:-/tmp}}/wicked-reports-$$-${RANDOM}"
+(umask 077 && mkdir "$TMP") || exit 1
 # Secrets — gitleaks. NOTE: exit 1 means "leaks found", NOT a tool error; ignore exit code, read the JSON.
 [ -n "$GL" ] && gitleaks detect --no-banner --redact -f json --report-path "$TMP/gitleaks.json" >/dev/null 2>&1; echo "gitleaks: ${GL:-ABSENT}"
 # SAST — semgrep auto ruleset (carries CWE/OWASP/severity per finding).

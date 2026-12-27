@@ -76,8 +76,9 @@ Parse each `### Step N: description (cli-name)` section in order:
    directly — prefer it over the shell chain when possible.
 
 ```bash
-# Cross-platform tmp dir: TMPDIR (Unix), TEMP (Windows Git Bash), fallback /tmp
-WT_TMP="${TMPDIR:-${TEMP:-/tmp}}"
+# Create a private directory for this step. Stop if the name is already in use.
+WT_TMP="${TMPDIR:-${TEMP:-/tmp}}/wt-step-$$-${RANDOM}"
+(umask 077 && mkdir "$WT_TMP") || exit 1
 
 # timeout → gtimeout (macOS coreutils) → bare (last resort; warn)
 if command -v timeout >/dev/null 2>&1; then

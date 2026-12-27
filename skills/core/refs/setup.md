@@ -261,7 +261,9 @@ One pass, through wicked-crew's projects: a project named after the folder, each
 
 Show the discovered list: each repo's `rel`, `name`, `remote_key` and `languages` (an empty list is a legacy layout, still onboarded), the `learn` folders, and each `skipped` entry with its reason. Discovery looks 2 levels deep; if the user says repos sit deeper, run discover again with `--max-depth N` and pass the same flag below.
 
-Confirm. **INTERACTIVE mode**: native prompt header "Workspace", options "Onboard all (Recommended)" = "Project {project}: register and onboard {N} repos, learn {M} folders" / "Choose repos" = "Name the repos to onboard (via Other)". **PLAIN_TEXT mode**: show the numbered list and proceed with all of it (this step's non-interactive default; it does not STOP). Then run:
+Confirm the workspace scope before running `onboard`. Explain that `--only` limits repository registration and attachment. Eligible notes from **all** discovered `learn` locations, including any listed root files, still go to the configured knowledge store, which can be shared. Ask the user to review those locations for sensitive material. If any location is outside the agreed scope, stop. Run discovery again from a narrower folder if needed.
+
+In **INTERACTIVE mode**, use the native “Workspace” prompt. Offer “Onboard all”, “Choose repos” and “Cancel”. In **PLAIN_TEXT mode**, give the same numbered choices, then **STOP and wait**. In either mode, verify and echo the selected repositories and the full list of approved `learn` locations. Resolve any ambiguity before continuing. Pass `--only` when a subset was chosen.
 
 ```bash
 wicked-garden run scripts/setup/workspace.py onboard [--only <rel-or-name>,...] [--max-depth N]

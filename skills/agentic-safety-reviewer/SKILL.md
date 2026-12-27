@@ -135,9 +135,9 @@ wicked-garden run scripts/agentic/pattern_scorer.py \
 wicked-garden run scripts/agentic/issue_taxonomy.py \
   --findings findings.json --agents agents.json --format json > safety-report.json
 
-# Search for PII patterns
-grep -r "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}" \
-  --include="*.log" /path/to/logs
+# List approved log files that may contain email addresses
+grep -rlE --include="*.log" \
+  '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}' /path/to/logs
 
 # Find prompt injection vulnerabilities
 grep -r "f\"{.*user.*}\"" --include="*.py" .

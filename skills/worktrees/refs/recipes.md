@@ -19,13 +19,8 @@ If DANGLING: re-commit working-tree changes yourself, or `git cherry-pick <sha>`
 ## 2. Find orphan branches with unique work (no worktree on disk)
 
 ```bash
-# Local branches with unique commits not in main
-git for-each-ref refs/heads/ --format='%(refname:short)' \
-  | xargs -I{} sh -c 'unique=$(git rev-list --count origin/main..{} 2>/dev/null); [ "${unique:-0}" -gt 0 ] && echo "{}: $unique unique"'
-
-# Remote crew/* branches with unique commits not in main
-git for-each-ref refs/remotes/origin/crew/ --format='%(refname:short)' \
-  | xargs -I{} sh -c 'unique=$(git rev-list --count origin/main..{} 2>/dev/null); [ "${unique:-0}" -gt 0 ] && echo "{}: $unique unique"'
+# List local branches and remote crew branches whose tips are outside origin/main.
+git for-each-ref --no-merged=origin/main --format='%(refname)' refs/heads/ refs/remotes/origin/crew/
 ```
 
 Each such branch needs an explicit salvage decision — do NOT bulk-delete on the assumption that "no worktree = no work".
@@ -48,17 +43,17 @@ git push origin salvage-<topic>
 
 ## 4. Safe delete of worktree + branch
 
-Only delete after step 1 returns empty.
+Work from another checkout. Confirm with the owner that the linked worktree is idle and can be removed. Use `git worktree list --porcelain` to match the absolute `worktree_path`, `refs/heads/<local_branch>` and HEAD. Stop if locked, detached, missing or uncertain.
 
 ```bash
-# 1. Verify content is in main (MUST be empty before proceeding)
-git log origin/main..<branch-name> --oneline
-
-# 2. Then delete (only if step 1 was empty)
-git worktree unlock <path> 2>/dev/null   # in case it's locked
-git worktree remove --force <path>
-git branch -D <branch-name>
+# Set worktree_path and local_branch (without refs/heads/) to the confirmed values. Check the actual worktree.
+git -C "${worktree_path:?}" status --porcelain --untracked-files=all --ignored &&
+  git merge-base --is-ancestor "refs/heads/${local_branch:?}" origin/main
 ```
+
+Both commands must succeed and status must be empty. Preserve any local files first. If the path, branch or HEAD has changed, stop and recheck.
+
+Run `git worktree remove -- "$worktree_path"` only after those checks. If it succeeds and the branch tip is still the verified commit, use `git branch -d -- "$local_branch"`. Stop on any refusal. Leave locks and force options alone.
 
 ## 5. Salvage classification (per candidate branch)
 

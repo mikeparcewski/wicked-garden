@@ -35,7 +35,7 @@ python3 scripts/glab_ops.py mr-review-queue
 
 ### mr-merge-ready
 
-Find MRs approved and passing CI.
+List candidates by approval and merge status. The fallback can return an unfiltered list. Verify the current commit’s pipeline and required approvals separately before merging.
 
 ```bash
 python3 scripts/glab_ops.py mr-merge-ready --dry-run
