@@ -52,8 +52,10 @@ scratch="$(mktemp -d)" || exit 1
 WICKED_QE_LEDGER_DIR="$scratch" WICKED_BUS_DATA_DIR="$scratch/bus" node bin/qe-run.mjs receipt.spec.json
 ```
 
-Each ledger write also sends `wicked.test.*` events. `WICKED_BUS_DATA_DIR` keeps them off your
-real bus. Never point a run at the Crew you work with (port 7701) or at your own `~/.wicked-crew`.
+When `wicked-bus` is on PATH, the ledger can emit `wicked.test.*` events for selected
+operations such as creating a scenario or run. Delivery is best effort. Keep
+`WICKED_BUS_DATA_DIR` pointed at the scratch directory. Never point a run at the Crew
+you work with (port 7701) or at your own `~/.wicked-crew`.
 
 Read `claim`, `claim_reason`, `evidence_dir` and `manifest` in the printed JSON. A heading
 of “Order details” instead of “Receipt” should fail the assertion. A missing heading can time

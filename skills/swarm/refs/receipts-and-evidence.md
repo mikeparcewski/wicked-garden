@@ -10,8 +10,8 @@ can't re-derive it, it isn't proven — it's a claim, and claims are rejected.
 | Mechanism | Use it for |
 |-----------|------------|
 | `/wicked-garden-prove <claim> --by "<cmd>" [--verifier ...]` | The one-line receipt: runs the command, freezes its real exit code as wicked-vault evidence, gates by **re-running** the verifier. Exit 0 only on a re-derived PASS; **fail-closed** (exit 3) when the backend is down — never a vacuous pass. Works on **interim** artifacts too (prove a produce the moment it exists). |
-| `/wicked-garden-prove ... --with-attestations` | Hard gates (review / incident / migrate). Stays REJECT (`UNATTESTED`) until an **independent** evaluator runs `wicked-vault attest <id> --opinion pass`. The doer's own evidence cannot satisfy it — that is the anti-self-grade point. |
-| `wicked-vault attest <id> --opinion pass --evaluator <who>` | The independent sign-off itself. Fails closed on `evaluator == creator` and on weak/ambient identity (record under an explicit `--actor`, default `garden-prove`). |
+| `/wicked-garden-prove ... --with-attestations` | A hard gate requires a separate reviewer. The first result can be `UNATTESTED`. After review, recheck the same evidence with `wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase <phase> --with-attestations`. Running prove again creates new evidence. |
+| `wicked-vault attest <id> --opinion pass --evaluator <who> --rationale "<reason>"` | The evaluator must differ from the creator. Record evidence under an explicit `--actor`. Garden's proof script uses `WICKED_VAULT_ACTOR` or `garden-prove`. |
 | `wicked-garden-qe` acceptance verdicts (writer → executor → reviewer, isolated) | When the unit needs a full evidence-gated acceptance verdict rather than a single command receipt. The reviewer is isolated from execution — same independence principle as the verify wave. |
 
 This is the **Sentinel rule** made concrete: a done-claim needs a *re-derived
@@ -61,9 +61,9 @@ Rules:
 
 ## Tie it back to the gate
 
-A unit is shippable only when: its `receipt.md` verdict is PASS **and**
-`/wicked-garden-prove` returns `satisfied: true, re_derived: true` for the
-claim **and** (for hard-gate work) an independent `wicked-vault attest --opinion
-pass` exists from an evaluator that is not the implementer. Anything short of
+A unit needs a PASS in `receipt.md` and a gate result of
+`satisfied: true, re_derived: true` for the recorded
+claim **and** (for hard-gate work) the gate confirms a passing judgment
+on this evidence by an independent evaluator. Anything short of
 that is FAIL (a partial result included) and loops back to a fresh implementer slice — see
 `refs/independent-verification.md`.

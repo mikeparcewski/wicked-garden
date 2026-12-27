@@ -31,9 +31,9 @@ garden already preaches into those skills.
   on identical seeded inputs assert identical outputs (the trust, not review).
 
 The cutover gate **re-derives** these through the garden's in-process gate engine (`scripts/qe/vault_gate.py`
-→ `scripts/loom/`, which shells `wicked-vault cross-check`): the parity
-harness is re-run and the blueprint post-condition re-checked, never trusting a
-self-asserted "ported fine". The gate engine ships inside wicked-garden; wicked-vault (the
+→ `scripts/loom/`, which shells `wicked-vault cross-check`). The gate checks the
+recorded parity result. Include the blueprint in the independent review.
+The gate engine ships inside wicked-garden. wicked-vault (the
 evidence backend) is the one **required** peer (installed by the `wicked-garden-core` skill's
 `setup` action); if the engine cannot resolve — or the vault behind it is absent — the gate **fails closed**
 (`gate: "unavailable"`, `satisfied: false`) rather than self-asserting a PASS.
@@ -110,11 +110,12 @@ See `skills/domain/SKILL.md`.
    "latest"), module/package structure, API surface, data model, the engines/tools.
 2. Write the blueprint to `docs/modernization/{slug}-blueprint.md` and declare the
    re-derivable contract early so the cutover gate has a bar. If a vault is
-   resolvable (`wicked-garden run scripts/qe/vault_gate.py resolve` → `available: true`):
+   resolvable (`wicked-garden run scripts/qe/vault_gate.py resolve` → `resolvable: true`):
    `wicked-vault init` then
    `wicked-vault declare-contract --scope <scope> --phase modernize --spec contract.json`.
    `required_evidence` must pin `parity-proof` to a deterministic verifier
-   (`exit_code_eq:0` on the differential harness). Skip silently if no vault.
+   (`exit_code_eq:0` on the differential harness) with `require_attestation: true`.
+   Use the resolved `argv_prefix` for `wicked-vault` if needed. Report any unavailable gate.
 
 ### transform
 
@@ -148,10 +149,8 @@ See `skills/domain/SKILL.md`.
    mandatory because `cutover` is a hard gate: the vault refuses an `attest`
    over weak/ambient-identity evidence (fail-closed since 0.4.0), so without an
    explicit actor the independent attestation fails closed and cutover can
-   never be gated PASS. The
-   `--run` captures the real exit code now and the gate re-runs it later — a claim
-   you can't re-derive is not evidence. No vault → fall back to
-   `evidence_tracker.py claim`.
+   never be gated PASS. The gate checks the captured exit code. Record a
+   fresh result after changes. A tracker claim cannot replace this evidence.
 
 ### cutover
 
@@ -162,17 +161,13 @@ See `skills/domain/SKILL.md`.
    - Monitoring + alerts cover the new stack.
 2. **Gate before any switch** — don't self-assert the checklist. Run the
    produces-gate WITH judgment:
-   `wicked-garden run scripts/qe/prove.py parity-proof --by "<command>" --scope <scope> --phase modernize --with-attestations`
-   (frictionless, single claim — re-derive, don't assert) — or the full multi-claim
-   contract via
-   `wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase modernize --with-attestations`.
-   `--with-attestations` keeps this gate `UNATTESTED`/`REJECT` until an INDEPENDENT
-   evaluator (not the doer) runs `wicked-vault attest <artifact-id> --opinion pass`
-   — find it via `wicked-vault list --scope <scope> --phase modernize`. The doer's
-   own evidence cannot satisfy a hard gate. (exit 0 = satisfied.) A REJECT means the
-   parity proof doesn't clear its contract — fix the work, not the claim. An
-   `unavailable` verdict means the required vault isn't installed — run
-   the `wicked-garden-core` skill's `setup` action. **No cutover on a fail-closed verdict.**
+   `wicked-vault list --scope <scope> --phase modernize` identifies the artifacts.
+   An independent evaluator must inspect each required artifact. For a passing review,
+   the evaluator runs `wicked-vault attest <artifact-id> --opinion pass --evaluator <reviewer-id> --rationale "<reason>"`.
+   The evaluator must be distinct from the creator. Check the same contract with
+   `wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase modernize --with-attestations`
+   (exit 0 = satisfied). Inspect a REJECT or backend error before proceeding.
+   **No cutover on a fail-closed verdict.**
 3. **Cutover staged**: canary the new stack, watch, ramp. Hand the rollout tail to
    the `ship` archetype if blast radius warrants.
 4. The cutover gate is HARD — explicit user "go" before each ramp step.

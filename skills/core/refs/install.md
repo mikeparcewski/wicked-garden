@@ -11,7 +11,9 @@ needed.
 
 ### 1. Check wicked-garden is current
 
-Get the installed version from the launcher (it prints the `plugin.json` version of the plugin root it resolved — the crew snapshot, the host CLI's plugin copy, or its own package); fall back to that plugin copy's `package.json`:
+Check the installed npm command version. The package's `--version` reads the launcher package.
+Run `wicked-garden doctor` separately to see the resolved plugin root and its `version`.
+A Crew snapshot or host copy can differ. If the launcher is missing, the fallback checks the default Claude copy.
 
 ```bash
 wicked-garden --version 2>/dev/null \
@@ -25,7 +27,9 @@ Get the npm latest:
 npm view wicked-garden version 2>/dev/null || echo "UNKNOWN"
 ```
 
-If installed < latest: show "wicked-garden {installed} is installed — latest is {latest}. Consider updating via the marketplace (`claude plugins marketplace update wicked-garden`)." Then continue — don't block on this.
+If a newer version exists, identify which installation is behind. For the npm launcher,
+suggest `npm install -g wicked-garden@latest`. For a registered Claude plugin, refresh the
+marketplace and use `claude plugins update wicked-garden@wicked-garden`. Continue setup.
 
 If UNKNOWN: note it and continue.
 
@@ -99,7 +103,7 @@ Run the internal loom doctor (no external loom package needed):
 ```bash
 wicked-garden python -c "
 import sys, os, json
-sys.path.insert(0, os.path.join(os.environ["WICKED_GARDEN_ROOT"], 'scripts'))
+sys.path.insert(0, os.path.join(os.environ['WICKED_GARDEN_ROOT'], 'scripts'))
 from loom import compose
 rows = compose.check_all()
 print(json.dumps(rows, indent=2))

@@ -25,15 +25,17 @@ cached "looked clean". Because live observation verifiers
 the SLO metrics to a snapshot file** and verify with `jq_pred` over that
 captured JSON — deterministic and re-derivable, not a one-shot live
 probe. The gate engine ships inside wicked-garden; wicked-vault (the evidence backend) is the one **required** peer (installed by the `wicked-garden-core` skill's `setup` action); if the engine cannot resolve — or the vault behind it is absent — the gate **fails closed** (`gate: "unavailable"`, `satisfied: false`) rather than
-self-asserting an APPROVE. `--no-require` opts a throwaway/low-rigor
-rollout back to the doctrine-light claim-only path.
+self-asserting an APPROVE.
+`--no-require` permits an unverified claim-only fallback
+only when the checker cannot run. It cannot stand in for required evidence.
 
 ## HITL
 
 `discrete:ramp-gates` — each phase boundary is a discrete gate. Auto-pass
 is allowed when SLO criteria are clean and prior phases passed; auto-fail
 (rollback) is allowed when SLO criteria breach. **Manual override is
-always available.** Don't bypass the gate; widen the criteria.
+always available.** Keep the agreed criteria fixed during rollout.
+Stop on missing evidence and roll back on a breach.
 
 ## How to run
 
@@ -43,15 +45,17 @@ always available.** Don't bypass the gate; widen the criteria.
 2. Define the SLO criteria: error rate threshold, latency p95/p99
    threshold, saturation threshold. Pull baseline from the last 7d.
 3. If a vault is resolvable
-   (`wicked-garden run scripts/qe/vault_gate.py resolve` → `available: true`), declare the
+   (`wicked-garden run scripts/qe/vault_gate.py resolve` → `resolvable: true`), declare the
    re-derivable contract for this rollout so every ramp gate has a bar to
    check against: `wicked-vault init` (once per repo) then
    `wicked-vault declare-contract --scope <scope> --phase ship --spec
    contract.json`. `required_evidence` pins `slo-snapshot` (kind
-   `metrics-snapshot`) to a `jq_pred` verifier over a captured metrics
-   JSON file (e.g. `.error_rate <= 0.01 and .p95_ms < 250`) and
-   `rollout-verdict` to `exit_code_eq:0` on the canary/ramp check command.
-   Skip silently if no vault.
+   `metrics-snapshot`) to the exact verifier
+   `jq_pred:(.error_rate | type == "number") and (.p95_ms | type == "number") and .error_rate >= 0 and .error_rate <= 0.01 and .p95_ms >= 0 and .p95_ms < 250`.
+   Capture a single JSON object such as `{"error_rate":0.005,"p95_ms":180}`
+   in the file. Pin `rollout-verdict` to `exit_code_eq:0` on the canary/ramp
+   check command. It must exit 0 only on APPROVE and nonzero otherwise.
+   Use the resolved `argv_prefix` for `wicked-vault` if needed. If unavailable, report the missing check.
 4. Deploy. Watch for at least 1 hour OR 1000 requests, whichever is
    longer.
 5. Compare to baseline. If clean: pass to ramp. If degraded:
@@ -67,16 +71,15 @@ always available.** Don't bypass the gate; widen the criteria.
    probe live), then record both produces as re-derivable evidence
    (vault present):
    `wicked-vault record --scope <scope> --phase ship --claim slo-snapshot
-   --kind metrics-snapshot --artifact <metrics.json> --criteria "<the
-   SLO bar>" --verifier 'jq_pred:.error_rate <= 0.01 and .p95_ms < 250'`
+   --kind metrics-snapshot --artifact "<metrics.json>" --criteria "<the SLO bar>"
+   --verifier 'jq_pred:(.error_rate | type == "number") and (.p95_ms | type == "number") and .error_rate >= 0 and .error_rate <= 0.01 and .p95_ms >= 0 and .p95_ms < 250'`
    and `wicked-vault record --scope <scope> --phase ship --claim
    rollout-verdict --kind check --source "<the canary/ramp check
    command>" --criteria "verdict is APPROVE" --verifier exit_code_eq:0
-   --run`. The `jq_pred` re-runs against the captured snapshot and
-   `--run` re-checks the verdict command's real exit code — a claim you
-   can't re-derive is not evidence. Each ramp step supersedes the prior
-   snapshot, so the cross-check runs against fresh captured evidence at
-   every step. No vault → fall back to `evidence_tracker.py claim`.
+   --run`. Install `jq` for `jq_pred`. Each gate checks the captured snapshot
+   and the recorded exit code, so capture both again at every ramp step.
+   Confirm the latest active records cover that step. Missing evidence or
+   a missing checker must stop the ramp.
 5. The `ship` archetype owns the canonical rollout playbook.
 
 ### full
@@ -95,12 +98,10 @@ always available.** Don't bypass the gate; widen the criteria.
 
 Each ramp step advances only when the produces-gate is satisfied — check
 it, don't self-assert it:
-`wicked-garden run scripts/qe/prove.py <claim> --by "<command>" --scope <scope> --phase ship` (frictionless, single claim — re-derive, don't assert) — or the full multi-claim contract via `wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase ship`
-(exit 0 = satisfied). This is a re-derived APPROVE over the declared
-contract, re-run at **every** ramp step against the fresh captured
-snapshot. A REJECT means the recorded SLO snapshot doesn't clear its
-budget — **rollback**, don't widen. An `unavailable` verdict means the
-required vault isn't installed — run the `wicked-garden-core` skill's `setup` action.
+`wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase ship`
+(exit 0 = satisfied). Require a PASS over both claims at every ramp step.
+Inspect any REJECT and **rollback**, don't widen. If `unavailable`, check the
+error and vault setup before proceeding.
 
 Ship is done when soak is clean. Hand off to `review` for a post-rollout
 audit when the change was high-blast-radius, or close out otherwise.

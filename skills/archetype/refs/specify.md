@@ -21,11 +21,13 @@ Achievable, Relevant, Time-bound — that downstream `build` can verify.
 The validate gate **re-derives** this through the garden's in-process gate engine (`scripts/qe/vault_gate.py` → `scripts/loom/`, which shells `wicked-vault cross-check`): the recorded `smart-acceptance-criteria`
 artifact is re-hashed and its structural verifier re-run, never trusting
 a self-asserted "the ACs are testable". The gate engine ships inside wicked-garden; wicked-vault (the evidence backend) is the one **required** peer (installed by the `wicked-garden-core` skill's `setup` action); if the engine cannot resolve — or the vault behind it is absent — the gate **fails closed** (`gate: "unavailable"`, `satisfied: false`) rather
-than claiming a PASS. `--no-require` opts a throwaway/low-rigor run back
-to the doctrine-light claim-only path. This is a discrete (light) gate —
-the deterministic check proves *shape* (each AC is measurable); if the
-AC *quality* needs an independent sign-off, the judgment tier
-(`wicked-vault analyze-evidence` / `--with-attestations`) is available.
+than claiming a PASS.
+`--no-require` permits an unverified claim-only fallback
+only when the checker cannot run. It cannot stand in for required evidence.
+A pattern can check a heading.
+Review each criterion for measurability. For independent review, use the
+`wicked-vault:analyze-evidence` skill if installed. To require an attestation,
+set `require_attestation: true` on the claim and pass `--with-attestations` to the gate.
 
 ## HITL
 
@@ -47,14 +49,14 @@ proceed past validate without explicit user agreement on the AC set.
 ### structure
 
 1. If a vault is resolvable
-   (`wicked-garden run scripts/qe/vault_gate.py resolve` → `available: true`), declare the
+   (`wicked-garden run scripts/qe/vault_gate.py resolve` → `resolvable: true`), declare the
    re-derivable contract for this phase so the validate gate has a bar to
    check against: `wicked-vault init` (once per repo) then
    `wicked-vault declare-contract --scope <scope> --phase specify --spec contract.json`
    — `required_evidence` should pin `smart-acceptance-criteria`
-   (kind `spec-doc`) to a `regex_match` verifier proving the criteria are
-   testable/measurable (e.g. each AC carries a measurable assertion or a
-   Given/When/Then shape). Skip silently if no vault.
+   (kind `spec-doc`) to the same `regex_match` as the record below. It checks
+   for an AC label. Review the assertions separately. Use the resolved `argv_prefix`
+   for `wicked-vault` if needed. If unavailable, report the missing check.
 2. Convert each elicited fact into one acceptance criterion: `AC-N: when
    <trigger>, then <observable>`.
 3. Add invariants for things that should NOT change: `INV-N: <thing> must
@@ -65,16 +67,15 @@ proceed past validate without explicit user agreement on the AC set.
    **wicked-vault ≥ 0.8.0** <!-- vault-floor -->):
    `wicked-vault record --scope <scope> --phase specify
    --claim smart-acceptance-criteria --kind spec-doc
-   --artifact <path/to/requirements.md>
-   --criteria "<the testability bar>"
-   --verifier regex_match:'(?im)^(AC|INV)-\d+:'
-   --actor "${WICKED_VAULT_ACTOR:-garden-prove}" --run`. The **`--actor`**
+   --source "<path/to/requirements.md>" --artifact "<path/to/requirements.md>"
+   --criteria "at least one numbered AC label"
+   --verifier 'regex_match:^AC-\d+:'
+   --actor "${WICKED_VAULT_ACTOR:-garden-prove}"`. The **`--actor`**
    records under an explicit identity so that if AC quality needs an
    independent sign-off (the optional `--with-attestations` judgment tier
    above), the vault will let that attestation through instead of
    refusing it as a weak/ambient identity (fail-closed since 0.4.0). The verifier re-runs against
-   the artifact later — a claim you can't re-derive is not evidence. No
-   vault → fall back to the claim-only path.
+   the captured artifact later. If the checker cannot run, report the missing evidence.
 
 ### validate
 
@@ -88,12 +89,11 @@ proceed past validate without explicit user agreement on the AC set.
 
 Specify is done when the user has signed off on the AC list AND the
 produces-gate is satisfied. Check the gate — don't self-assert it:
-`wicked-garden run scripts/qe/prove.py <claim> --by "<command>" --scope <scope> --phase specify` (frictionless, single claim — re-derive, don't assert) — or the full multi-claim contract via `wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase specify`
+`wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase specify`
 (exit 0 = satisfied). This is a re-derived PASS over the declared
 contract: the AC artifact is re-hashed and its structural verifier
-re-run. A REJECT means the recorded ACs don't clear the testability bar —
-fix the criteria, not the claim. An `unavailable` verdict means the
-required vault isn't installed — run the `wicked-garden-core` skill's `setup` action. Then hand off
+re-run. Inspect any REJECT and fix the failing condition. If the backend
+is `unavailable`, check its error and the `wicked-garden-core` skill's `setup` action. Then hand off
 to `build` (when the next step is implementation), `decide` (when you've
 uncovered competing options), or `explore` (when the act of writing ACs
 revealed the problem isn't well understood).

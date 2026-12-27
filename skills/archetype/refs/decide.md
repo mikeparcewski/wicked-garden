@@ -25,9 +25,10 @@ The select gate **re-derives** these through the garden's in-process gate engine
 structure verifier re-run, never trusting a cached "ADR written". The
 check is **deterministic document-structure** — it proves the ADR
 contains the required sections, not that the call was wise. The gate engine ships inside wicked-garden; wicked-vault (the evidence backend) is the one **required** peer (installed by the `wicked-garden-core` skill's `setup` action); if the engine cannot resolve — or the vault behind it is absent — the gate **fails closed** (`gate: "unavailable"`,
-`satisfied: false`) rather than self-asserting a PASS. `--no-require`
-opts a throwaway/low-rigor decision back to the doctrine-light
-claim-only path. (A judgment tier — `wicked-vault analyze-evidence` —
+`satisfied: false`) rather than self-asserting a PASS.
+`--no-require` permits an unverified claim-only fallback
+only when the checker cannot run. It cannot stand in for required evidence.
+(The optional `wicked-vault:analyze-evidence` skill
 exists for "was this the right call" sign-off; it's optional here and
 not part of this discrete gate.)
 
@@ -46,7 +47,7 @@ not part of this discrete gate.)
    whether this even needs an ADR. Cheap-to-reverse decisions don't
    benefit from this archetype's overhead.
 4. If a vault is resolvable
-   (`wicked-garden run scripts/qe/vault_gate.py resolve` → `available: true`), declare the
+   (`wicked-garden run scripts/qe/vault_gate.py resolve` → `resolvable: true`), declare the
    re-derivable contract so the select gate has a bar to check against:
    `wicked-vault init` (once per repo) then
    `wicked-vault declare-contract --scope <scope> --phase decide --spec contract.json`.
@@ -54,7 +55,8 @@ not part of this discrete gate.)
    verifier proving the ADR carries every required section — Status,
    Context, Decision, Consequences — and pins `decision-artifact` to a
    presence/structure check (`regex_match`, or `commit_exists` once the
-   ADR is committed). Skip silently if no vault.
+   ADR is committed). Use the resolved `argv_prefix` for `wicked-vault`
+   if needed. If unavailable, report the missing check.
 
 ### options
 
@@ -78,32 +80,30 @@ not part of this discrete gate.)
 
 1. Use the `wicked-garden-jam-council` skill for a multi-model second opinion when
    the stakes warrant it.
-2. Write the ADR. Sections: context, options considered, decision,
-   consequences, trade-offs accepted.
+2. Write the ADR. Use the headings Status, Context, Options considered,
+   Decision, Consequences and Trade-offs accepted.
 3. Commit the ADR with the implementing change, not separately. The ADR
    is the explanation for the diff.
 4. Record the ADR as re-derivable evidence (vault present):
    `wicked-vault record --scope <scope> --phase decide --claim adr
-   --kind adr-doc --source "<path to the ADR>"
+   --kind adr-doc --source "<path to the ADR>" --artifact "<path to the ADR>"
    --criteria "ADR has Status / Context / Decision / Consequences"
-   --verifier 'regex_match:(?ims)^#+\s*(status|context|decision|consequences)\b'
-   --run`, then record `decision-artifact` against the committed ADR
-   (`--verifier commit_exists:<sha>` once committed, else a `regex_match`
-   on the decision line). The `--run` hashes the file's bytes now and the
-   gate re-derives the structure later — a claim you can't re-derive is
-   not evidence. No vault → fall back to `evidence_tracker.py claim`.
+   --verifier 'regex_match:^#+[ \t]+Status\b[\s\S]*^#+[ \t]+Context\b[\s\S]*^#+[ \t]+Decision\b[\s\S]*^#+[ \t]+Consequences\b'`.
+   Pin the same ordered headings in the contract. Record `decision-artifact`
+   separately with the agreed verifier. For an existing commit use
+   `--verifier "commit_exists:<sha>"`. Check the ADR content separately.
+   The gate checks the captured bytes. Record again after edits.
 
 ## When to stop
 
 Decide is done when the produces-gate is satisfied AND the chosen option
 is named. Check the gate — don't self-assert it:
-`wicked-garden run scripts/qe/prove.py <claim> --by "<command>" --scope <scope> --phase decide` (frictionless, single claim — re-derive, don't assert) — or the full multi-claim contract via `wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase decide`
+`wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase decide`
 (exit 0 = satisfied). This is a re-derived PASS over the declared
 contract — the ADR was re-hashed and its structure verifier re-run. A
 REJECT means the recorded ADR doesn't clear its contract (a missing
 section, an uncommitted artifact) — fix the document, not the claim. An
-`unavailable` verdict means the required vault isn't installed — run
-the `wicked-garden-core` skill's `setup` action. Then hand off to `build` (implement the chosen
+`unavailable` verdict calls for checking the error and vault setup. Then hand off to `build` (implement the chosen
 path), `migrate` (when the choice is a shape change), or `ship` (when the
 choice is a rollout strategy).
 

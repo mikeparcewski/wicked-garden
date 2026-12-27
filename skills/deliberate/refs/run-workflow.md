@@ -87,19 +87,17 @@ Format the agent's findings using the **Deliberation Brief** template from
 
 ### 6. Store Deliberation
 
-Store as a memory for future reference:
-
-**Hand-off** — open the `wicked-garden-mem` skill and run its `store` action with the memory text `Deliberation: {title} — {strategy}: {one-line rationale}` and `kind=fact, about=[deliberation, {project}]`; on Claude Code this is the Skill tool, on any other seat open the named skill from your catalog and carry it out inline, then continue here.
+Keep the brief in the handoff. If it yields a durable lesson, open `wicked-garden-mem`.
+From an agent session, use `wicked-garden run scripts/mem/estate_memory.py --readonly propose '<lesson, reason and scope>'`.
+Inspect the result and report a pending proposal or refusal. A human operator can
+use `store` separately when a direct write is intended.
 
 ### 7. Crew Integration
 
-If a crew project is active, update the project with resolution findings:
-
-```bash
-wicked-garden run scripts/_run.py scripts/crew/phase_manager.py {project} update \
-  --data '{"deliberations": [{"issue": "{title}", "strategy": "{strategy}", "scope_change": "{change}"}]}' \
-  --json
-```
+In a Crew job, return the issue, strategy, rationale and scope change in the
+job handoff. For an existing local Garden phase project, inspect its state with
+`wicked-garden run scripts/crew/phase_manager.py "{project}" status --json`.
+This reads the phase and plan. It does not save deliberations or update a Crew project.
 
 ## Batch Mode
 

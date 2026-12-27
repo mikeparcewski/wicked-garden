@@ -19,14 +19,15 @@ REJECT, with a remediation list when not APPROVE.
 - **Remediation list**: each item has an id, severity, and a concrete
   action. Empty when APPROVE.
 
-The final-verdict gate **re-derives** these through the garden's in-process gate engine (`scripts/qe/vault_gate.py` → `scripts/loom/`, which shells `wicked-vault cross-check`): the verdict JSON is re-validated and the
-remediation-list structure re-checked, never trusting a self-asserted
+The final-verdict gate checks the captured exit code of the JSON validator and the
+recorded remediation list, never trusting a self-asserted
 "done". The gate engine ships inside wicked-garden; wicked-vault (the evidence backend) is the one **required** peer (installed by the `wicked-garden-core` skill's `setup` action); if the engine cannot resolve — or the vault behind it is absent — the gate **fails closed** (`gate: "unavailable"`, `satisfied: false`) rather than passing
 on a claim alone. Because final-verdict is a **hard** gate, the contract
 also demands an **independent attestation** — the verdict must be signed
 off by an evaluator that is NOT the worker who did the reviewed work
-(anti-self-grade, G10). `--no-require` opts a throwaway/low-rigor run
-back to the doctrine-light claim-only path.
+(anti-self-grade, G10).
+`--no-require` permits an unverified claim-only fallback
+only when the checker cannot run. It cannot stand in for required evidence.
 
 ## HITL
 
@@ -50,16 +51,16 @@ in three domains").
 3. Pick the rubric: code review uses R1–R6; design review uses
    testability + boundary clarity; spec review uses SMART+T.
 4. If a vault is resolvable (`wicked-garden run scripts/qe/vault_gate.py resolve` →
-   `available: true`), declare the re-derivable contract for this phase
+   `resolvable: true`), declare the re-derivable contract for this phase
    so the final-verdict gate has a bar to check against:
    `wicked-vault init` (once per repo) then
    `wicked-vault declare-contract --scope <scope> --phase review --spec contract.json`.
    `required_evidence` should pin `verdict` to `exit_code_eq:0` on a
    verdict-schema validation (`scripts/qe/verdict_schema.py`) and
-   `remediation-list` to a presence/structure `regex_match`. Because
-   this is a **hard** gate, the contract also requires a passing
-   independent `opinion_attestation` (the judgment tier). Skip silently
-   if no vault.
+   `remediation-list` to a `regex_match` for the agreed format, including
+   an explicit empty list for APPROVE. Set `require_attestation: true` on
+   both claims. Use the resolved `argv_prefix` for `wicked-vault` if needed.
+   Report any unavailable gate.
 
 ### assess
 
@@ -106,35 +107,39 @@ in three domains").
 
 1. Decide the verdict:
    - **APPROVE**: no blockers, no majors, the code is shippable as-is.
-   - **CONDITIONAL**: blockers/majors that have a clear fix path. Each
-     condition gets a row in the conditions manifest so the next
-     archetype (build / migrate / etc.) can pin it to the resolution
-     artifact.
+   - **CONDITIONAL**: blockers/majors that have a clear fix path. In
+     `conditions` use one object per condition with a unique nonempty
+     string `id` and a `description` or `reason`. Use a new ID for a new
+     condition so the next archetype can pin it to the resolution artifact.
    - **REJECT**: fundamental issues. Don't bandaid; send back to the
      author.
 2. Write the verdict JSON. Validate with `scripts/qe/verdict_schema.py`
    — confirms shape (verdict enum, reviewer not banned, score in
    range, invariants per verdict type).
-3. Sanitize free-text fields with `scripts/qe/content_sanitizer.py`
-   to strip prompt-injection patterns from reasons / findings /
-   condition descriptions before persisting.
-4. Append to the audit log with `wicked-garden run scripts/qe/verdict_audit.py append`
-   so the verdict is replayable.
+3. Run `wicked-garden run scripts/qe/content_sanitizer.py json --input verdict.json`.
+   Inspect sanitizer warnings and check structured finding fields such as
+   `claim` and `fix` separately. Save the `cleaned` object as `verdict.json`
+   and validate that file before appending.
+4. Append the sanitized verdict to the audit log with
+   `wicked-garden run scripts/qe/verdict_audit.py append <project_dir> --verdict-file verdict.json`.
+   Confirm the saved audit entry matches the sanitized verdict. Give that
+   verdict to the independent evaluator alongside the captured validation
+   result. Repeat validation and review after edits.
    Then record both produces as re-derivable evidence (vault present;
    **wicked-vault ≥ 0.8.0** <!-- vault-floor -->):
    `wicked-vault record --scope <scope> --phase review --claim verdict
-   --kind verdict --source "<verdict.json>" --criteria "<the bar>"
-   --verifier exit_code_eq:0 --actor "${WICKED_VAULT_ACTOR:-garden-prove}"
-   --run` where the run is `wicked-garden run scripts/qe/verdict_schema.py <verdict.json>`,
-   and a second `record` for `--claim remediation-list ... --verifier
-   regex_match:<pattern> --actor "${WICKED_VAULT_ACTOR:-garden-prove}"`.
+   --kind verdict --source "wicked-garden run scripts/qe/verdict_schema.py verdict.json"
+   --criteria "verdict matches the schema"
+   --verifier exit_code_eq:0 --actor "${WICKED_VAULT_ACTOR:-garden-prove}" --run`
+   and `wicked-vault record --scope <scope> --phase review --claim remediation-list
+   --kind doc --artifact "<list-path>" --criteria "<required list structure>"
+   --verifier "regex_match:<pattern>" --actor "${WICKED_VAULT_ACTOR:-garden-prove}"`.
    The **`--actor`** is mandatory for a hard gate: the vault refuses an
    `attest` over evidence recorded under a weak/ambient identity
    (`created_by_source='env-user'`; fail-closed since 0.4.0), so without an
    explicit actor the independent sign-off below fails closed and the gate
-   can never reach PASS. The `--run` captures the validator's real exit code now and the
-   gate re-runs it later — a claim you can't re-derive is not evidence. No
-   vault → fall back to `evidence_tracker.py claim`.
+   can never reach PASS. The gate checks the captured validation result.
+   A valid schema can still describe a REJECT. Read the verdict itself.
    Then have an **independent** evaluator sign off via the
    `wicked-vault:analyze-evidence` skill, which records an
    `opinion_attestation` over the frozen criteria. The evaluator must
@@ -142,24 +147,26 @@ in three domains").
    on a self-grade. This is the "never let work self-grade its own done"
    guarantee.
 5. On CONDITIONAL: initialise the conditions manifest with
-   `wicked-garden run scripts/qe/conditions_manifest.py init --from-verdict <path>`.
-   The downstream archetype calls `mark` as it satisfies each one.
+   `wicked-garden run scripts/qe/conditions_manifest.py init <project_dir> --archetype review --phase remediate-or-accept --from-verdict verdict.json`.
+   Run `wicked-garden run scripts/qe/conditions_manifest.py status <project_dir>`.
+   Check that the saved `conditions` contain each expected ID exactly once
+   and no others. Check any carried-over resolutions. Stop on a mismatch.
+   The `init` count includes input rows skipped for missing IDs.
+   For each resolved condition use `wicked-garden run scripts/qe/conditions_manifest.py mark <project_dir> --id <id> --satisfied-by <worker> --evidence <reference>`.
 6. Don't soften — REJECT means REJECT.
 
 ## When to stop
 
 Review is done when the produces-gate is satisfied. Check the gate —
 don't self-assert it:
-`wicked-garden run scripts/qe/prove.py <claim> --by "<command>" --scope <scope> --phase review --with-attestations` (frictionless, single claim — re-derive, don't assert) — or the full multi-claim contract via `wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase review --with-attestations` **`--with-attestations`** keeps this gate `UNATTESTED`/`REJECT` until an INDEPENDENT evaluator (not the doer) runs `wicked-vault attest <artifact-id> --opinion pass` — find it via `wicked-vault list --scope <scope> --phase review`. The doer's own evidence cannot satisfy a hard gate.
-(exit 0 = satisfied). This is a re-derived PASS over the declared
-contract. `--with-attestations` makes the gate require a passing
-independent `opinion_attestation` recorded via the
-`wicked-vault:analyze-evidence` skill, where the evaluator ≠ the agent
-that did the reviewed work — it fails closed on a self-grade. A REJECT
-means the recorded evidence does not clear its contract — fix the work,
-not the claim. An `unavailable` verdict means the required vault isn't
-installed — run the `wicked-garden-core` skill's `setup` action. Then hand off to `build` (when
-fixes are needed before ship) or `ship` (when APPROVE).
+`wicked-vault list --scope <scope> --phase review` identifies the artifacts.
+An independent evaluator must inspect each required artifact. For a passing review,
+the evaluator runs `wicked-vault attest <artifact-id> --opinion pass --evaluator <reviewer-id> --rationale "<reason>"`.
+The evaluator must be distinct from the creator. Check the same contract with
+`wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase review --with-attestations`
+(exit 0 = satisfied). Resolve any missing evidence, independent judgment or
+backend error before treating the gate as passed. Use the actual verdict
+to decide whether to hand off to `build` for fixes or `ship` after APPROVE.
 
 ## Anti-patterns
 

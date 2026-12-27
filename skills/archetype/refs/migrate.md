@@ -21,8 +21,8 @@ readers, switch writers, remove the old shape.
 - **Rollback proof**: an executable rollback path. Tested in staging
   before cutover.
 
-The cutover gate **re-derives** these through the garden's in-process gate engine (`scripts/qe/vault_gate.py` → `scripts/loom/`, which shells `wicked-vault cross-check`): the rollback drill is re-run and the
-shape-change post-condition re-checked, never trusting a self-asserted
+The cutover gate checks the recorded rollback result and shape-change
+post-condition through `scripts/qe/vault_gate.py` and `wicked-vault cross-check`, never trusting a self-asserted
 "rolled back fine". This is the original evidence-vault use case — for a
 migration the load-bearing honesty move is **no cutover without a
 re-derivable rollback proof**. The gate engine ships inside wicked-garden; wicked-vault (the evidence backend) is the one **required** peer (installed by the `wicked-garden-core` skill's `setup` action); if the engine cannot resolve — or the vault behind it is absent — the gate **fails closed** (`gate: "unavailable"`, `satisfied: false`) rather than
@@ -63,16 +63,16 @@ them mid-cutover. Absent? Discover it the usual way — and consider
    playbook.
 3. Declare the re-derivable contract early so the cutover gate has a bar
    to check against. If a vault is resolvable
-   (`wicked-garden run scripts/qe/vault_gate.py resolve` → `available: true`):
+   (`wicked-garden run scripts/qe/vault_gate.py resolve` → `resolvable: true`):
    `wicked-vault init` (once per repo) then
    `wicked-vault declare-contract --scope <scope> --phase migrate --spec contract.json`.
    `required_evidence` must pin both claim_ids:
    - `rollback-proof` → `exit_code_eq:0` on the rollback-drill command —
      the rollback was actually exercised and succeeded, not asserted.
-   - `shape-change` → a deterministic post-condition: `exit_code_eq:0`
-     on a migration-applied verification, or `jq_pred` over a captured
-     schema-state JSON.
-   Skip silently if no vault.
+   - `shape-change` → `exit_code_eq:0` on a migration-applied verification
+     command that exits 0 only when the new shape is present and correct.
+   Set `require_attestation: true` on both claims. Use the resolved `argv_prefix`
+   for `wicked-vault` if needed. Report any unavailable gate.
 4. **If the shape change is reversible HIGH (e.g. a column add), this
    archetype is overkill.** Drop back to `build`.
 5. **Mechanical first.** Before expand or backfill touches code, run
@@ -95,9 +95,8 @@ them mid-cutover. Absent? Discover it the usual way — and consider
    is mandatory because `cutover` is a hard gate: the vault refuses an
    `attest` over weak/ambient-identity evidence (fail-closed since 0.4.0),
    so without an explicit actor the independent attestation fails closed
-   and cutover can never be gated PASS. The `--run` captures the real exit
-   code now and the gate re-runs it later — a claim you can't re-derive is
-   not evidence.
+   and cutover can never be gated PASS. The gate checks the captured exit code.
+   Record a fresh result after changes.
 
 ### backfill
 
@@ -115,10 +114,9 @@ them mid-cutover. Absent? Discover it the usual way — and consider
    --actor "${WICKED_VAULT_ACTOR:-garden-prove}" --run`.
    The **`--actor`** keeps the rollback proof attestable by an independent
    reviewer (the vault refuses weak identities since 0.4.0; the hard
-   cutover gate needs it). The
-   `--run` captures the drill's real exit code now; the gate re-runs
-   it at cutover. A rollback path you can't re-derive is not a rollback
-   path. No vault → fall back to `evidence_tracker.py claim`.
+   cutover gate needs it). The gate checks the recorded exit code.
+   For a new drill, record and review a fresh capture. A tracker claim cannot
+   replace the rollback proof.
 
 ### cutover
 
@@ -129,14 +127,14 @@ them mid-cutover. Absent? Discover it the usual way — and consider
    - Monitoring + alerts updated to surface new shape's anomalies.
 2. **Gate before any switch** — don't self-assert the checklist. Run the
    produces-gate WITH judgment:
-   `wicked-garden run scripts/qe/prove.py <claim> --by "<command>" --scope <scope> --phase migrate --with-attestations` (frictionless, single claim — re-derive, don't assert) — or the full multi-claim contract via `wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase migrate --with-attestations` **`--with-attestations`** keeps this gate `UNATTESTED`/`REJECT` until an INDEPENDENT evaluator (not the doer) runs `wicked-vault attest <artifact-id> --opinion pass` — find it via `wicked-vault list --scope <scope> --phase migrate`. The doer's own evidence cannot satisfy a hard gate.
-   (exit 0 = satisfied). This re-derives the rollback drill and the
-   shape-change post-condition over the declared contract, and requires
-   the independent attestation (evaluator ≠ migrator, via
-   `wicked-vault:analyze-evidence`). A REJECT means the rollback proof or
-   shape change doesn't clear its contract — fix the work, not the claim.
-   An `unavailable` verdict means the required vault isn't installed — run
-   the `wicked-garden-core` skill's `setup` action. **No cutover on a fail-closed verdict.**
+   `wicked-vault list --scope <scope> --phase migrate` identifies the artifacts.
+   An independent evaluator must inspect each required artifact. For a passing review,
+   the evaluator runs `wicked-vault attest <artifact-id> --opinion pass --evaluator <reviewer-id> --rationale "<reason>"`.
+   The evaluator must be distinct from the creator. Check the same contract with
+   `wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase migrate --with-attestations`
+   (exit 0 = satisfied). Check both the rollback proof and shape change.
+   Inspect a REJECT or backend error before proceeding.
+   **No cutover on a fail-closed verdict.**
 3. **Cutover staged**: switch readers first, watch for 1h, then switch
    writers. Don't switch both at once.
 4. The cutover gate is HARD — explicit user "go" before each switch.
@@ -154,10 +152,9 @@ them mid-cutover. Absent? Discover it the usual way — and consider
 
 Cutover may only proceed when the produces-gate is satisfied — check it,
 don't self-assert it:
-`wicked-garden run scripts/qe/prove.py <claim> --by "<command>" --scope <scope> --phase migrate --with-attestations` (frictionless, single claim — re-derive, don't assert) — or the full multi-claim contract via `wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase migrate --with-attestations` **`--with-attestations`** keeps this gate `UNATTESTED`/`REJECT` until an INDEPENDENT evaluator (not the doer) runs `wicked-vault attest <artifact-id> --opinion pass` — find it via `wicked-vault list --scope <scope> --phase migrate`. The doer's own evidence cannot satisfy a hard gate.
-(exit 0 = satisfied). This is a re-derived PASS over the declared contract
-plus the independent attestation; a missing vault is `gate: "unavailable"`
-/ `satisfied: false`, never a claim-only pass.
+`wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase migrate --with-attestations`
+(exit 0 = satisfied). Use the same two-claim contract and independent judgments
+as above. A missing backend leaves the gate unavailable.
 
 Migrate is done when the old shape is removed AND the contract phase
 has soaked. Hand off to `review` for a post-migration audit when the

@@ -134,7 +134,7 @@ directly into wicked-garden as `scripts/loom/`. No external loom npm package is 
 ```bash
 wicked-garden python -c "
 import sys, os
-sys.path.insert(0, os.path.join(os.environ["WICKED_GARDEN_ROOT"], 'scripts'))
+sys.path.insert(0, os.path.join(os.environ['WICKED_GARDEN_ROOT'], 'scripts'))
 try:
     from loom import resolve, compose, gate, manifest
     print('READY')
@@ -143,7 +143,7 @@ except ImportError as e:
 "
 ```
 
-- `READY` → show "Loom peer-resolution — ready (internal module available). Peer resolution, vault gating, and peer-health checks are fully operational."
+- `READY` → show "The internal modules loaded." Check the individual peers and run a proof before relying on the gate.
 - `MISSING: ...` → this indicates a wicked-garden installation problem. Show "The loom internal module could not be imported from `scripts/loom/`. This is a garden install error — reinstall wicked-garden via the marketplace." This is blocking; do not proceed until resolved. **Note**: `WICKED_LOOM_BIN` overrides to an external loom binary (debugging escape hatch); `WICKED_LOOM_CUTOVER=off` is an emergency kill-switch that disables the gate entirely and causes it to FAIL CLOSED — there is no fallback/graceful-degradation path when the kill-switch is active. It is not a rollback mode; it is an emergency stop. Do NOT set it except under explicit incident direction.
 
 ### 2.8 v6→v11 Project State Migration (optional)

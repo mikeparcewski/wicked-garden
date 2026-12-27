@@ -21,10 +21,8 @@ If not provided, ask the user:
 
 ### Step 2: Create the Generator
 
-Create a new file at:
-```
-`scripts/engineering/patch/generators/{language}_generator.py` (under the plugin root: `wicked-garden path scripts/engineering/patch/generators/{language}_generator.py`)
-```
+In a Garden source checkout, create `scripts/engineering/patch/generators/{language}_generator.py`.
+`wicked-garden path` can look up an existing file or directory only.
 
 Use this template structure (adapt for the specific language):
 
@@ -185,34 +183,27 @@ def test_{language}_generator_contract(self):
     assert report.passed, report.summary()
 ```
 
-2. Add golden test in `TestGoldenOutput`:
-```python
-def test_{language}_add_field(self):
-    """{Language} add_field golden test."""
-    self._run_golden_test("{language}_add_field")
-```
+2. Add a separate pytest case alongside the contract tests. Read the fixture
+   you created, build its `ChangeSpec` and `FieldSpec`, call the generator, and
+   assert the expected patch count and text. The contract runner does not load
+   golden fixtures automatically.
 
-3. Add to `ext_map` in `_run_golden_test`:
-```python
-"{language}": ".{ext}",
-```
-
-4. Add to `samples` in `run_all_tests`:
+3. Add to `samples` in `run_all_tests`:
 ```python
 ".{ext}": "[minimal sample code]",
 ```
 
-5. Add import in `run_all_tests`:
+4. Add import in `run_all_tests`:
 ```python
 from generators import {language}_generator
 ```
 
 ### Step 6: Run Tests
 
-Execute:
+From a Garden source checkout with the test dependencies installed, run both checks.
 ```bash
-cd "$(wicked-garden path scripts/engineering/patch)"
-python3 tests/test_conformance.py
+python3 scripts/engineering/patch/tests/test_conformance.py
+python3 -m pytest scripts/engineering/patch/tests/ -q
 ```
 
 Verify:

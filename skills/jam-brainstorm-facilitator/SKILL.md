@@ -183,7 +183,7 @@ If the script is unavailable, skip transcript storage silently and continue.
 
 ```bash
 wicked-garden python -c "
-import os, sys; sys.path.insert(0, os.path.join(os.environ["WICKED_GARDEN_ROOT"], "scripts"))
+import os, sys; sys.path.insert(0, os.path.join(os.environ['WICKED_GARDEN_ROOT'], 'scripts'))
 from _event_store import EventStore
 EventStore.ensure_schema()
 EventStore.append(
@@ -201,7 +201,7 @@ After synthesis, emit a synthesis event:
 
 ```bash
 wicked-garden python -c "
-import os, sys; sys.path.insert(0, os.path.join(os.environ["WICKED_GARDEN_ROOT"], "scripts"))
+import os, sys; sys.path.insert(0, os.path.join(os.environ['WICKED_GARDEN_ROOT'], 'scripts'))
 from _event_store import EventStore
 EventStore.ensure_schema()
 EventStore.append(

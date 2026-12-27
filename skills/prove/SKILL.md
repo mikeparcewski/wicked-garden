@@ -35,7 +35,8 @@ by re-running the verifier. Exit 0 only on a re-derived PASS; fail-closed (exit
 3) when the loom/vault backend is unresolvable — never a vacuous pass.
 
 It collapses the gate ritual (vault init → declare-contract → record --run →
-gate) into one call, so the gate is something you reach for by reflex.
+gate) into one call. Use a separate scope when preserving an existing contract.
+This action replaces the contract for its scope and phase with a single claim.
 
 Instructions:
 - Run it inline (the `--by` command executes in `--project-dir`, default `.`):
@@ -46,27 +47,31 @@ Instructions:
   ```
   e.g. `prove.py tests-pass --by "pytest -q"` · `prove.py build-clean --by "npm run build"`
 - **Validate the OUTPUT, not just an exit code.** `--verifier` re-runs against the
-  command's output: `regex_match:<re>` / `not_contains:<re>` scan stdout;
-  `jq_pred:<expr>` evaluates a predicate over the command's JSON stdout;
+  command's output. `regex_match:<re>` and `not_contains:<re>` scan stdout and stderr
+  with JavaScript regular expressions. `jq_pred:<expr>` uses `jq` on JSON stdout.
   `commit_exists:<sha>` checks a git commit. This works on **final and interim**
   artifacts — prove an intermediate produce the moment it exists, not only at the end:
   ```
   prove.py adr-has-decision --by "cat decision.md" --verifier "regex_match:## Decision" --kind doc
-  prove.py config-no-secrets --by "cat app.yaml"   --verifier "not_contains:(?i)password" --kind doc
+  prove.py sample-has-no-placeholder --by "cat sample.txt" --verifier "not_contains:[Tt][Oo][Dd][Oo]" --kind doc
   prove.py enough-options    --by "cat options.json" --verifier "jq_pred:.options | length >= 2" --kind doc
   ```
+  For an absence check, confirm the file was read successfully. A missing
+  input can leave the requested text absent even when the command failed.
 - Read the JSON verdict: `satisfied` is the truth; `re_derived: true` means it
   was recomputed from frozen evidence (not your claim); `gate: "unavailable"`
   means the backend is down and the gate failed closed.
-- Only report the work as done when `satisfied: true`. On `REJECT`, the claim is
-  false — fix it, don't narrate around it.
+- Inspect the individual claims on REJECT. Check for missing evidence or
+  an independent opinion before diagnosing a failed test.
 
-**Hard gates (incident/migrate/review): `--with-attestations`.** Add it and the
-gate stays `REJECT` (`UNATTESTED`) until an INDEPENDENT evaluator — not the agent
-that did the work — runs `wicked-vault attest <artifact-id> --opinion pass`. The
-doer's own evidence cannot satisfy a hard gate; that's the point. Find the
-artifact with `wicked-vault list --scope <scope> --phase <phase>`. A `reject`
-attestation flips the gate to `REJECT` even if the evidence re-derives.
+**Hard gates (incident, migrate, modernize, review).** `--with-attestations`
+sets `require_attestation: true` on this claim. Identify the recorded artifact with
+`wicked-vault list --scope <scope> --phase <phase>` (defaults `prove` and `verify`).
+After independent review, a passing judgment is recorded by the evaluator with
+`wicked-vault attest <artifact-id> --opinion pass --evaluator <reviewer-id> --rationale "<reason>"`.
+The evaluator must differ from the creator. To check the same evidence after review, run
+`wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase <phase> --with-attestations`.
+Running `prove.py` again captures a new artifact that needs its own review.
 
 ## Action: compile
 
@@ -76,8 +81,8 @@ Emit a **self-contained, vault-backed build gate** into a target repo. Detects
 the repo's test/lint/build commands and writes `<repo>/.wicked/` (contract +
 `gate.py` + README). The gate re-derives each claim through wicked-vault and
 runs with **no wicked-garden runtime present**. Optionally installs the
-triggers that fire it (pre-push hook / GitHub Actions). The vault is resolved
-at runtime via `npx` — it is the one thing the compiler never compiles.
+triggers that fire it (pre-push hook / GitHub Actions). At runtime the gate
+tries `WICKED_VAULT_BIN`, an executable on `PATH` and then `npx --yes wicked-vault`.
 
 > The emitted gate is deliberately **vault-direct** (shells `wicked-vault`,
 > not the loom engine). The garden's own gate uses its in-process loom engine
@@ -95,8 +100,9 @@ wicked-garden run scripts/compiler/compile.py "<repo-path>" <flags>
 
 Parse the JSON manifest and report, concisely:
 - the emitted **claims** (`tests-pass` / `lint-clean` / `build-clean`) and their commands;
-- if `needs_review: true` — **warn** which bindings were inferred at low confidence and tell the user to confirm/fix `<repo>/.wicked/contract.json`;
-- any installed **triggers** and their status (created / appended / skipped);
+- if `needs_review: true`, check `.wicked/bindings.json` for missing, ambiguous or
+  low-confidence commands. Review the commands in `gate.py` alongside `contract.json`.
+- any trigger statuses (created / appended / updated / skipped).
 - next step: run `python3 <repo>/.wicked/gate.py` (exit 0 = PASS); note wicked-vault must be resolvable (`npx wicked-vault` or a global install).
 
 Never hand-edit the emitted bindings block — re-run this action after the repo changes shape.

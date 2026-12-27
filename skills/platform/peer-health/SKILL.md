@@ -39,7 +39,7 @@ No external loom process is needed — this runs in-process.
 ```bash
 wicked-garden python -c "
 import sys, os, json
-sys.path.insert(0, os.path.join(os.environ["WICKED_GARDEN_ROOT"], 'scripts'))
+sys.path.insert(0, os.path.join(os.environ['WICKED_GARDEN_ROOT'], 'scripts'))
 from loom import compose, manifest
 
 peer_arg = None
@@ -48,10 +48,7 @@ p = argparse.ArgumentParser()
 p.add_argument('--peer', default=None)
 p.add_argument('--strict', action='store_true')
 p.add_argument('--json', dest='as_json', action='store_true')
-try:
-    args = p.parse_args()
-except SystemExit:
-    args = p.parse_args([])
+args = p.parse_args()
 
 if args.peer:
     rows = [compose.check_peer(args.peer)]
@@ -74,13 +71,13 @@ else:
         pin = r.get('pin', '-') or '-'
         icon = '  ' if r.get('ok') else '!'
         cap_icon = '' if cap_ok else ' (gap)'
-        print(f'{icon} {peer_name:<16} {status:<10} {version:<12} {cap:<14}{cap_ok and \"\" or \" (!gap)\"}  ^{pin}')
+        print(f'{icon} {peer_name:<16} {status:<10} {version:<12} {cap:<14}{cap_icon}  {pin}')
     print()
 
 if args.strict:
     gaps = [r['peer'] for r in rows if not r.get('capability_ok')]
     if gaps:
-        print(f'STRICT: capability gaps on: {', '.join(gaps)}')
+        print('STRICT: capability gaps on: ' + ', '.join(gaps), file=sys.stderr)
         sys.exit(1)
 " $ARGUMENTS
 ```

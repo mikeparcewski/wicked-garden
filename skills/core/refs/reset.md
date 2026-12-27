@@ -24,7 +24,7 @@ Detect whether a native question prompt is usable (INTERACTIVE) or every questio
 wicked-garden python -c "
 import json, os, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(os.environ["WICKED_GARDEN_ROOT"]) / 'scripts'))
+sys.path.insert(0, str(Path(os.environ['WICKED_GARDEN_ROOT']) / 'scripts'))
 from _session import SessionState
 state = SessionState.load()
 print('PLAIN_TEXT' if state.dangerous_mode else 'INTERACTIVE')
