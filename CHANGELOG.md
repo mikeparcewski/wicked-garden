@@ -28,6 +28,7 @@
 
 ### Fixed
 
+- The guides match this version: the local Kubernetes guide no longer names a page Studio does not have, the nightly campaign example grades only a run that completed, and the install hint for Pi names its current npm package.
 - When you recover an interrupted demo retake that was recorded with this version, the recording report shows an unknown write status if the last completed check belongs to a different take. For recordings from earlier versions, the report can still show the status of an older take.
 
 - The isolated demo browser now signals Do Not Track in probes and recordings so Studio can skip startup analytics. The recorder still enforces the approved write policy.

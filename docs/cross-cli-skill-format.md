@@ -1,13 +1,17 @@
 # Cross-CLI skill format
 
-wicked-garden is installed into Claude Code, Codex, OpenCode, Pi and Antigravity by third
-parties and snapshotted by wicked-crew for every seat. Only Claude Code reads Claude Code's
-plugin frontmatter — so a skill's identity, dispatch shape and prose must not depend on it.
-This page is the format; `scripts/_skill_meta.py` is its one reader; the lint
-(`tests/test_skill_portability.py`) enforces it, strictly: the 12.37.x translation batches are
-done and the baseline they burned down was deleted (B18), so every hit fails.
+The [installer](getting-started.md#what-each-agent-gets) can deliver
+Garden to Claude Code, Codex, OpenCode, Pi and Antigravity. Crew can
+supply skills to a worker in a job. Write each skill so that its name,
+role, references and instructions make sense in each context. Claude Code
+hooks remain specific to that plugin.
 
-## Frontmatter: the closed key set
+[The metadata reader](../scripts/_skill_meta.py) resolves the role.
+[Portability tests](../tests/test_skill_portability.py#L744) check the files
+for known incompatible patterns. A passing result says nothing about
+whether a host started a second worker or executed a script.
+
+## Frontmatter keys
 
 ```yaml
 ---
@@ -40,11 +44,13 @@ no other CLI (and neither wicked-crew nor wicked-core) reads; the lint token
 | `module` | A guide selected by a workflow, a nested reference used by a router or worker, or a retired redirect stub | workflow and skill loaders |
 | `floor` | a discipline handed whole to every governed unit (`wicked-garden-governed-worker`); never dispatchable, never an AgentProfile, exempt from the router line cap like a worker | `ci/validate.py` cap, `pack/check.py` PK020 |
 
-**Transition inference** (`skill_role()`, mirrors wicked-crew's fallback order): a declared
-`metadata.role` always wins (an unknown value reads `module` — never a silent worker); with none
-declared, `context: fork` → `worker`, `user-invocable: true` → `router`, else `module`. Pack
-authors: a `{vendor}-{domain}-{role}`-named skill with no `metadata.role: worker` **fails**
-`pack check` (PK016) — a worker is never dropped silently.
+Explicit `metadata.role` takes precedence. An unrecognized value is read
+as `module`. Legacy files without that field can infer `worker` from
+`context: fork`, `router` from `user-invocable: true`, and otherwise
+`module`. New files should declare the role. The [pack checker](../scripts/pack/check.py#L834)
+rejects worker names without a worker role after inference. See
+[the pack guide](extending.md#add-a-specialist) for vendor prefixes and
+the separate limits for a third-party pack.
 
 ## Add a provider to infrastructure planning
 
@@ -75,23 +81,21 @@ a cloud integration.
    approve a change. Request only redacted status. Include the source link.
    Review the text before publishing. Keep the file under 4 KiB and avoid
    references from core skills, which make a guide mandatory.
-3. Open **Skills** in Studio and choose **Add skill**, or **Import skill** in
-   newer versions. If the form shows
-   **Skill name** and **Files map (JSON)**, enter the name from the header
-   and supply a JSON object with `SKILL.md` as the key and the complete file
-   text as its string value. Encode line breaks as `\n` and escape any quotes
-   in the text. If your build offers file import, you can instead choose or
-   paste `SKILL.md` or select **Start with a setup guide**. Review the text
-   and its source before saving.
-4. Resolve any findings and choose **Publish**. If Studio and Crew offer
-   infrastructure guides, open **Governance → Seats → Runtime** or type
-   `/infra ` in a conversation to choose the guide. You can also type
-   `/infra @sandbox What should I verify first?`. Check that the proposed
-   next step matches the guide. The choice applies to this message. If
-   these controls are missing, read the guide directly for planning.
-5. To withdraw the guide, disable the skill and publish again. If you have
-   the Runtime tab or guide picker, refresh it. The picker excludes duplicate
-   provider keys until the conflict is resolved and a new version is published.
+3. In Studio open **Behaviors → Skills** and choose **Add skill…**.
+   Paste your `SKILL.md` or use **Choose a file…**. Review the instructions
+   and the name from the header. A different name in the form blocks saving.
+   Choose **Add skill** when you are ready. For several files or a replacement,
+   enter the complete JSON map of relative paths to file contents, including
+   `SKILL.md`. A replacement removes files left out of the map.
+4. Resolve any findings and choose **Publish**. In chat, type
+   `/infra @sandbox What should I verify first?`. To change the guide for
+   this message, click the selected name or **Choose a guide**. Send the
+   question to one helper without attachments. Check that the plan matches
+   the guide. A human administrator handles inspection and setup separately.
+   If the picker is unavailable, read the guide directly for planning.
+5. To withdraw the guide, disable the skill and publish again. Refresh the
+   chat. The picker excludes duplicate provider keys until the conflict
+   is resolved and a new version is published.
 
 When shipping a built-in guide with Garden, put it in
 `skills/platform-setup-<key>/SKILL.md`, regenerate the derived inventory
@@ -128,16 +132,27 @@ generically instead.
 
 ## Products and size
 
-`wicked-testing`, `wicked-brain`, `wicked-signals` are retired and `wicked-loom` was replaced (CI no longer installs it; DES-L6 B6 / review F3)
-by the in-process gate (`scripts/loom/`) — name their successors (the `qe` domain, wicked-estate through the `mem` /
-`search` skills, the built-in gate) or mark the line `<!-- historical -->` (`retired-product-ref`).
-A SKILL.md stays under 500 lines and 24 KiB (`skill-too-large`; `scripts/ci/validate.py` applies
-the same bound to routers and modules); detail goes in `refs/`. Skill-relative paths, the
-`## Runtime` block and the launcher rules from 12.33 are unchanged.
+Use the current names for quality checks (the `qe` domain), memory and search
+(wicked-estate through the `mem` and `search` skills) and the in-process gate
+(`scripts/loom/`). When documenting a migration, mark the line that quotes a
+retired product with `<!-- historical -->` to identify it for `retired-product-ref`.
+The [catalog limits](../tests/portability_rules.garden.json) are 1,024
+characters per description and 500 lines or 24 KiB per `SKILL.md`.
+Move longer material into `refs/`. Refer to files relative to the skill
+directory. For a script shipped with Garden, use
+`wicked-garden run scripts/<path>`. The launcher selects the plugin root
+and interpreter while keeping the caller’s working directory.
 
 ## Tooling
 
-- `python3 tests/test_skill_portability.py` — the report (0 violations). There is no baseline: it
-  was deleted at B18 and `test_cross_cli_baseline_is_gone` fails if one comes back.
-- `python3 scripts/ci/validate.py && python3 scripts/_validate_registry.py` — the release gate,
-  role-aware.
+Run these from a complete checkout with the development dependencies
+installed.
+
+```sh
+python3 -m pytest tests/test_skill_portability.py tests/test_skill_meta.py
+python3 scripts/ci/validate.py
+python3 scripts/_validate_registry.py
+```
+
+Then load the skill in the hosts you support. Check references, script
+availability, handoffs and the result of one realistic request.

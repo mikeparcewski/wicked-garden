@@ -11,13 +11,12 @@ archetype_relevance: ["ship", "review"]
 
 Phase-3 assembly: a campaign's persisted strategy (`campaign-recon.json` +
 committed deterministic specs/scenarios) re-executes on a schedule, and the
-diff against the prior run — not a green checkmark — is the regression
-signal. Two lanes, deliberately different:
+diff against earlier graded runs identifies regressions.
 
 | Lane | Trigger | What runs | Cost | Verdicts |
 |---|---|---|---|---|
-| **PR** | `pull_request` | The **deterministic subset only**: committed runner specs (`scripts/qe/runner`) and Tool-phase scenarios. Zero LLM calls, zero seats. | CI minutes only | **Executor claims** (exit codes trip the job). No grades, no rerun diff — grading needs the isolated reviewer, and a token-free lane must not pretend otherwise. |
-| **Nightly** | `schedule` (cron) | The **full governed campaign** through crew's `/api/v1/campaigns` — budget-capped (TH-20), flake-policied (TH-21), graded by the accept trio, gated via `gate.mjs`, then **`qe campaign rerun` diffs verdicts vs the prior nightly**. | Real seats, real tokens — which is exactly why every ceiling below is mandatory | Graded verdicts of record; `campaign-rerun.mjs` exits 1 on any regression |
+| **PR** | `pull_request` | The sample lints and runs committed browser specs. It skips separate Tool steps. | The runner needs no model. The spec and target can contact services. | **Executor claims** only. No grades or rerun diff in this lane. |
+| **Nightly** | `schedule` (cron) | Crew runs a campaign. Supply the accept trio, review the scoreboard and record the gate verdict. A nonzero gate exit skips the sample’s rerun diff. | Real seats and tokens. Arrange independent limits before scheduling. | `campaign-rerun.mjs` exits 1 for regression or other blockers. |
 
 Copy-paste starting points (edit for the target repo, they are recipes not
 turnkey): `docs/examples/qe-campaign-pr.yml` (plugin root: `wicked-garden path docs/examples/qe-campaign-pr.yml`)
@@ -30,18 +29,10 @@ and campaign scenarios whose steps are plain deterministic commands (the
 `tool` shape of TH-9's mapping). What does NOT: anything needing a seat, a
 governed run, or a grade.
 
-```yaml
-# .github/workflows/qe-campaign-pr.yml (see docs/examples/ for the full file)
-- run: cd "$(npx wicked-garden@12 path scripts/qe/runner)" && npm ci && npx playwright install --with-deps chromium
-- run: |
-    for spec in .wicked-qe/campaigns/<name>/specs/*.spec.json; do
-      npx wicked-garden@12 run scripts/qe/runner/bin/qe-run.mjs "$spec" --lint-only
-      npx wicked-garden@12 run scripts/qe/runner/bin/qe-run.mjs "$spec"       # exit ≠ 0 fails the PR
-    done
-- uses: actions/upload-artifact@v4        # evidence bundle, always
-  if: always()
-  with: { name: qe-evidence, path: .wicked-qe/evidence/ }
-```
+Use the PR example above from a checkout containing `scripts/qe/runner` and
+its `package-lock.json`. The published Garden package excludes that lockfile,
+which `npm ci` needs. Replace the startup placeholder and verify the isolated
+target is ready before the spec loop runs.
 
 Honesty rules for this lane:
 
@@ -54,7 +45,7 @@ Honesty rules for this lane:
   (fresh state dirs, ephemeral port) per the environment-manifest preflight
   (TH-8) — never a shared/staging daemon, or PRs race each other.
 
-## Lane 2 — nightly: governed, budget-capped, flake-policied
+## Lane 2 — nightly campaign
 
 The nightly lane is a REAL campaign: crew schedules the ladder as a durable
 DAG (`POST /api/v1/campaigns` — deterministic rungs as `tool` nodes running
@@ -62,42 +53,42 @@ their committed spec/scenario **by file path** — the 1022-byte rule — and
 exploratory rungs as `agent` nodes), the accept trio grades evidence, the
 gate records verdicts, and the rerun diff is the output that matters.
 
-### Budget caps (TH-20 — mandatory, not optional)
+### Budget controls (TH-20)
 
-Crew's campaign supervisor enforces these; the nightly job pins them
-explicitly so a config drift can never mean "unbounded" (all knobs
-documented in wicked-crew `docs/campaign-budgets.md`):
+Require independent limits before scheduling paid work. Crew’s campaign API
+limits concurrent work. It does not start the separate supervisor or enforce
+its spending cap, job count, campaign deadline, job timeout or cancellation
+policy. See wicked-crew `docs/campaign-budgets.md`.
 
-```yaml
-env:
-  WICKED_CAMPAIGN_BUDGET_SECS: "14400"        # campaign wall-clock ceiling (4 h)
-  WICKED_CAMPAIGN_NODE_TIMEOUT_SECS: "1800"   # per-node ceiling (30 min)
-  WICKED_UNIT_TIMEOUT_SECS: "900"             # engine per-unit pin (campaign-proven)
-  WICKED_CAMPAIGN_MAX_NODES: "25"             # fail-closed nightly node cap
-  WICKED_CAMPAIGN_MAX_COST_USD: "20"          # opt-in cost ceiling
-  WICKED_CAMPAIGN_KILL_POLICY: "kill-running"
-```
+The example uses `WICKED_CAMPAIGN_BUDGET_SECS` for polling and
+`WICKED_UNIT_TIMEOUT_SECS` for individual engine turns. Keep the Actions
+timeouts too. Ending the poll or CI job does not request cancellation in
+Crew. Check the campaign and its jobs separately.
 
-Also cap the *job itself* (`timeout-minutes` a notch above
-`WICKED_CAMPAIGN_BUDGET_SECS`) — the runner must die even if the supervisor
-cannot.
+### Flake policy (TH-21)
 
-### Flake policy (TH-21 — always on at the gate)
-
-- Assemble the scoreboard after grading:
-  `npx wicked-garden@12 run scripts/qe/lib/campaign-scoreboard.mjs --json --out scoreboard.json`
+- After grading, set `QE_RUN_IDS` to all QE ledger run IDs for this campaign,
+  comma-separated, including retries. An empty selection includes all history.
+  `npx wicked-garden@12 run scripts/qe/lib/campaign-scoreboard.mjs --runs "$QE_RUN_IDS" --json --out scoreboard.json`
   — mixed graded outcomes are a `flake_signal` blocker; quarantine records
   (hunter-owned, owner + deadline) exclude WITH REASON, never silently.
-- Record the gate verdict with the exclusions attached:
+- Verify coverage and check `certification.blockers`. Never record PASS with
+  missing runs or blockers. The gate takes a reviewed verdict (`PASS`, `FAIL`,
+  `CONDITIONAL` or `SYSTEM_ERROR`) and a QE run ID with evidence. Attaching
+  exclusions does not derive the verdict. PASS can emit a deployment signal.
   `npx wicked-garden@12 run scripts/qe/lib/gate.mjs … --exclusions-from scoreboard.json`.
 - Diagnostic re-runs are bounded and BOTH verdicts land in the ledger —
   never retry-to-green ([refs/campaign-flake-policy.md](campaign-flake-policy.md)).
 
 ### Rerun diff (the actual regression signal)
 
+Set `LAST_NIGHTLY_ISO` to a UTC timestamp. For each matching ledger scenario the
+diff prefers the latest graded run since that cutoff and compares it with
+the latest graded run before it. The sample uses a 24-hour window.
+
 ```bash
 npx wicked-garden@12 run scripts/qe/lib/campaign-rerun.mjs \
-  --strategy .wicked-qe/campaigns/<name> \
+  --strategy ".wicked-qe/campaigns/<name>" \
   --since "$LAST_NIGHTLY_ISO" --require-rerun --json --out rerun-diff.json
 # exit 0 clean · 1 regression/ungraded/not-rerun blockers · 3 usage/system error
 ```
@@ -112,21 +103,19 @@ executor claim).
 
 The diff consumes ledger **history** (runs + verdicts under stable scenario
 ids, TH-6), and CI runners are ephemeral — persist the ledger root across
-runs or every night is `new`. Two honest options:
-
-1. `actions/cache` with a rolling key on `.wicked-qe/` (simple; eviction
-   possible — an evicted cache degrades to a `new` baseline, visibly).
-2. Download the previous nightly's uploaded `.wicked-qe` artifact as the
-   seed (deterministic provenance; slightly more YAML).
+runs. The sample caches `.wicked-qe/`. After eviction, a current graded
+run without a baseline appears as `new`. The diff fails if no ledger scenarios
+match. The uploaded evidence and reports omit the ledger rows required to
+restore history. Preserve those separately if you use an artifact.
 
 Never commit `.wicked-qe/` to the repo from CI.
 
 ### Degradation rungs in the nightly
 
 Degradation scenarios ([refs/campaign-degradation.md](campaign-degradation.md))
-run in this lane — they carry `isolation: exclusive`, and the nightly's
-isolated per-job daemon is precisely the environment where breaking a
-dependency is safe. Keep them OUT of the PR lane until authored fully
+require `isolation: exclusive`. Verify that every affected dependency is
+isolated. Use separate disposable targets or set `maxConcurrency: 1` in the
+Crew request. Keep these scenarios out of the PR lane until they are fully
 deterministic (generated stubs `exit 1` by doctrine).
 
 ## Both lanes: non-negotiables
@@ -135,11 +124,11 @@ deterministic (generated stubs `exit 1` by doctrine).
   ephemeral/79xx port with scratch state dirs and runs the environment-
   manifest preflight fail-closed (TH-8). CI must never point at a real or
   shared instance.
-- **Redaction stays on** (TH-19) — evidence uploaded as CI artifacts is one
-  `curl` away from public; the runner's allowlist scrub + secret preflight
-  run before any manifest write, INCONCLUSIVE on a hit.
-- **Evidence always uploads** (`if: always()`) — a failed run without its
-  bundle is a claim, not a finding.
+- **Redaction stays on** (TH-19). A secret scan hit can quarantine text and
+  mark a claim INCONCLUSIVE. Check screenshots, videos and traces separately.
+  Review access and retention before enabling uploads.
+- **Attempt the upload after failures** (`if: always()`). Lint or startup can
+  fail before a bundle exists. Treat missing evidence as a gap.
 
 ## References
 

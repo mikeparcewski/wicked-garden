@@ -223,13 +223,12 @@ rule: newest NON-executor verdicts row only (TH-10), INCONCLUSIVE denies.
 
 ## CI assembly — PR subset + governed nightly (TH-23)
 
-The GH Actions recipe lives at [refs/campaign-ci.md](campaign-ci.md) with
-copyable workflows in `docs/examples/`: **PR** runs
-the deterministic subset only (runner specs, executor claims, zero tokens);
-**nightly** runs the full governed campaign through crew's
-`/api/v1/campaigns` — budget-capped (TH-20 knobs pinned explicitly),
-flake-policied at the gate (TH-21), graded by the accept trio, ending in the
-rerun diff above. The first dogfood corpus is wicked-crew's own e2e suite
+See [campaign CI](campaign-ci.md) for the workflows in `docs/examples/`.
+The pull request example checks the supported runner specs. The nightly
+example calls Crew’s `/api/v1/campaigns`. Review the launch request and
+configure separate spending controls before using paid helpers. Its polling
+timeout does not limit the cost of a running campaign. Check the campaign
+status, grading verdict and rerun comparison separately. The first dogfood corpus is wicked-crew's own e2e suite
 folded into scenario format (`wicked-crew/e2e/campaign/`).
 
 ## Dispatch guard (mandatory for every qe dispatch)

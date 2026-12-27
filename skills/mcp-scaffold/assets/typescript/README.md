@@ -109,14 +109,23 @@ runs the stdio conformance smoke (`test/conformance.test.ts`).
 
 ## Install
 
+Set `WICKED_CREW_URL` to the intended Crew origin. Run the manual example on
+the Crew host. If Crew requires sign-in, use the MCP workflow’s install approval.
+The manual command sends no personal Crew token.
+
 ```
 wicked-garden run scripts/mcp/install.py --dir .
 ```
 
-builds and stages the server under `~/.wicked/mcp-servers/__SERVER_NAME__/current/`, probes
-it, registers it in wicked-crew's MCP registry (`auth.ref: env:__SERVER_ENV___TOKEN` — no value
-is ever sent), writes it into your CLI MCP configs through `wicked-installer mcp upsert` and
-records `installed.json`. Re-running it updates the installed copy in place, by key.
+By default the installer stages and probes the server under
+`~/.wicked/mcp-servers/__SERVER_NAME__/` and keeps the installed copy in `current/`.
+It records `installed.json`. Check `smoke`, `registered` and `clis` in the result.
+Registration uses `auth.ref: env:__SERVER_ENV___TOKEN` and can remain incomplete
+if Crew cannot resolve that credential.
+
+The default choice targets worker CLI profiles. Personal CLI profiles require a
+separate choice. CLI setup can be skipped if a compatible `wicked-installer`
+is unavailable.
 
 ## License
 

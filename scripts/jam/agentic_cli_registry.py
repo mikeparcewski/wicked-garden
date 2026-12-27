@@ -157,7 +157,7 @@ AGENTIC_CLI_REGISTRY: dict[str, AgenticCLI] = {
         model_flag_style="provider-model",  # --provider X --model Y
         version_probe=["pi", "--version"],
         auth_hint="provider API key (Google default; OpenAI/Anthropic/etc.)",
-        install={"generic": "npm i -g @mariozechner/pi-coding-agent"},
+        install={"generic": "npm i -g @earendil-works/pi-coding-agent"},
         confidence="verified",
     ),
     "opencode": AgenticCLI(
