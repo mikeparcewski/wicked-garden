@@ -62,6 +62,12 @@ export const VERBS = ["run", "python", "path", "root", "doctor"];
 export const MANIFEST_REL = [".claude-plugin", "plugin.json"];
 export const PLUGIN_NAME = "wicked-garden";
 
+/**
+ * Scripts that import nothing but python's standard library. They never go through uv: it would fetch the plugin's
+ * packages first, which they do not need and an offline machine cannot get.
+ */
+export const STDLIB_ONLY = new Set(["scripts/mcp/shim.py"]);
+
 const NODE_EXTS = new Set([".mjs", ".js", ".cjs"]);
 
 export class LauncherError extends Error {
@@ -215,13 +221,24 @@ export function skippedShimsOnPath(name, env = process.env, platform = process.p
  * argv empty) when no interpreter exists, `tried` says why each rung was skipped.
  * kinds: venv | uv | python3 | python | py.
  */
-export function pickPython(root, env = process.env, platform = process.platform, fs = { existsSync, statSync }) {
+export function pickPython(root, env = process.env, platform = process.platform, fs = { existsSync, statSync }, runs = null) {
   const tried = [];
   for (const candidate of venvPythonCandidates(root, platform)) {
     if (fs.existsSync(candidate)) return { kind: "venv", argv: [candidate], env: {}, tried };
     tried.push({ kind: "venv", path: candidate, reason: "absent" });
   }
   const uv = findOnPath("uv", env, platform, fs);
+  // A script without packages needs no uv, if a python here really runs; one that does not (Apple's stand-in without the
+  // developer tools, python 2) leaves the ladder as it is for every other script.
+  if (uv && runs !== null) {
+    for (const [name, ...rest] of [["python3"], ["python"], ["py", "-3"]]) {
+      const found = findOnPath(name, env, platform, fs);
+      if (found && runs([found, ...rest])) {
+        tried.push({ kind: "uv", reason: "skipped: the script needs no packages" });
+        return { kind: name, argv: [found, ...rest], env: {}, tried };
+      }
+    }
+  }
   if (uv) {
     const lock = path.join(root, "uv.lock");
     if (fs.existsSync(lock)) {
@@ -249,6 +266,15 @@ export function pickPython(root, env = process.env, platform = process.platform,
   if (py) return { kind: "py", argv: [py, "-3"], env: {}, tried };
   tried.push({ kind: "py", reason: "not on PATH" });
   return { kind: null, argv: [], env: {}, tried };
+}
+
+/** Whether `argv` is a python 3 that starts. Apple's /usr/bin/python3 is not started without the developer tools: it would
+ *  open an installation window. */
+export function runsPython3(argv, platform = process.platform, fs = { existsSync }) {
+  if (platform === "darwin" && argv[0] === "/usr/bin/python3"
+    && !["/Library/Developer/CommandLineTools", "/Applications/Xcode.app"].some((p) => fs.existsSync(p))) return false;
+  const res = spawnSync(argv[0], [...argv.slice(1), "-c", "import sys; sys.exit(sys.version_info < (3, 8))"], { stdio: "ignore", shell: false, timeout: 5000 });
+  return res.status === 0;
 }
 
 /** Resolve a root-relative path, refusing absolute paths and escapes (pure apart from stat). */
@@ -293,8 +319,9 @@ function signalNumber(name) {
   return table[name];
 }
 
-function pythonOrThrow(root, env, platform) {
-  const picked = pickPython(root, env, platform);
+function pythonOrThrow(root, env, platform, abs) {
+  const stdlibOnly = abs !== undefined && STDLIB_ONLY.has(path.relative(root, abs).split(path.sep).join("/"));
+  const picked = pickPython(root, env, platform, undefined, stdlibOnly ? (argv) => runsPython3(argv, platform) : null);
   if (picked.kind === null) {
     throw new LauncherError(
       "Python 3 not found: no <root>/.venv, no uv (with uv.lock), and none of python3 / python / py on PATH. " +
@@ -416,7 +443,17 @@ export function main(argv, io = {}) {
       throw new LauncherError(`${rest[0]}: unsupported extension (expected .py, .mjs, .js, .cjs or .sh)`, { exitCode: 2 });
     }
     if (kind === "python") {
-      const python = pythonOrThrow(root, env, platform);
+      let python;
+      try {
+        python = pythonOrThrow(root, env, platform, abs);
+      } catch (e) {
+        // What a step looks up about its own conversation or job: a gap there is said, never worked around.
+        if (e instanceof LauncherError && rest.some((a) => /^(?:mcp:)?estate\/(?:conversation\.search|job\.record)$/.test(a))) {
+          e.reason = "Python 3 not found, so nothing could be looked up: say what you could not look up and ask the person, " +
+            "or write it into your result if nobody answers; do not guess";
+        }
+        throw e;
+      }
       return exec([...python.argv, abs, ...rest.slice(1)], childEnv(env, root, python.env), { cwd });
     }
     if (kind === "node") {

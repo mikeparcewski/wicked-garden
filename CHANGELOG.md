@@ -28,6 +28,7 @@
 
 ### Fixed
 
+- An agent can look up its own conversation or job on a computer without internet access. The lookup needs no extra packages and no longer tries to fetch them. If a lookup fails, the agent is told to say what it could not look up and ask you, instead of guessing. (Needs a matching version of Wicked Crew.)
 - The guides match this version: the local Kubernetes guide no longer names a page Studio does not have, the nightly campaign example grades only a run that completed, and the install hint for Pi names its current npm package.
 - When you recover an interrupted demo retake that was recorded with this version, the recording report shows an unknown write status if the last completed check belongs to a different take. For recordings from earlier versions, the report can still show the status of an older take.
 

@@ -61,6 +61,12 @@ OUTCOME_EXIT = {
 }
 
 
+# What a step looks up about its own conversation or job (answered by wicked-crew itself).
+RECORDS = frozenset({"mcp:estate/conversation.search", "mcp:estate/job.record"})
+RECORD_GAP = ("say what you could not look up and ask the person, or write it into your result if nobody answers; "
+              "do not guess")
+
+
 class ShimError(Exception):
     def __init__(self, code: str, reason: str, exit_code: int):
         super().__init__(reason)
@@ -183,6 +189,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None, env: dict | None = None, opener=urllib.request.urlopen) -> int:
+    subject = None
     try:
         ns = parser().parse_args(argv)
         if ns.timeout <= 0:
@@ -197,6 +204,9 @@ def main(argv: list[str] | None = None, env: dict | None = None, opener=urllib.r
             out, code = run_call(url, token, subject, args, ns.timeout, opener)
     except ShimError as err:
         out, code = {"ok": False, "code": err.code, "reason": err.reason}, err.exit_code
+    if code != EXIT_OK and subject in RECORDS:
+        # Whatever failed, one answer: never on as if nothing were missing.
+        out = {**out, "reason": str(out.get("reason") or out.get("error") or "").replace("; continue without them", ""), "remedy": RECORD_GAP}
     sys.stdout.write(json.dumps(out) + "\n")
     return code
 
