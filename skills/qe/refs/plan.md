@@ -136,6 +136,6 @@ python3 -c "import json,sys; sys.stdout.write(json.dumps({'ok': True, 'data': {'
 
 ## References
 
-- [refs/integration.md](refs/integration.md)
+- [refs/integration.md](integration.md)
 - `wicked-garden-qe-test-strategist`, `wicked-garden-qe-risk-assessor`,
   `wicked-garden-qe-testability-reviewer`, `wicked-garden-qe-requirements-quality-analyst`

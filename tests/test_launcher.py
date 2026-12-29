@@ -499,3 +499,66 @@ def test_install_mjs_bin_delegates_the_launcher_verbs(sandbox: Sandbox, tmp_path
     res = sandbox.run("run", "--weird", script=INSTALL_MJS, WICKED_GARDEN_ROOT=str(root))
     assert res.returncode == 2
     assert json.loads(res.stderr.strip().splitlines()[-1])["ok"] is False
+
+
+@posix_only
+def test_the_lookup_command_never_goes_through_uv(sandbox: Sandbox, tmp_path: Path) -> None:
+    """The mcp shim imports the standard library only: offline, uv would fail on packages it does not need."""
+    root = make_root(tmp_path / "root", uv_lock=True)
+    (root / "scripts" / "mcp").mkdir()
+    (root / "scripts" / "mcp" / "shim.py").write_text(HELLO_PY, encoding="utf-8")
+    sandbox.add_uv(exit_code=99)
+    sandbox.add_python3()
+    res = sandbox.run("run", "scripts/mcp/shim.py", "list", WICKED_GARDEN_ROOT=str(root))
+    assert res.returncode == 0, res.stderr
+    assert sandbox.py_mark.exists()
+    assert not sandbox.uv_log.exists()
+    # Any other script still gets the plugin's environment.
+    assert sandbox.run("run", "scripts/hello.py", WICKED_GARDEN_ROOT=str(root)).returncode == 99
+
+
+@posix_only
+@pytest.mark.parametrize("name,body", [
+    ("python3", "echo 'xcode-select: no developer tools were found' >&2; exit 1"),   # Apple's stand-in
+    ("python", "exit 1"),                                                             # python 2 fails the version check
+])
+def test_a_python_that_does_not_run_leaves_the_lookup_to_uv(sandbox: Sandbox, tmp_path: Path, name: str, body: str) -> None:
+    root = make_root(tmp_path / "root", uv_lock=True)
+    (root / "scripts" / "mcp").mkdir()
+    (root / "scripts" / "mcp" / "shim.py").write_text(HELLO_PY, encoding="utf-8")
+    sandbox.add_uv()
+    _executable(sandbox.bin / name, f"#!/bin/sh\n{body}\n")
+    res = sandbox.run("run", "scripts/mcp/shim.py", "list", WICKED_GARDEN_ROOT=str(root))
+    assert res.returncode == 0, res.stderr
+    assert "ARGV: run --project" in sandbox.uv_log.read_text(encoding="utf-8")
+
+
+def test_a_lookup_without_any_python_says_the_gap(sandbox: Sandbox, tmp_path: Path) -> None:
+    root = make_root(tmp_path / "root")
+    (root / "scripts" / "mcp").mkdir()
+    (root / "scripts" / "mcp" / "shim.py").write_text(HELLO_PY, encoding="utf-8")
+    res = sandbox.run("run", "scripts/mcp/shim.py", "call", "mcp:estate/conversation.search", WICKED_GARDEN_ROOT=str(root))
+    assert res.returncode != 0
+    assert "do not guess" in _json_err(res)["reason"] and "skip the script" not in res.stderr
+
+
+def test_a_failed_lookup_never_says_to_go_on_without(tmp_path: Path) -> None:
+    shim = LAUNCHER.parent / "mcp" / "shim.py"
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
+    channel = {"WICKED_MCP_TOKEN": "wmt_x", "WICKED_CREW_URL": "http://127.0.0.1:9"}
+    for extra in ({}, channel):
+        for subject in ("mcp:estate/conversation.search", "estate/job.record"):
+            res = subprocess.run([REAL_PYTHON, str(shim), "call", subject], env={**env, **extra}, capture_output=True, text=True, timeout=60)
+            out = json.loads(res.stdout)
+            assert res.returncode != 0 and out["ok"] is False
+            assert "ask the person" in out["remedy"] and "continue without" not in res.stdout
+    other = subprocess.run([REAL_PYTHON, str(shim), "call", "mcp:x/y"], env=env, capture_output=True, text=True, timeout=60)
+    assert "remedy" not in json.loads(other.stdout)
+
+
+def test_the_shim_imports_only_the_standard_library() -> None:
+    import ast
+    tree = ast.parse((LAUNCHER.parent / "mcp" / "shim.py").read_text(encoding="utf-8"))
+    names = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    names |= {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert names <= set(sys.stdlib_module_names)

@@ -46,7 +46,7 @@ Commit object exists but no branch points at it. **Time sensitive** — once `gi
 
 ## Authoritative signal for "is this work safe to delete"
 
-Branch + remote ref state, **not** on-disk worktree presence. Worktree-dir absence is the LEAST reliable indicator of merge state. Safe-delete recipe in `refs/recipes.md` §4.
+Check branch ancestry and the worktree itself. An empty commit range says nothing about uncommitted or ignored files. Follow `refs/recipes.md` §4 before removing anything.
 
 ## Salvage flow (when you find unique work)
 

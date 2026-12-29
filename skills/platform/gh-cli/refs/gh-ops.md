@@ -37,7 +37,7 @@ python3 scripts/gh_ops.py pr-review-queue
 
 ### pr-merge-ready
 
-Find PRs that are approved, passing CI, and mergeable.
+List approved, mergeable candidates. A pull request with no reported checks can appear here. Verify required reviews and CI on the current commit before any merge.
 
 ```bash
 python3 scripts/gh_ops.py pr-merge-ready --dry-run
@@ -82,10 +82,10 @@ python3 scripts/gh_ops.py health --repo owner/name
 ```
 
 **Checks:**
-- Branch protection enabled
+- Whether the protection query for `main` succeeded. Check the required review settings separately.
 - Security advisories count
 - Open Dependabot alerts
-- Recent CI failure rate
+- Failure count in up to five recent runs, when available
 
 ## Output Format
 

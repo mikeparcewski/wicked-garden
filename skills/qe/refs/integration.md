@@ -256,7 +256,7 @@ The path is included in every `wicked.test.evidence.captured` and
 ```
 
 Consumers **may read `manifest.json`** for any referenced run id — its schema
-is public (see [EVIDENCE.md](EVIDENCE.md)). Consumers must not parse artifact
+is public (see [EVIDENCE.md](evidence.md)). Consumers must not parse artifact
 content blindly; use the manifest's `artifacts[]` index.
 
 ---

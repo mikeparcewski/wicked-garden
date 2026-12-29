@@ -643,7 +643,7 @@ lists the failures.
 - Public manifest: `.wicked-qe/evidence/<run-id>/manifest.json` — the only file downstream consumers should read
 - Verdict written to DomainStore `verdicts` table
 - Run written to DomainStore `runs` table
-- Bus events emitted per [refs/integration.md](refs/integration.md) when `wicked-bus` is on PATH
+- Bus events emitted per [refs/integration.md](integration.md) when `wicked-bus` is on PATH
 
 ## Helper resolution (`{WT_LIB}`)
 

@@ -285,7 +285,9 @@ def test_a_junction_in_a_skill_refuses_the_plan(tmp_path, sample):
 def test_the_docs_install_the_whole_pack_on_the_plan_s_bound_choice():
     text = (REPO / "docs" / "extending.md").read_text(encoding="utf-8")
     section = text.split("#### Install the whole pack", 1)[1].split("####", 1)[0]
-    assert "--target <" in section and "choices" in section
+    # The command stays copyable: the target is a variable, and the text sets it from the plan's choice id.
+    assert '--target "$APPROVED_CHOICE_ID"' in section
+    assert "`APPROVED_CHOICE_ID` to the selected `choices[].id`" in " ".join(section.split())
 
 
 # ── review round 2 (delta) ────────────────────────────────────────────────────────────────────

@@ -299,8 +299,8 @@ def gate_satisfied(
             "gate": "unavailable",
             "reason": (
                 "wicked-vault is a required evidence backend but is not "
-                "resolvable. Install it (`npm i -g wicked-vault` or "
-                "`npx wicked-vault-install`) and re-run the wicked-garden-core skill's setup action. "
+                "resolvable. Install the CLI with `npm install -g wicked-vault@latest` "
+                "and re-run the wicked-garden-core skill's setup action. "
                 "Gate fails closed — 'done' cannot be self-asserted."
             ),
         }

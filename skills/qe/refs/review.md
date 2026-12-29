@@ -236,8 +236,8 @@ Emits `wicked.test.verdict.created` on the bus when present.
 
 ## References
 
-- [refs/integration.md](refs/integration.md)
-- [refs/evidence.md](refs/evidence.md)
+- [refs/integration.md](integration.md)
+- [refs/evidence.md](evidence.md)
 - `wicked-garden-qe-acceptance-test-reviewer`, `wicked-garden-qe-semantic-reviewer`,
   `wicked-garden-qe-code-analyzer`, `wicked-garden-qe-production-quality-engineer`
 

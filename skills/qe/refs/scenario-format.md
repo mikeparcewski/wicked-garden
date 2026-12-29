@@ -130,12 +130,8 @@ The body is structured markdown with optional `## Setup`, required `## Steps`, a
 ## Setup
 
 ```bash
-# Commands to run before the test steps
-# Exit code is non-fatal — warn on failure but continue
-# Use a portable tmp dir: TMPDIR (Unix), TEMP (Windows Git Bash), fallback /tmp.
-export TEST_ENV=integration
-WT_TMP="${TMPDIR:-${TEMP:-/tmp}}"
-mkdir -p "${WT_TMP}/test-artifacts"
+# Setup failure is non-fatal. These checks create no local files.
+command -v curl
 ```
 ```
 
@@ -176,10 +172,9 @@ curl -sf https://example.com/api/health | grep '"status":"ok"'
 ## Cleanup
 
 ```bash
-# Always runs after steps, even on failure (like a finally block).
-# Use the same portable tmp resolution as Setup.
-WT_TMP="${TMPDIR:-${TEMP:-/tmp}}"
-rm -rf "${WT_TMP}/test-artifacts"
+# Cleanup runs even after failure. This example has nothing to remove.
+# Only clean up files created by this scenario in its own unique directory.
+:
 ```
 ```
 

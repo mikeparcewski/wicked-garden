@@ -108,9 +108,10 @@ wicked-garden run scripts/build_guide/discover.py --repo <dir>
 
 It reads CI config first (`.github/workflows/*`, `.gitlab-ci.yml`, `Makefile`, `justfile`), then
 the manifests (Cargo.toml, package.json scripts, pyproject/setup.cfg/tox.ini, go.mod,
-gradle/maven). It follows `make test`, `just test` and `npm test` one level into what they run,
-and lists every test candidate with its `file:line`. It also lists `ciSteps`: every command CI
-runs. Each one becomes a check, a gate unless it is the test run. It runs nothing. **Manual alternative:**
+gradle/maven). It follows `make test`, `just test` and `npm test` one level into what they run.
+Candidates have a file and line or a package script key. `ciSteps` lists the nontrivial
+`run:` and `script:` commands it recognizes. Check reusable actions, other CI systems
+and indirect commands yourself. Discovery runs nothing. **Manual alternative:**
 read those files yourself, in that order.
 
 Then interrogate each candidate's runner: run its `--version` and `--help`, and any sub-help it
@@ -159,7 +160,7 @@ wicked-garden run scripts/build_guide/probe.py --repo <dir> --guide <draft>
 - `rehearse` mirrors the core probes (`list`, `run`, `mutation`, `ids`, `alone`, `deselect`,
   `multi`, plus `affected` and `version` when present, retried as core retries) in a scratch
   copy, so you can iterate quickly. It composes argvs around `--` as core does, and it skips
-  gates. It is not evidence and writes nothing.
+  gates. It runs project commands and writes scratch files. It never marks a guide verified.
 - `probe` runs `wicked-core floor probe --repo <dir> --guide <file>`. Only that command writes
   `verified`, including `runnerVersion` from the `version` piece you wrote (for example
   `{"run": ["cargo", "--version"]}`). **Never hand-write `verified`** (`runnerVersion`

@@ -4,9 +4,9 @@
 # the <angle-bracket> placeholders. Full doctrine: wicked-garden
 # skills/qe/refs/campaign-ci.md.
 #
-# What this lane is: committed runner specs (scripts/qe/runner — model-free by
-# construction) and Tool-phase campaign scenarios, executed against an ISOLATED
-# instance the job boots itself. Zero LLM calls, zero seats, zero tokens.
+# This job lints and runs committed *.spec.json files with the model-free
+# browser runner. It skips separate campaign Tool steps. The target startup
+# below is a placeholder. A spec or the target can contact services.
 #
 # What this lane is NOT: graded. The job's verdict is the EXECUTOR CLAIM (exit
 # codes fail the PR). Never write reviewer verdicts rows from here (TH-10), and
@@ -29,8 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      # TH-8 posture: the job boots its own target on an ephemeral 79xx port
-      # with scratch state dirs — never a shared/staging instance.
+      # The example fixes the target port at 7941. Use an isolated test instance
+      # with scratch state. The spec's base URL must point to that instance.
       QE_TARGET_PORT: "7941"
       WICKED_QE_LEDGER_DIR: ${{ github.workspace }}/.wicked-qe
       CAMPAIGN_DIR: .wicked-qe/campaigns/<name> # <EDIT>: the committed campaign dir
@@ -41,7 +41,8 @@ jobs:
         with:
           node-version: "22"
 
-      # The model-free executor runtime (vendored playwright + wicked-ledger).
+      # This step expects the runner source and its package-lock.json in the checkout.
+      # npm ci installs Playwright and wicked-ledger.
       - name: Install qe runner
         run: |
           cd scripts/qe/runner
@@ -72,8 +73,8 @@ jobs:
             node scripts/qe/runner/bin/qe-run.mjs "$spec"
           done
 
-      # Evidence ALWAYS uploads — a failed run without its bundle is a claim,
-      # not a finding. Redaction (TH-19) already ran inside the runner.
+      # Attempt the upload even after a failure. A lint error can leave no bundle.
+      # Text redaction does not cover screenshots. Review access before enabling uploads.
       - name: Upload evidence bundle
         if: always()
         uses: actions/upload-artifact@v4

@@ -22,6 +22,11 @@ wicked-garden run scripts/editor/conformance.py --pack . --host-url <a wicked-cr
 
 ## Install it
 
+Set `WICKED_CREW_URL` to the intended Crew origin before requesting the plan.
+The manual install below uses the same origin in place of the URL placeholder.
+Run it on the Crew host. If Crew requires sign-in, use the workflow’s install
+approval instead. The manual command sends no personal Crew token.
+
 ```
 wicked-garden run scripts/editor/install.py --dir . --plan --json
 wicked-garden run scripts/editor/install.py --dir . --crew-url <the daemon URL>

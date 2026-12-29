@@ -22,13 +22,14 @@ metadata:
 
 Generate and propagate code changes across your entire codebase using the symbol graph.
 
-All sub-actions run the patch CLI. The full invocation is:
+For a local graph, build the symbol database below before running a preview or generating patches.
 
 ```bash
-wicked-garden run scripts/engineering/patch/patch.py <sub-action> [args]
+wicked-garden run scripts/engineering/patch/patch.py --db .wicked/patch-symbols.db <sub-action> [args]
 ```
 
-Examples below abbreviate this to `patch.py <sub-action> …` — always run the full form.
+The local examples use this database. On a brokered seat omit `--db` as described below.
+`apply` and `generators` need no database. `new-generator` is an authoring guide.
 
 The propagation diagram, quick-start recipes, per-action examples, the sample
 `PROPAGATION PLAN` / `GENERATED PATCHES` output, the patches-file JSON schema,
@@ -60,10 +61,10 @@ The CLI subcommand is `plan`.
 
 **Arguments**: `symbol_id` (required — symbol to analyze); `--change`
 (`add_field` | `rename_field` | `remove_field` | `modify_field`); `--depth`
-(max traversal depth, default 5); `--json` (output as JSON).
+(max traversal depth, default 5); `--json` (append a JSON summary after the text plan).
 
 ```bash
-wicked-garden run scripts/engineering/patch/patch.py plan "<symbol_id>" --change "<change_type>" [--json]
+wicked-garden run scripts/engineering/patch/patch.py --db .wicked/patch-symbols.db plan "<symbol_id>" --change "<change_type>" [--json]
 ```
 
 See [refs/output-samples.md](refs/output-samples.md) for examples and the sample `PROPAGATION PLAN` output.
@@ -80,7 +81,7 @@ Date, etc.); `--column` (database column name, defaults to SNAKE_CASE of name);
 immediately); `--verbose`/`-v` (show full diffs).
 
 ```bash
-wicked-garden run scripts/engineering/patch/patch.py add-field "<symbol_id>" \
+wicked-garden run scripts/engineering/patch/patch.py --db .wicked/patch-symbols.db add-field "<symbol_id>" \
   --name "<name>" \
   --type "<type>" \
   [--column "<column>"] \
@@ -97,7 +98,7 @@ See [refs/output-samples.md](refs/output-samples.md) for examples, a JPA entity 
 `--apply` (apply patches immediately); `--verbose`/`-v` (show full diffs).
 
 ```bash
-wicked-garden run scripts/engineering/patch/patch.py rename "<symbol_id>" --old "<old_name>" --new "<new_name>" [--verbose]
+wicked-garden run scripts/engineering/patch/patch.py --db .wicked/patch-symbols.db rename "<symbol_id>" --old "<old_name>" --new "<new_name>" [--verbose]
 ```
 
 Rename uses stored relationships, not same-name type matches. It refuses uncovered reads in related files and warns about other matches; Python class/function edits stay in their resolved lexical scope. See [coverage limits](refs/output-samples.md). Generators can update:
@@ -118,28 +119,29 @@ remove); `--output`/`-o` (save patches to file); `--apply` (apply patches
 immediately); `--verbose`/`-v` (show full diffs).
 
 ```bash
-wicked-garden run scripts/engineering/patch/patch.py remove "<symbol_id>" --field "<field_name>" [--verbose]
+wicked-garden run scripts/engineering/patch/patch.py --db .wicked/patch-symbols.db remove "<symbol_id>" --field "<field_name>" [--verbose]
 ```
 
 ### Warning
 
-This operation DELETES code. Always review patches before applying:
+This operation DELETES code. Use an empty, permitted output directory outside the checkout.
+Set `PATCH_OUT` to its path. The writer also replaces `manifest.json` beside the saved file.
 
 ```bash
 # Generate and save patches
-patch.py remove SYMBOL --field foo -o patches.json
+wicked-garden run scripts/engineering/patch/patch.py --db .wicked/patch-symbols.db remove SYMBOL --field foo -o "$PATCH_OUT/patches.json"
 
 # Review
-cat patches.json
+cat "$PATCH_OUT/patches.json"
 
 # Apply when confident
-patch.py apply patches.json
+wicked-garden run scripts/engineering/patch/patch.py apply "$PATCH_OUT/patches.json"
 ```
 
 ## apply — apply patches from a saved JSON file
 
 **Arguments**: `patches_file` (required — path to patches JSON file);
-`--dry-run` (show what would be done without applying).
+`--dry-run` (load the JSON and show counts only. It skips the apply-time safety checks).
 
 Each replaced range must still hold the text the patch was made from. If one does not (its file
 changed there, or lines moved, since the patches were generated), apply refuses the whole set and
@@ -166,7 +168,7 @@ template with TYPE_MAP, `__init__.py` registration, golden fixture JSON,
 
 Supported languages (`.java`, `.py`, `.ts`/`.js`, `.jsp`, `.sql`), the generic→
 per-language type mappings, and SQL dialect support (PostgreSQL / Oracle / MySQL /
-SQL Server, auto-detected or via `--dialect`) are tabulated in
+SQL Server, selected from metadata or detected in the SQL) are tabulated in
 [refs/output-samples.md](refs/output-samples.md#language--type-reference).
 
 ## Building the symbol database (wicked-estate)
@@ -177,7 +179,7 @@ wicked-patch reads a `--db` translated from the wicked-estate code graph
 ```bash
 wicked-estate index . --db .codegraph/estate.db   # or reuse a crew-materialized store
 wicked-garden run scripts/engineering/patch/estate_db.py \
-  [--estate-db .codegraph/estate.db] [--out .wicked/patch-symbols.db]
+  --estate-db .codegraph/estate.db --out .wicked/patch-symbols.db
 ```
 
 **In a governed run** (a unit of a wicked-crew run; when unsure, assume so) the store is

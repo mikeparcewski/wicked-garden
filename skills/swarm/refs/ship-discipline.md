@@ -30,10 +30,12 @@ ship, review, and roll back independently:
 
 A unit does not merge on a green local run alone — the claim is re-derived:
 
-- `/wicked-garden-prove tests-pass --by "<unit test cmd>"` (and `build-clean`,
-  `lint-clean`) must return `satisfied: true, re_derived: true`.
-- For hard-gate units, `--with-attestations` + an independent
-  `wicked-vault attest --opinion pass` (evaluator ≠ implementer).
+- Record tests, build and lint under separate scopes when using individual
+  `/wicked-garden-prove` checks. Require `satisfied: true, re_derived: true`
+  from the gate for each claim, after review for a hard gate.
+- Hard gates use `--with-attestations`. After inspecting the evidence, an independent evaluator
+  records a pass with `wicked-vault attest <artifact-id> --opinion pass --evaluator <reviewer-id> --rationale "<reason>"`.
+  Recheck that artifact with `wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase <phase> --with-attestations`.
 - If the unit's repo has a compiled gate (`/wicked-garden-prove compile`), let
   `.wicked/gate.py` run in CI — it re-derives through wicked-vault with no
   garden runtime present.
@@ -81,8 +83,8 @@ cause; never narrate around a failing gate.
 
 ```
 [ ] on its own branch, conventional commits, SHA verified by ancestry
-[ ] /wicked-garden-prove → satisfied + re_derived for tests/build/lint
-[ ] hard-gate units: independent wicked-vault attest --opinion pass
+[ ] rechecked gates → satisfied + re_derived for tests/build/lint
+[ ] hard-gate units: independent passing attestation verified for the same evidence
 [ ] independent review done; all review/bot comments resolved
 [ ] rebased onto current main; clean tree
 [ ] (release) tag cut; versions synced

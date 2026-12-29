@@ -145,8 +145,8 @@ SKIP with reason `trust-level-insufficient`.
 
 ## References
 
-- [refs/integration.md](refs/integration.md)
-- [refs/evidence.md](refs/evidence.md)
+- [refs/integration.md](integration.md)
+- [refs/evidence.md](evidence.md)
 - `wicked-garden-qe-scenario-executor`, `wicked-garden-qe-test-designer`,
   `wicked-garden-qe-acceptance-test-executor`
 

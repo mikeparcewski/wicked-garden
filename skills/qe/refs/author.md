@@ -183,7 +183,7 @@ into the authoring reply:
 | Log / metric / trace assertion test                  | `wicked-garden-qe-observability-test-engineer` |
 | Data migration forward+rollback test                 | `wicked-garden-qe-data-quality-tester`        |
 
-Scenario files use the format in [refs/scenario-format.md](refs/scenario-format.md).
+Scenario files use the format in [refs/scenario-format.md](scenario-format.md).
 
 ## Output
 
@@ -209,7 +209,7 @@ execution row, and never opens or pushes a PR — the run's deliver phase does.
 
 ## References
 
-- [refs/integration.md](refs/integration.md)
-- [refs/scenario-format.md](refs/scenario-format.md)
+- [refs/integration.md](integration.md)
+- [refs/scenario-format.md](scenario-format.md)
 - `wicked-garden-qe-test-automation-engineer`, `wicked-garden-qe-acceptance-test-writer`,
   `wicked-garden-qe-contract-testing-engineer`

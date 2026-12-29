@@ -28,6 +28,11 @@ re-derive "done" from a clean state. The swarm's value is not the parallelism �
 it's that **no agent grades its own work**. A claimed "tests pass" / "done" that
 can't be re-derived from receipts is rejected.
 
+## Runtime
+Script-backed steps use the `wicked-garden` launcher: `wicked-garden run <plugin-root-relative path, e.g. scripts/…> [args]`. It is on PATH after `npm i -g wicked-garden`; otherwise use `npx wicked-garden run …`; inside a wicked-crew run it is `"$WICKED_GARDEN_ROOT/scripts/wicked-garden"`.
+If none of these is available, or Python 3 is missing, skip the script-backed step, say so, and follow the manual alternative where one is given next to it — never invent the script's output.
+Relative paths in this skill are relative to the directory that contains this SKILL.md.
+
 > **Swarm vs council.** `jam:council` gets independent *multi-model* opinions on
 > one decision (different vendors answer the same scaffold). Swarm gets parallel
 > *multi-agent* execution + verification over many units. Use council to decide;

@@ -2,9 +2,11 @@
 
 Verbose material moved out of `SKILL.md` (Tier-2 slim-body cap). The SKILL body
 keeps the argument lists, the full CLI invocations, the sub-action table, and the
-`remove` DELETES warning; everything illustrative lives here. All examples
-abbreviate the CLI to `patch.py <sub-action> …` — always run the full form
-(`wicked-garden run scripts/engineering/patch/patch.py …`).
+`remove` DELETES warning. In the examples, replace `patch.py` with
+`wicked-garden run scripts/engineering/patch/patch.py`. These are local examples.
+A brokered worker omits `--db` and follows the seat instructions in the skill.
+For each save, set `PATCH_OUT` to an empty, permitted directory outside the
+checkout. The command also writes `manifest.json` there.
 
 ## How it works
 
@@ -27,23 +29,23 @@ Patches  Patches Patches  Patches
 ## Quick start
 
 ```bash
-# 1. Index your codebase (if not already done) — use the wicked-garden-search
-#    skill's `index` action to build/refresh the symbol graph
+# 1. In a personal checkout, translate your existing local Estate index.
+wicked-garden run scripts/engineering/patch/estate_db.py --out .wicked/patch-symbols.db
 
 # 2. Add a field to an entity
-patch.py add-field "Entity.java::User" --name email --type String
+patch.py --db .wicked/patch-symbols.db add-field "Entity.java::User" --name email --type String
 
 # 3. Rename a field everywhere
-patch.py rename "Entity.java::User" --old status --new state
+patch.py --db .wicked/patch-symbols.db rename "Entity.java::User" --old status --new state
 
 # 4. See propagation plan
-patch.py plan "Entity.java::User" --change add_field
+patch.py --db .wicked/patch-symbols.db plan "Entity.java::User" --change add_field
 ```
 
 ## patch-plan — examples & sample output
 
-Examples: `patch.py plan "User.java::User" --change add_field` ·
-`patch.py plan "Order.java::Order" --change rename_field --json`
+Examples: `patch.py --db .wicked/patch-symbols.db plan "User.java::User" --change add_field` ·
+`patch.py --db .wicked/patch-symbols.db plan "Order.java::Order" --change rename_field --json`
 
 ```
 ═══════════════════════════════════════════════════════════
@@ -74,13 +76,13 @@ Total: 9 symbols in 4 files
 
 ```bash
 # Add email field to User entity
-patch.py add-field "User.java::User" --name email --type String --column USER_EMAIL
+patch.py --db .wicked/patch-symbols.db add-field "User.java::User" --name email --type String --column USER_EMAIL
 
 # Add required date field
-patch.py add-field "Order.java::Order" --name createdAt --type datetime --required
+patch.py --db .wicked/patch-symbols.db add-field "Order.java::Order" --name createdAt --type datetime --required
 
 # Save patches for review
-patch.py add-field "Entity.java::Entity" --name foo --type String -o patches.json
+patch.py --db .wicked/patch-symbols.db add-field "Entity.java::Entity" --name foo --type String -o "$PATCH_OUT/patches.json"
 ```
 
 For a JPA entity, `add-field … --name email --type String --column USER_EMAIL --required` generates:
@@ -132,12 +134,12 @@ PATCHES:
 
 ```bash
 # rename
-patch.py rename "User.java::User" --old status --new userStatus
-patch.py rename "Order.java::Order" --old date --new orderDate -o patches.json
+patch.py --db .wicked/patch-symbols.db rename "User.java::User" --old status --new userStatus
+patch.py --db .wicked/patch-symbols.db rename "Order.java::Order" --old date --new orderDate -o "$PATCH_OUT/patches.json"
 
 # remove
-patch.py remove "User.java::User" --field legacyStatus
-patch.py remove "Entity.java::Entity" --field oldField --verbose   # preview
+patch.py --db .wicked/patch-symbols.db remove "User.java::User" --field legacyStatus
+patch.py --db .wicked/patch-symbols.db remove "Entity.java::Entity" --field oldField --verbose   # preview
 ```
 
 Rename requires sources tracked in one Git repository. Only stored relationships connect types;
@@ -212,16 +214,16 @@ filesystem replacement.
 
 ```bash
 # 1. Generate patches and save
-patch.py add-field SYMBOL --name foo --type String -o patches.json
+patch.py --db .wicked/patch-symbols.db add-field SYMBOL --name foo --type String -o "$PATCH_OUT/patches.json"
 
 # 2. Review the patches
-cat patches.json
+cat "$PATCH_OUT/patches.json"
 
-# 3. Dry-run to verify
-patch.py apply patches.json --dry-run
+# 3. Load the JSON and check counts. Safety checks run only during apply.
+patch.py apply "$PATCH_OUT/patches.json" --dry-run
 
 # 4. Apply for real
-patch.py apply patches.json
+patch.py apply "$PATCH_OUT/patches.json"
 ```
 
 Patches file format:
@@ -230,8 +232,8 @@ Patches file format:
 {
   "change_type": "add_field",
   "target": "User.java::User",
-  "files_affected": ["User.java", "migration.sql"],
-  "patch_count": 3,
+  "files_affected": ["User.java"],
+  "patch_count": 1,
   "generated_at": "2024-01-15T10:30:00",
   "patches": [
     {
@@ -273,7 +275,7 @@ Generic types are automatically mapped per language:
 
 ### SQL dialect support
 
-Auto-detected or specify via `--dialect`:
+The generator reads dialect metadata first, then checks the SQL, defaulting to PostgreSQL.
 
 ```sql
 -- PostgreSQL (default)

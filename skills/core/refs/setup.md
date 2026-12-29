@@ -134,7 +134,7 @@ directly into wicked-garden as `scripts/loom/`. No external loom npm package is 
 ```bash
 wicked-garden python -c "
 import sys, os
-sys.path.insert(0, os.path.join(os.environ["WICKED_GARDEN_ROOT"], 'scripts'))
+sys.path.insert(0, os.path.join(os.environ['WICKED_GARDEN_ROOT'], 'scripts'))
 try:
     from loom import resolve, compose, gate, manifest
     print('READY')
@@ -143,7 +143,7 @@ except ImportError as e:
 "
 ```
 
-- `READY` → show "Loom peer-resolution — ready (internal module available). Peer resolution, vault gating, and peer-health checks are fully operational."
+- `READY` → show "The internal modules loaded." Check the individual peers and run a proof before relying on the gate.
 - `MISSING: ...` → this indicates a wicked-garden installation problem. Show "The loom internal module could not be imported from `scripts/loom/`. This is a garden install error — reinstall wicked-garden via the marketplace." This is blocking; do not proceed until resolved. **Note**: `WICKED_LOOM_BIN` overrides to an external loom binary (debugging escape hatch); `WICKED_LOOM_CUTOVER=off` is an emergency kill-switch that disables the gate entirely and causes it to FAIL CLOSED — there is no fallback/graceful-degradation path when the kill-switch is active. It is not a rollback mode; it is an emergency stop. Do NOT set it except under explicit incident direction.
 
 ### 2.8 v6→v11 Project State Migration (optional)
@@ -261,7 +261,9 @@ One pass, through wicked-crew's projects: a project named after the folder, each
 
 Show the discovered list: each repo's `rel`, `name`, `remote_key` and `languages` (an empty list is a legacy layout, still onboarded), the `learn` folders, and each `skipped` entry with its reason. Discovery looks 2 levels deep; if the user says repos sit deeper, run discover again with `--max-depth N` and pass the same flag below.
 
-Confirm. **INTERACTIVE mode**: native prompt header "Workspace", options "Onboard all (Recommended)" = "Project {project}: register and onboard {N} repos, learn {M} folders" / "Choose repos" = "Name the repos to onboard (via Other)". **PLAIN_TEXT mode**: show the numbered list and proceed with all of it (this step's non-interactive default; it does not STOP). Then run:
+Confirm the workspace scope before running `onboard`. Explain that `--only` limits repository registration and attachment. Eligible notes from **all** discovered `learn` locations, including any listed root files, still go to the configured knowledge store, which can be shared. Ask the user to review those locations for sensitive material. If any location is outside the agreed scope, stop. Run discovery again from a narrower folder if needed.
+
+In **INTERACTIVE mode**, use the native “Workspace” prompt. Offer “Onboard all”, “Choose repos” and “Cancel”. In **PLAIN_TEXT mode**, give the same numbered choices, then **STOP and wait**. In either mode, verify and echo the selected repositories and the full list of approved `learn` locations. Resolve any ambiguity before continuing. Pass `--only` when a subset was chosen.
 
 ```bash
 wicked-garden run scripts/setup/workspace.py onboard [--only <rel-or-name>,...] [--max-depth N]

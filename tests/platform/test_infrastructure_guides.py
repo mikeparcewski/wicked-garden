@@ -73,11 +73,28 @@ def test_guides_define_planning_and_authority_limits():
                      "admission", "networkpolicy", "pid limit", "local worker images",
                      "human administrator"):
             assert term in words, (path, term)
+        # No published provider should send a reader to retired runtime controls.
+        plain = words.replace("**", "").replace("`", "")
+        assert not re.search(r"\bseats\s*(?:→|->|>|/|:|›|then|opens?)\s*runtime\b", plain), path
+        for obsolete in ("check context", "check with mac config", "refresh status",
+                         "runtime setup in seats", "review the target in seats",
+                         "proposed changes in seats", "runtime wizard", "runtime tab"):
+            assert obsolete not in plain, (path, obsolete)
         if key == "kubernetes":
             assert "foreign namespace" in words and "preserve the controller" in words
             # A reachable API proves neither profile access nor workload isolation.
-            inspection, review = words.split("**review the target in seats.**")
-            assert "check context** is read-only" in inspection
+            # The chat chooses a guide for a plan. Only an administrator can inspect or approve.
+            inspection, review = words.split("**review the target before setup.**")
+            assert "`/infra` followed by a question" in inspection
+            assert "**choose a setup guide**" in inspection and "**choose a guide**" in inspection
+            assert "without sending or losing the question" in inspection
+            assert "this chat command cannot inspect or change the cluster" in inspection
+            assert "**inspection is read-only.**" in inspection
+            assert "outside chat, a human administrator" in inspection
+            assert "crew’s inspection api" in inspection
+            assert "explicitly approve setup" in review
+            assert "preserve existing scoped credentials" in review
+            assert "confirm changes separately on the studio mac if prompted" in review
             assert "does not connect the profile, create resources or run an isolation probe" in inspection
             assert "direct trusted https" in review and "shared local image store" in review
             assert "a chat reply cannot approve" in inspection

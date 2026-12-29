@@ -1,57 +1,124 @@
-# Domains
+# Garden skills by task
 
-Domains are **skill families** — the discipline expertise wicked-garden ships. They are not an orchestrator and they do not run a workflow on their own.
+A domain is a group of related skills. Open the linked `SKILL.md` file to
+see the actual instructions, available actions and any tools the agent
+needs. In chat, name the skill or describe the task and ask which skill
+the agent chose. An action name in these tables is a request to your
+agent, not a terminal command.
 
-Work is shaped by the **archetypes** (triage, explore, specify, decide, ship, review, incident, build, migrate, modernize — see [Archetypes](v11/archetypes.md)). When an archetype's playbook needs domain expertise — a code review, a security scan, a requirements pass, a structural lookup — it **invokes a domain skill** to get it. You can also invoke any domain skill directly, without an archetype, when you just want that capability.
+[Engineering](#engineering) · [Testing](#testing) · [Code search](#code-search) ·
+[Memory](#memory) · [Operations](#operations) · [Product](#product) ·
+[Documents](#documents-and-demos) · [Data](#data) · [Apps](#apps) ·
+[Decisions](#decisions-and-reviewers) · [Agent design](#agent-design) ·
+[Business rules](#business-rules) · [Work plans](#work-plans)
 
-The plugin is **skills-only** (v12.25). Each domain is one consolidated, user-invokable skill — `skills/{domain}/SKILL.md`, frontmatter name `wicked-garden-{domain}` — that routes to its **actions** (the former `/wicked-garden:{domain}:{command}` surfaces) and loads rubrics on demand from `skills/{domain}/refs/` and nested knowledge modules. The former dispatch agents are **fork worker skills** — `skills/{domain}-{role}/SKILL.md` with `metadata.role: worker`, frontmatter name `wicked-garden-{domain}-{role}` — reached by `Skill()`/`Task()` dispatch, never invoked as entry points. Invoke a domain action as `/wicked-garden-{domain} {action} [args]` (or just describe what you want — the skill descriptions carry the triggers).
+## Engineering
 
-There are **10 domains** here: engineering, platform, product, data, apps, jam, search, agentic, persona, domain. The `qe` (evidence-gated testing) and `mem` (memory over wicked-estate) domains are covered in the [README](../README.md).
+[`wicked-garden-engineering`](../skills/engineering/SKILL.md) covers changes
+to an existing codebase and the first steps in a new project.
 
-> **v12 cleanup (ADR 0002).** Most former domain commands were *rubric-wrappers* — a checklist the agent already applies. These were **collapsed**: the rubric moved to an on-demand `skills/{domain}/refs/{name}.md` and the action now loads it and works **inline** (no `Task` dispatch hop). Dispatch is kept only where it earns it — real parallelism (multiple lenses at once), a real external tool, or an independent gate. The dispatch-only agents that nothing reaches anymore were removed; workers still referenced by a surviving action, skill, scenario, or the specialist registry live on as fork skills. Capability is preserved; only the token-burning hop is gone.
-
----
-
-## engineering — Software Engineering
-
-`wicked-garden-engineering` — the workhorse for `build` and `migrate` work. The five review/analysis actions run inline; the wicked-patch family is the real refactor/scaffolding tool (nested skill `wicked-garden-engineering-patch`). Code-quality, backend/frontend, debugging, and technical-writing work run inline via the domain skill (the dedicated `senior-engineer`/`backend-engineer`/`frontend-engineer`/`debugger`/`technical-writer` agents were cut in the v12 lift eval — they produced zero measured lift over the base model; see `tests/agents/EVAL_RESULTS.md`).
-
-| Action | What It Does |
+| Action | What to ask for |
 |--------|-------------|
 | `review` | Code review from a senior engineering perspective |
 | `arch` | Architecture analysis and recommendations |
 | `debug` | Systematic debugging with root cause analysis |
 | `plan` | Review changes against the codebase and plan steps |
 | `docs` | Generate or improve documentation |
+| `release` | Prepare a release pull request for review |
+| `scaffold` | Start a CLI, service or library |
 
-The deterministic multi-file transformations live in the nested **patch** skill (`skills/engineering/patch/`): `patch-plan` (show what a change would affect), `apply` (apply patches from a saved JSON file), `rename`, `add-field`, `remove`, and `new-generator` (create a language generator for wicked-patch).
+For a change across many files, ask
+[`wicked-garden-codemod-first`](../skills/codemod-first/SKILL.md) to look
+for an existing migration tool and estimate how many edits remain.
+Use the [patch skill](../skills/engineering/patch/SKILL.md) for a propagation
+preview, rename, added field or saved patch. A graph-based patch needs Git
+and an indexed Estate graph. Inspect unresolved references before applying.
 
-**Fork workers**: `wicked-garden-engineering-solution-architect` (system design, ADRs), `wicked-garden-engineering-migration-engineer` (expand-contract schema/data migrations), `wicked-garden-engineering-api-documentarian` (OpenAPI/endpoint reference docs). The dispatch-only `system-designer` and `devex-engineer` were removed when their commands collapsed inline.
+For a new teammate, start with the
+[build guide](../skills/build-guide/SKILL.md). Compare the commands with
+CI. Crew’s build probe can try the result in a separate working copy.
 
-## platform — DevSecOps
+## Testing
 
-`wicked-garden-platform` — SRE, security, compliance, incident response, and privacy engineering. Backs `ship`, `incident`, and `review` work. `security` (real gitleaks/semgrep) stays a real tool; the rest are inline actions or nested sub-skills.
+[`wicked-garden-qe`](../skills/qe/SKILL.md) routes testing work to the
+relevant specialists. Pick a single action or follow a test through the
+whole process.
 
-| Action | What It Does |
+| Action | What to ask for |
+|---|---|
+| `setup`, `plan` | Check the project setup and prioritize risks. |
+| `author` | Turn a requirement into a scenario or test. |
+| `campaign`, `intake` | Build a set of scenarios and ask for a decision on the plan. |
+| `execute`, `review` | Run a scenario, record the evidence and review the files. |
+| `insight` | Read the existing test history. |
+| `accept` | Request separate workers to author, execute and judge the tests. Check that the host supplied them. |
+
+Try the [unit test quality guide](../skills/engineering/unit-test-quality/SKILL.md)
+on a test you suspect would pass with the implementation missing.
+For a specific claim, run a [proof check](getting-started.md#check-a-claim).
+See [testing and replay](whats-tested.md#testing-and-browser-replay) for the
+test ledger, browser setup and tools you supply.
+
+## Code search
+
+[`wicked-garden-search`](../skills/search/SKILL.md) uses Estate. Confirm
+that the map covers the repository and version you intend to query.
+
+| Action | What to ask for |
 |--------|-------------|
-| `security` | OWASP vulnerability assessment (real scanners + triage) |
+| `index` | Build or refresh the Estate code graph |
+| `blast-radius` | Dependencies and dependents of a symbol, including injected (string-keyed) links |
+| `path` | Trace the recorded steps between two symbols |
+| `lineage` | Trace recorded references from one part of the system to another |
+| `service-map` | Detect service architecture from infra files |
+| `hotspots` | Most-referenced symbols (find god-objects / coupling) |
+| `narrate` | Codebase orientation / architecture walkthrough (nested `codebase-narrator` skill) |
+| `answer` | Request [cited answers](../skills/search/refs/answer.md) from Estate and any explicitly authorized connected source |
+
+The graph can include extra links from registered extractors. A missing
+edge does not prove there is no dependency. Check the source before a
+large change.
+
+## Memory
+
+[`wicked-garden-mem`](../skills/mem/SKILL.md) works with project memory
+and indexed documents in Estate. Use `recall` for a previous decision,
+`answer` for a cited answer and `ingest` to index selected files.
+Other actions include `review`, `maintain`, `capture` and `forget`.
+Confirm the scope before removing records.
+
+A standalone `store` can write directly. In a governed job, `propose`
+offers a lesson for review. Check the [configured stores](required-peers.md#add-estate-for-context)
+before assuming another person can see an accepted lesson.
+
+## Operations
+
+[`wicked-garden-platform`](../skills/platform/SKILL.md) covers incident
+triage and operational checks.
+
+| Action | What to ask for |
+|--------|-------------|
+| `security` | Run the scanners you have installed and triage findings |
 | `incident` | Incident response and triage |
 | `infra` | Infrastructure review and IaC analysis |
 | `traces` | Distributed tracing analysis |
 
-Nested sub-skills under `skills/platform/`: `audit` (collect audit evidence), `compliance` (SOC2/HIPAA/GDPR/PCI checks), `errors`, `health` (system health and reliability), `observability` (plugin diagnostics, hook traces, contract assertions, toolchain discovery), `gh-cli` / `glab-cli` (GitHub/GitLab CLI power utilities), `github-actions` / `gitlab-ci` (workflow generation), `prereq-doctor`, `gate-benchmark-rebaseline`, and `peer-health` (wicked-* peer reachability probes).
+Use the [incident plan](../skills/archetype/refs/incident.md) to separate
+immediate mitigation from the later investigation. Ask who will confirm
+recovery and own each follow-up. The [audit](../skills/platform/audit/SKILL.md)
+and [compliance](../skills/platform/compliance/SKILL.md) instructions help
+organize evidence. They cannot issue a certification.
 
-**Fork workers**: `wicked-garden-platform-security-engineer`, `wicked-garden-platform-compliance-officer`, `wicked-garden-platform-privacy-expert` — the dispatch-only `infrastructure-engineer`, `devops-engineer`, `release-engineer`, `auditor`, `chaos-engineer`, and `observability-engineer` were removed when their commands collapsed inline; `sre` and `incident-responder` were cut in the v12 lift eval (zero measured lift), with incident/log work now handled inline via the `incident` action + errors/observability sub-skills.
+## Product
 
-## product — Product Management & Design
+[`wicked-garden-product`](../skills/product/SKILL.md) covers requirements,
+design and feedback.
 
-`wicked-garden-product` — requirements, UX, customer voice, market/value strategy, accessibility, visual design review. Backs `specify` and `explore` work.
-
-| Action | What It Does |
+| Action | What to ask for |
 |--------|-------------|
 | `elicit` | Requirements elicitation through structured inquiry |
 | `acceptance` | Define acceptance criteria from requirements |
-| `listen` | Aggregate customer feedback from available sources |
+| `listen` | Gather customer feedback from the sources you authorize |
 | `analyze` | Analyze feedback for themes and sentiment |
 | `synthesize` | Generate actionable recommendations |
 | `align` | Facilitate stakeholder alignment |
@@ -61,136 +128,109 @@ Nested sub-skills under `skills/platform/`: `audit` (collect audit evidence), `c
 | `mockup` | Wireframe and prototype generation |
 | `screenshot` | Screenshot-based UI review (multimodal) |
 | `a11y` | WCAG 2.1 AA accessibility audit |
+| `visual-direction` | Choose a visual form for a section or document |
 
-> **Collapsed to inline (cleanup ADR 0002).** Most product actions load their rubric from `skills/product/refs/<name>.md` and apply it directly — no `Task` dispatch hop. Dispatch is kept only where multiple lenses run in parallel: `ux-review --focus all` (flows + ui + a11y + research) and `strategy --focus all` (market + value).
+For a new requirement, start with
+[requirements analysis](../skills/product/requirements-analysis/SKILL.md).
+Use the [requirements graph](../skills/product/requirements-graph/SKILL.md)
+to link requirements and acceptance criteria. You can
+[navigate an existing graph](../skills/product/requirements-navigate/SKILL.md)
+or [migrate a single document](../skills/product/requirements-migrate/SKILL.md).
+A request for `acceptance` defines criteria. Testing those criteria is
+a separate task.
 
-**Fork workers**: `wicked-garden-product-requirements-analyst`, `wicked-garden-product-ux-designer`, `wicked-garden-product-value-strategist`, `wicked-garden-product-a11y-expert`, `wicked-garden-product-ui-reviewer` — the dispatch-only `ux-analyst`, `user-voice`, and `mockup-generator` were removed when their commands collapsed inline; `product-manager`, `user-researcher`, and `market-strategist` were cut in the v12 lift eval (zero measured lift). The user-researcher lens is folded into `ux-designer`; the market-strategist lens runs inline in the `strategy` action (value lens kept via `value-strategist`).
+## Documents and demos
 
-### Requirements skills — which one? (router)
+[`wicked-garden-draft`](../skills/draft/SKILL.md) includes briefs, messages,
+updates, proposals and revisions. For an RFP, give it the questions and
+your approved source files. The [response guide](../skills/draft/refs/respond.md)
+asks the agent to keep the question numbers, cite support and flag gaps.
+Check the saved output for readability and the required length.
 
-The `product` domain ships four `requirements-*` sub-skills (under `skills/product/`)
-that are **stages of one lifecycle**, not duplicates. Reach for them in this order:
+[`wicked-garden-demo`](../skills/demo/SKILL.md) distinguishes `plan`,
+`record` and `review`. Rehearse on a local fixture and review what the
+recording captured before sharing. See [document and recording limits](whats-tested.md#documents-and-recordings).
 
-| Skill | Use it when | Hands off to |
-|-------|-------------|--------------|
-| `requirements-analysis` | Turning a vague idea/stakeholder ask into structured user stories + ACs. For complexity ≥ 3 or compliance work it defaults to **graph mode**. | `requirements-graph` (graph mode) |
-| `requirements-graph` | Laying out ACs as atomic markdown nodes with traceable frontmatter edges (filesystem-as-graph). | `requirements-navigate` |
-| `requirements-navigate` | Querying/maintaining an existing graph — coverage reports, gap-finding, `meta.md` refresh, lint. | — |
-| `requirements-migrate` | One-shot converting a monolithic requirements doc into the graph structure. | `requirements-navigate` |
+## Data
 
-> Quick decision: **starting fresh →** `requirements-analysis`. **defining the graph directly →** `requirements-graph`. **already have a graph →** `requirements-navigate`. **have a legacy doc to convert →** `requirements-migrate`. For *testable* "definition of done" use the `acceptance` action (sub-skill `acceptance-criteria`); for stakeholder *disagreement* use the `align` action.
+[`wicked-garden-data`](../skills/data/SKILL.md) covers supplied files,
+schemas and connected sources.
 
-### "review" appears in three domains — which one? (router)
-
-`review` is intentionally split across three domains by *what is being reviewed*.
-They do not overlap; pick by target:
-
-| Surface | Reviews | Output |
-|---------|---------|--------|
-| engineering `review` | Source code — quality, patterns, maintainability, security/perf focus | findings list (advisory) |
-| agentic `review` | An *agentic AI system* — framework detection, agent topology, safety/performance | remediation roadmap |
-| archetype `review` | Any artifact/PR/commit as the v11 **review work-shape** | a HARD verdict (APPROVE / CONDITIONAL / REJECT) + remediation |
-| product `ux-review` | UX/visual/accessibility quality of a UI | UX findings |
-
-> Quick decision: **code →** engineering `review`. **an AI agent system →** agentic `review`. **a UI →** product `ux-review`. **need a binding go/no-go verdict on anything →** archetype `review` (the only one that gates).
-
-## data — Data Engineering
-
-`wicked-garden-data` — data analyst, data engineer, ML engineer, and a unified data architect for OLTP + OLAP design.
-
-| Action | What It Does |
+| Action | What to ask for |
 |--------|-------------|
 | `analyze` | Interactive data analysis on files (plain English → SQL via DuckDB) |
 | `profile` / `validate` / `quality` | Data profiling, schema validation, quality reports |
 | `pipeline` | Data pipeline design and review |
 | `ml` | ML model review and training pipeline design |
 | `ontology` | Dataset ontology recommendations |
-| `shapes <source>` | Propose a connected live source's data shapes (what a table joins, which code describes it, which rule governs it) as inert `knowledge` proposals for a person to approve in studio's Knowledge map. Reads structure only (`knowledge.source_catalog`, approved shapes, code and rules through the estate shim), never a row; see [`skills/data/refs/shapes.md`](../skills/data/refs/shapes.md) |
+| `shapes <source>` | Use the [source structure](../skills/data/refs/shapes.md) to propose joins and descriptions for human review in Studio |
 
-**Fork worker**: `wicked-garden-data-engineer` — `data-analyst`, `data-architect`, and `ml-engineer` were cut in the v12 lift eval (zero measured lift); their work routes to the data-engineer worker or runs inline via the `analyze` action.
+In a Crew job, query access to a connected source depends on project
+settings and the broker. Confirm what the approved source and operation
+permit before requesting live rows.
 
-## apps — Apps (crew's Apps runs)
+## Apps
 
-`wicked-garden-apps` — the skill behind wicked-crew's Apps: a declarative UI over live data that a person builds by chat in wicked-studio's Apps section. An app is data, not code: `apps.json` (pages, components, layout, theme, queries, actions) plus query texts under `queries/`; crew's check writes `apps.lock.json`. You don't usually run it yourself: crew runs it as the phases of two built-in workflows (wicked-core's `apps-turn` and `apps-publish` presets).
+[`wicked-garden-apps`](../skills/apps/SKILL.md) supports the Studio and
+Crew workflows. The build step prepares `apps.json` and query files. The
+review step assesses the change. The publish check uses its own evidence.
+Creating a definition does not authorize a connection, a write action or
+publication. Review those decisions in the host.
 
-| Action | What It Does |
-|--------|-------------|
-| `build` (`apps-turn`) | Edits `apps.json` and `queries/` only, from the data catalog the task names (structure, never rows); SQL is one parameterized read, and a knowledge query (`source: estate`, `kind: recall`) puts the project's knowledge, memories, steering rules or tables with their approved shapes on the app. Never calls a write tool or an action: the engine refuses write and destructive tools to every unit of an Apps run, and a live read goes only through crew's broker and data gate |
-| `review` (`apps-turn`) | A distinct reviewer judges the tree another agent built in that turn |
-| `qe` (`apps-publish`) | Accepts a publish from the publish check's evidence alone |
+## Decisions and reviewers
 
-Not for running a query, testing a connection, granting an action or deploying an app: crew and studio do those, behind a person's click.
+Use [`wicked-garden-jam`](../skills/jam/SKILL.md) for `quick` exploration,
+a `brainstorm`, a `council` evaluation or a `revisit` of an earlier choice.
+A [full council](../skills/jam-council/SKILL.md) needs at least two usable
+external CLIs in a personal session. The participating tools receive the
+question. A Crew worker skips other CLI discovery. For a job, use the
+review step in the workflow.
 
-## jam — AI Brainstorming
+[`wicked-garden-persona`](../skills/persona/SKILL.md) can `list` profiles,
+`define` a reviewer or respond `as` a saved persona. Save a question
+such as “What happens if this payment retries?” to bring it to future
+reviews. A persona used within the current session is a viewpoint. For a
+separate reviewer, confirm that a different worker actually ran.
 
-`wicked-garden-jam` — dynamic focus groups with AI personas plus structured multi-model council sessions using external LLM CLIs. The natural fit for `explore` work.
+## Agent design
 
-| Action | What It Does |
-|--------|-------------|
-| `brainstorm` | Full multi-perspective session with dynamic focus groups |
-| `quick` | Lightweight exploration (fewer personas, one round — inline) |
-| `council` | Structured multi-model evaluation via external LLM CLIs |
-| `revisit` | Revisit a past brainstorm decision (inline, interactive) |
+[`wicked-garden-agentic`](../skills/agentic/SKILL.md) reviews agent
+systems and workflows.
 
-**Fork workers**: `wicked-garden-jam-brainstorm-facilitator`, `wicked-garden-jam-council`. The `quick` facilitation runs inline from `refs/quick.md`; the post-hoc viewers (`perspectives`/`thinking`/`persona`/`transcript`) were removed — niche retrieval the agent rarely reached for.
-
-## search — Code Intelligence
-
-`wicked-garden-search` — structural code intelligence on the **codegraph** graph (column-precise tree-sitter) plus the plugin's **injected edges** — bus producer→consumer, dispatch, capability — that grep and a static call-graph can't see. Heavily used during `build`, `migrate`, and `review` to ground changes.
-
-| Action | What It Does |
-|--------|-------------|
-| `index` | Refresh the estate code graph (static + injected edges) |
-| `blast-radius` | Dependencies and dependents of a symbol, including injected (string-keyed) links |
-| `lineage` | Trace data/reference flow from UI to DB (or reverse) |
-| `service-map` | Detect service architecture from infra files |
-| `hotspots` | Most-referenced symbols (find god-objects / coupling) |
-| `narrate` | Codebase orientation / architecture walkthrough (nested `codebase-narrator` skill) |
-| `answer` | Cited answer from the estate knowledge and memory stores ([`refs/answer.md`](../skills/search/refs/answer.md)). In a wicked-crew chat or run with a connected data source it also reads the source's structure, and, when the person turned on "Agents can query this source" for the project, runs one read-only SELECT through crew's broker and cites the read (`src:<source>@…`); it never stores a row |
-
-> For open-ended concept/memory search, prefer the `wicked-garden-mem` skill (recall/answer); the search actions cover the structural + injected-relationship analysis. The thin index-admin wrappers (`categories`/`coverage`/`sources`/`quality`/`validate`) were removed — they duplicated backend tooling.
-
-## agentic — Agentic Architecture
-
-`wicked-garden-agentic` — architecture review, safety auditing, and performance analysis for reviewing and designing AI agent systems. All four actions run inline from `skills/agentic/refs/` (the 8-layer trust-and-safety rubric is preserved there).
-
-| Action | What It Does |
+| Action | What to ask for |
 |--------|-------------|
 | `review` | Full agentic codebase review with framework detection |
 | `design` | Interactive architecture design guide |
-| `audit` | Trust and safety audit (GDPR/HIPAA/SOC2/NIST standards) |
+| `audit` | Review trust, safety and controls against the requested criteria |
 | `frameworks` | Research and compare frameworks |
 
-**Fork workers**: `wicked-garden-agentic-architect`, `wicked-garden-agentic-safety-reviewer`, `wicked-garden-agentic-performance-analyst` — the dispatch-only `pattern-advisor` and `framework-researcher` were removed when their commands collapsed inline.
+Choose engineering `review` for source code, agentic `review` for a
+system of agents, product `ux-review` for an interface, or the
+[review plan](../skills/archetype/refs/review.md) for a structured
+verdict. A workflow still has to enforce the decision.
 
-## persona — On-Demand Personas
+## Business rules
 
-`wicked-garden-persona` — invoke any specialist persona directly. Define custom personas with personality, constraints, and preferences.
+[`wicked-garden-domain`](../skills/domain/SKILL.md) supports Crew’s
+domain extraction job. Use a local Estate graph. The
+[model calls](../scripts/domain/model_calls.py#L24) assign statements to
+Claude and checks to Codex. Both must be available. Review the cited
+lines, settle disputed statements and revisit them when the code changes.
+A [shared Postgres graph](../tests/domain/test_v3_team_graph_1694.py#L70)
+cannot run this path.
 
-| Action | What It Does |
-|--------|-------------|
-| `as` | Invoke a named persona to perform a task |
-| `define` | Create or update a custom persona |
-| `list` | List all available personas (Methodology vs Generic tiers) |
+## Work plans
 
-**Worker**: none — the former `wicked-garden-persona-agent` worker is retired into `refs/as.md` (wave-2 B9): the `as` action builds the profile from the registry at runtime and embodies it inline. `define` runs inline from `refs/define.md`; the no-op `persona:submit` stub was deleted.
+The [archetype skill](../skills/archetype/SKILL.md) describes ten kinds of
+work. A plan can bring several skills together. For a schema migration,
+for example, search for callers, plan the change, ask for a rollback at
+each step and run tests before cutover. The
+[catalog](../.claude-plugin/archetypes.json) lists phases, expected
+outputs, human checkpoints and maturity. The
+[original design note](v11/archetypes.md) gives the history.
 
-## domain — The Domain Model and the Requirements Graph
-
-`wicked-garden-domain` — extracts a codebase's business rules as checked statements, each tied to the code lines it rests on, so wicked-core can build the repository's domain model (schema 1.2.0) on the estate graph. A shared substrate: `modernize` derives from it, and build, migrate, review, specify and explore read the same model.
-
-**Worker**: none. The run is wicked-crew's `domain-extraction` job (studio's **Map the domain**), two host steps with no agent seat of their own: `domain-run` (`scripts/domain/run.py`) finds the scope's targets, carries a target's settled statements unchanged while its code has not changed, and sends the rest to the run's seats, one to state each decision and one to check it against the cited lines; it writes plain-words rule groups over the checked statements and stores it all on the estate nodes; `domain-graph` (`wicked-core domain-graph`) builds the model from those rows.
-
-Nothing is counted against a minimum. The model says, per target, whether its lines are accounted for, and per statement whether it is `Checked`, `open`, `confirmed` or `stale`, with a follow-up for what a person should look at. A person confirms or rejects an open statement, or confirms an unaccounted target, from the model view; a ruling stops applying when its statement or its code changes.
-
-## How archetypes invoke domains
-
-An archetype playbook (`skills/archetype/refs/{archetype}.md`) doesn't hardcode a domain pipeline — it reaches for whatever expertise the work needs:
-
-- A `build` reaches for `engineering` to implement and review, `search` to ground changes, and `qe` for evidence.
-- A `review` reaches for engineering `review`, platform `security`, and agentic `review` depending on the target.
-- An `explore` reaches for `jam` to diverge across perspectives.
-- A `specify` reaches for product `elicit` and product `acceptance`.
-- A `ship` runs its own canary→ramp→soak rollout playbook and reaches for the platform `health` sub-skill.
-
-Domains are the *how*; archetypes are the *when* and *what shape*. The two compose — neither replaces the other.
+The [governed worker guide](../skills/governed-worker/SKILL.md) gives
+builders and reviewers different instructions. Crew and the repository
+configuration determine which checks are required.
+See [what blocks and what advises](../README.md#what-blocks-what-advises)
+and [the testing guide](whats-tested.md).

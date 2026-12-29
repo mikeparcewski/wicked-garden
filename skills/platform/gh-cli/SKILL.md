@@ -72,7 +72,7 @@ python3 scripts/gh_ops.py diagnose
 # Specific repo
 python3 scripts/gh_ops.py diagnose --repo owner/repo
 
-# With suggested fixes
+# Review suggestions first. Preserve local lockfile edits before any change.
 python3 scripts/gh_ops.py diagnose --suggest-fixes
 ```
 
@@ -86,7 +86,7 @@ Bulk PR management that scales.
 # List PRs needing review across your repos
 python3 scripts/gh_ops.py pr-review-queue
 
-# Merge all approved PRs (with safety checks)
+# List candidates. Verify required checks and approval on the current commit.
 python3 scripts/gh_ops.py pr-merge-ready --dry-run
 
 # PR health check (conflicts, checks, reviews)
@@ -116,7 +116,7 @@ Quick health check for repositories.
 python3 scripts/gh_ops.py health
 ```
 
-**Checks:** Branch protection, required reviews, CI status, security advisories, dependency alerts.
+The health report checks access to main’s protection settings, counts failures in up to five recent runs and reports advisory and dependency alerts where available. Verify required reviews and checks separately.
 
 ## Quick Patterns
 

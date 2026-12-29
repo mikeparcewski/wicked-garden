@@ -1,45 +1,31 @@
-# Schemas
+# Garden data contracts
 
-JSON contract schemas used by the observability assertion system (`/wicked-garden:platform:assert`).
+Choose the check that matches the file. The script output checker scans every JSON file
+in this directory, including formats whose readers live elsewhere.
 
-## Purpose
+## Files you create
 
-These schemas define the expected JSON output shape for key observability scripts. The contract assertion runner (`scripts/platform/observability/assert_contracts.py`) loads each schema, invokes the corresponding script, and validates the output matches the contract.
+| Contract | When to use it | How to check it |
+|---|---|---|
+| [Pack manifest](wicked-pack.schema.json) | `wicked-pack.json` with `spec: 1` for skills, or `spec: 2` for extensions including editors. | Run `wicked-garden pack check <directory>` against the directory containing the manifest. The [pack checker](../scripts/pack/check.py) also inspects entries and files. |
+| [Build guide](build-guide.v1.json) | A repository’s `.wicked/build-guide.json` with `version: 1`. | See [the guide checker](../scripts/build_guide/check.py) and [its tests](../tests/build_guide/test_build_guide_check.py). |
+| [Campaign plan](campaign-recon.schema.json) | A campaign inventory and ordered checks. Versions 1 and 2 are supported. Version 2 adds isolation information and changes handling of desktop steps. | Compare a plan with [the example validations](../tests/qe/test_campaign_recon_schema.py). This checks the plan’s structure. Run its scenarios separately. |
 
-This catches silent regressions — if a script's output shape changes (missing fields, wrong types, new enum values), the assertion fails before users hit runtime errors.
+## Script output
 
-## Files
+[assert_contracts.json](assert_contracts.json), [health_probe.json](health_probe.json) and
+[plugin_status.json](plugin_status.json) describe JSON responses from scripts. From the source root,
+try the [contract checker](../scripts/platform/observability/assert_contracts.py).
 
-| Schema | Validates Output Of | What It Checks |
-|--------|---------------------|----------------|
-| `assert_contracts.json` | `assert_contracts.py --health-check` | Array of contract results with ts, plugin, script, result (pass/timeout/empty/malformed), violations, duration_ms |
-| `health_probe.json` | `health_probe.py --health-check` | Health status (healthy/degraded/unhealthy), violation list with severity, summary counts |
-| `plugin_status.json` | `plugin_status.py --health-check` | Plugin metadata (name, version, status), component counts (domains, commands, agents, skills, hooks) |
-
-## Standalone contract schemas (`*.schema.json`)
-
-Not observability output contracts — these are versioned data-format contracts
-that other tooling validates against directly (the assertion runner finds no
-matching script for them and reports a script-missing row; that mismatch is
-cosmetic and pre-dates them):
-
-| Schema | Format it defines | Version field | Validated by |
-|--------|-------------------|---------------|--------------|
-| `wicked-pack.schema.json` | Third-party skill-pack manifest (`wicked-pack.json`) | `spec` (currently 1) | `npx wicked-garden pack check <dir>` (`scripts/pack/check.py`) |
-| `build-guide.v1.json` | A repo's build/test guide (`.wicked/build-guide.json`, DES-BUILD-GUIDE contract v1). **Vendored byte for byte from wicked-core** main (re-vendor whenever core's copy changes) | `version` (1) | `scripts/build_guide/check.py`; `tests/build_guide/test_build_guide_check.py` pins the copy to core's git blob |
-| `campaign-recon.schema.json` | qe campaign recon + plan artifact (capability inventory, environment-manifest ref, dependency-ordered scenario ladder with pass criteria, claim ceilings and per-rung `isolation` — ADR 0006) | `spec` (1 \| 2 — v2 is the TH-16+TH-22 shared bump: rung `isolation` + desktop stub-eligibility; v1 plans still validate) | `tests/qe/test_campaign_recon_schema.py` (fixture round-trip + nonconforming rejection). The sibling evidence contract (`scenario_evidence` + `claim_level`) is owned by wicked-ledger (manifest 2.1). |
-
-## Usage
-
-```bash
-# Run all contract assertions
-/wicked-garden:platform:assert
-
-# Or directly via script
-python3 scripts/platform/observability/assert_contracts.py --json
+```sh
+python3 scripts/platform/observability/assert_contracts.py --health-check
 ```
 
-## Adding a New Schema
+This prints a sample record. To discover and invoke matching scripts, replace `--health-check`
+with `--json`. The checker attempts to persist each result. Inspect each `result` and
+`violations` entry. JSON mode returns after printing the report, including when some checks
+failed. In text mode a nonpassing row gives exit 1.
 
-1. Create `schemas/{script-name}.json` with a JSON Schema defining the expected output
-2. The assertion runner discovers it automatically and matches it to `scripts/**/{script-name}.py`
+The checker looks for a Python script with the same filename stem. This version has no matching
+`plugin_status.py`. It can also report `malformed` and a missing script for the standalone
+formats above. That finding concerns the lookup. Use the relevant reader to assess your data.

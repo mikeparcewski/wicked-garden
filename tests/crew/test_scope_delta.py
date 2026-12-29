@@ -142,14 +142,14 @@ class TestComputeScopeDeltaTriggers(unittest.TestCase):
         self.assertTrue(result["epic_or_project_added"])
         self.assertTrue(any("epic-or-project-label" in t for t in result["triggers"]))
 
-    def test_dogfood_scenario_jagan_ciq(self):
+    def test_absorbed_sibling_project_trips_every_trigger(self):
         """Issue #847 dogfood: baseline 24 normal-sized issues, plan
         absorbs a 1M-insertion sibling project. Verify the trigger fires
         even when the small items have label-only signal."""
         baseline = [{"id": f"i-{i}", "size": 100} for i in range(24)]
         # 1M-insertion absorbed item at scale 1_040_000
         proposed = baseline + [
-            {"id": "jagan-ciq",
+            {"id": "sibling-project",
              "size": 1_040_000,
              "labels": ["epic", "project"]},
         ]

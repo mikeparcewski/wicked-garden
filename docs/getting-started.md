@@ -1,213 +1,202 @@
-# Getting Started
+# Getting started with Wicked Garden
 
-Wicked Garden fills the gaps your coding agent's harness can't fill on its own —
-proof instead of claims, code relationships grep can't see, deterministic refactor,
-memory across sessions, a real second opinion. It reads the shape of your work to
-apply the right rigor, and won't call anything "done" without re-derivable proof.
-(The *why* lives in [`ETHOS.md`](../ETHOS.md); this guide is the *how-to-start*.)
+For a first session, use a project you know well. Ask your agent for one
+thing you can check yourself, such as a command to run the tests. Then use
+the example below to see a passing and a failing check.
 
-This guide gets it installed and shows five ways to start your first session.
+[Install](#installation) · [Choose a host](#what-each-agent-gets) ·
+[First session](#your-first-session) · [Check a claim](#check-a-claim) ·
+[Troubleshooting](#troubleshooting)
 
 ## Installation
 
-```bash
+Have **Node.js 20 or later**, npm with `npx`, **Python 3.10 through 3.15**
+and a signed-in coding agent. Check the versions in the same terminal
+your agent uses. Windows users can use `py -3 --version` for Python.
+
+```sh
+node --version
+npm --version
+python3 --version
+npx wicked-installer
+```
+
+1. Choose **Custom selection**. Use Space to select **Wicked Garden** and
+   Enter to confirm. The installer includes `wicked-vault` for checking claims.
+2. Confirm the products. Review the agents the installer detected and
+   preselected. A config folder can count as detection. Leave only the
+   agents you want selected and press Enter.
+3. Read any **pending** items, even after a successful installation. They
+   identify capabilities that still need work. For example, if the launcher
+   is missing, run `npm install -g wicked-garden`. Open a fresh agent session.
+
+For each additional person, repeat the setup in their own account.
+Select **Wicked Estate** too if you want memory or an indexed code map.
+For shared jobs select **Wicked Crew** and follow its
+[setup guide](https://github.com/mikeparcewski/wicked-crew).
+The installer brings Garden and Estate with Crew.
+
+### What each agent gets
+
+| Host | What to do after installation |
+|---|---|
+| Claude Code | Start at the project root. In chat say `wicked-garden setup`. The plugin has hooks. See [setup choices](#setup-choices-in-claude-code). |
+| Codex with plugin support | Look for the Garden plugin and its skills. For example, the build guide appears as `wicked-garden:wicked-garden-build-guide`. The plugin declares the Estate server and opts out of hooks. |
+| Codex without plugin support | Look for copied skills by name. The installer can take this path if `codex plugin` is unavailable. |
+| OpenCode, Pi and Antigravity | Look for the copied `wicked-garden-build-guide` skill. The copy contains skill text and references. Scripts use the Garden launcher. |
+
+Only the Claude Code plugin registers [Garden hooks](whats-tested.md#claude-code-hooks).
+On other hosts ask for the skill, look at its actions and check that a requested
+tool ran. A successful install says nothing about signing in to the model
+provider or about the availability of a second, independent worker.
+
+Garden offers direct installation into these five agents. Detection of
+another CLI, such as GitHub Copilot, Cursor or Kiro, does not mean the
+installer can add Garden skills to it. Crew can supply skills to a supported
+worker, including a GitHub Copilot worker, as part of a job. That leaves
+the worker’s standalone installation unchanged.
+
+### Manual installation for Claude Code
+
+You can register the released plugin directly. The
+[release catalog](../.claude-plugin/release-marketplace.json) points to a Git
+tag. The [local catalog](../.claude-plugin/marketplace.json) points to a
+checkout.
+
+```sh
+npm install -g wicked-garden wicked-vault
 claude plugins marketplace add https://raw.githubusercontent.com/mikeparcewski/wicked-garden/main/.claude-plugin/release-marketplace.json
-claude plugins install wicked-garden
+claude plugins install wicked-garden@wicked-garden
 ```
 
-That catalog installs the release tag (`v<version>`), the same tree npm ships under that version, and `claude plugins update wicked-garden` moves to the next tag. To run a local checkout instead, add its directory: `claude plugins marketplace add <path to the checkout>`.
+Open a new Claude Code session and follow the setup steps below. For a local
+checkout, give `claude plugins marketplace add` its directory instead of the
+release URL. To update the registered release, run
+`claude plugins update wicked-garden@wicked-garden`. Update the npm launcher
+separately if you installed it globally.
 
-No API keys, no external services, no cloud — everything runs locally.
+`npx wicked-garden install` copies a plugin to
+`<config-dir>/plugins/wicked-garden`. It does **not** register a marketplace
+or activate the plugin in Claude Code. Use the installer or the manual
+registration above. `npx wicked-garden status` reports that copy, including
+temporary directories left by an interrupted swap. For registration across
+hosts use `npx wicked-installer status`.
 
-### Required peer plugins
+### Manual installation for Codex
 
-Companion peers are set up alongside the toolkit — `/wicked-garden-core setup` verifies them and **blocks only on the one the evidence gate needs** (the wicked-vault backend, a self-contained infra peer installed directly). They are required at install but resilient at runtime (the garden degrades gracefully if one goes missing mid-session). Graceful degradation means a session continues where it's safe to; it never means a gate treats missing evidence as a pass — that path fails closed.
+On a CLI that provides `codex plugin`, a global npm installation can act as
+the local marketplace. In a POSIX shell run these commands.
 
-```bash
-npm i -g wicked-vault         # wicked-vault — REQUIRED: the evidence backend the gate re-derives against (self-contained infra peer, installed directly)
-# wicked-estate — opt-in: cross-session memory + knowledge (install the Rust binaries onto PATH or ~/.local/bin)
-npm i -g wicked-bus && npx wicked-bus-install    # wicked-bus — opt-in: event bridge
+```sh
+npm install -g wicked-garden wicked-vault
+codex plugin marketplace add "$(npm root -g)/wicked-garden"
+codex plugin add wicked-garden@wicked-garden
 ```
 
-The gate/resolve engine (**wicked-loom**) ships inside wicked-garden (`scripts/loom/`) — nothing to install for it. `wicked-vault` is a self-contained infra peer (its own package, zero runtime deps) installed directly via npm; `wicked-bus` installs from npm (`npx wicked-bus-install` copies its skills into your AI CLIs); `wicked-estate` is a Rust binary pair on PATH or ~/.local/bin. Evidence-gated acceptance testing (author ≠ executor ≠ reviewer) ships in-catalog as the `qe` domain — nothing to install. Gates re-derive "done" through that built-in loom engine — which re-runs the verifier via wicked-vault — and fail closed if the vault is unavailable; a claim is never self-asserted.
+Keep the marketplace directory in place. If you use Estate,
+[the server definition](../.codex-plugin/mcp.json) runs
+`wicked-garden run scripts/estate_mcp.mjs`. Check the launcher and the
+`wicked-estate-mcp` executable. A separately configured Estate server can
+also affect which connection you see.
 
-### Show the active mode (status line)
+## Setup choices in Claude Code
 
-Wicked Garden detects a work-shape archetype for every prompt. To keep that
-visible, point Claude Code's status line at the bundled renderer — add this to
-`settings.json`:
+Start with `wicked-garden setup` in chat. The
+[setup hook](../hooks/scripts/prompt_submit.py#L602) can hold an ordinary
+first request until setup starts. Setup and help requests can pass through,
+as can replies during the wizard. An unattended session can skip this
+interaction, depending on the session information Claude Code supplies.
 
-```json
-"statusLine": {
-  "type": "command",
-  "command": "sh \"$CLAUDE_PLUGIN_ROOT/scripts/_python.sh\" \"$CLAUDE_PLUGIN_ROOT/scripts/statusline.py\""
-}
+- **Full onboarding** can index the repository, read its files, run tests,
+  write a build guide and save discoveries. Review the project and test
+  commands before selecting it.
+- **Quick scout** asks the agent for a first look without a full index.
+- **Skip for now** lets you defer the project walkthrough. Even a skipped
+  walkthrough can add a Garden hint to `.claude/CLAUDE.md` and an import for
+  an existing `AGENTS.md`. Inspect the diff afterwards.
+
+The [setup instructions](../skills/core/refs/setup.md) check for the
+evidence backend. A missing `wicked-vault` must be resolved to finish that
+step. Estate and the optional event log can be added later. A missing
+built-in gate module calls for repairing the Garden installation.
+
+For a folder containing multiple repositories, preview discovery before
+choosing full onboarding.
+
+```sh
+wicked-garden run scripts/setup/workspace.py discover
 ```
 
-The bottom of the screen then shows the live mode — e.g.
-`🌱 wg │ build·migrate │ intent: feature │ phase: implement │ ⚖ PASS` — so the
-detected shape and the latest gate verdict are always on screen, not buried in
-scrollback. It reads existing session state only (a single JSON read), is
-fail-soft (degrades to `🌱 wg │ idle`), and never blocks a render.
+The default search goes two levels deep. Full workspace onboarding needs
+Crew. It can register repositories and ingest Markdown and text notes from
+outside them. Inspect the list first. Filename exclusions cannot recognize
+sensitive text inside an ordinary note. The default count limit is 1,000
+files and files larger than 256 KiB are skipped.
+[Workspace implementation](../scripts/setup/workspace.py#L46)
 
-## Your First Session
+## Your first session
 
-There is no fixed pipeline. Work is organized around **10 work-shape archetypes** — `triage`, `explore`, `specify`, `decide`, `ship`, `review`, `incident`, `build`, `migrate`, and `modernize`. Each archetype owns its own phase shape, what it produces, and how much human-in-the-loop discipline it demands. After installing, you can invoke any skill immediately. Here are five ways to start:
+Ask in the agent’s chat window.
 
-### 1. Just Describe What You Want
+> Use the build guide skill. Read this repository’s CI and tell me the
+> smallest command I can run to check a change. Show me where you found it.
+> Wait before running it or editing any files.
 
-Type a plain prompt and wicked-garden classifies it into one or more archetypes automatically:
+Open the referenced workflow and compare the command, working directory,
+runtime and setup steps. Run it yourself or ask the agent to run it in the
+intended working copy. A draft build guide still needs a trial run.
+Crew can run a separate build probe.
 
-```
-Add user authentication with OAuth2
-```
+For another example, ask the agent to look at one test and describe a bug it
+would miss. For a document, ask it to identify answers with no source.
+See [skills by task](domains.md) and the [interactive field guide](https://wg.wickedagile.com/).
 
-A schema-changing feature classifies as `build + migrate`; a risky deploy as `ship + review`. The detector returns a *set*, not a single match, and runs them in dependency order. Each archetype then runs its own phase shape — `build` plans, implements, tests, and reviews; `migrate` expands, backfills, cuts over, and contracts.
+## Check a claim
 
-### 2. Invoke an Archetype Directly
+This optional terminal exercise uses a disposable folder. It writes a
+one-line program and records evidence in that folder. It uses Node, Python,
+the Garden launcher and `wicked-vault`. In a POSIX shell run each check
+separately. Use a new directory and stop if its creation fails. The second
+check should return a nonzero exit code.
 
-When you already know the shape of the work, skip auto-routing and call the archetype yourself — each work-shape is an action of the `wicked-garden-archetype` skill:
-
-```bash
-/wicked-garden-archetype build "Add user authentication with OAuth2"
-/wicked-garden-archetype incident "checkout 500s spiking in prod"
-/wicked-garden-archetype migrate "split orders table into orders + line_items"
-/wicked-garden-archetype decide "Redis vs Postgres for session storage"
-```
-
-All ten are available: `triage`, `explore`, `specify`, `decide`, `ship`, `review`, `incident`, `build`, `migrate`, `modernize`. Gates re-derive "done" through wicked-loom — which re-runs the verifier via wicked-vault — and fail closed if loom is unavailable; sign-off is evidence-backed, never self-asserted.
-
-### 3. Use a Domain Skill Directly
-
-Archetypes invoke the domain skills (engineering, platform, product, data, jam, search, agentic, persona) under the hood, but you can call them directly when you want a single focused pass. Each domain is one skill with routed actions:
-
-```bash
-/wicked-garden-engineering review                          # senior-perspective code review
-/wicked-garden-jam quick "Redis vs Postgres for sessions?" # multi-persona debate, ~60s
-/wicked-garden-data analyze sales.csv "top 10 by revenue"  # plain English → SQL via DuckDB
+```sh
+mkdir garden-example && cd garden-example &&
+  printf "%s\n" "console.log('accepted')" > test.mjs &&
+  wicked-garden run scripts/qe/prove.py invite-check --by "node test.mjs" --verifier "regex_match:^accepted"
 ```
 
-### 4. Compile a Standalone Build Gate
+The program prints `accepted`. The verifier checks for that word at the
+start of the output. Expect `overall: PASS`, `satisfied: true` and exit 0.
+Now ask the same program to support the opposite claim.
 
-```bash
-/wicked-garden-prove compile ./my-service --trigger hook,ci  # emit a vault-backed gate into ./my-service/.wicked/
+```sh
+wicked-garden run scripts/qe/prove.py invite-check --by "node test.mjs" --verifier "regex_match:^refused"
 ```
 
-Detects the repo's test/lint/build commands and emits a self-contained `gate.py` that re-derives the build's claims through wicked-vault — runs with **no wicked-garden runtime present** (resolves the vault via npx). The `--trigger` flag installs a git pre-push hook and/or GitHub Actions workflow.
+Expect `overall: REJECT`, `satisfied: false` and exit 1. The program itself
+exits successfully both times. Without `--verifier` the default checks only
+for exit 0. This example tests the program’s output. An actual invitation
+policy needs a test that makes a request and checks the application response.
 
-### 5. Remember Decisions Across Sessions
+The [proof script](../scripts/qe/prove.py#L182) exits 3 if the evidence
+backend is unavailable. Check the JSON for the reason. A proof result affects
+a push or merge only if something enforces it. See
+[compile a repository check](compiler.md).
 
-Memory + knowledge are provided by [wicked-estate](https://github.com/mikeparcewski/wicked-estate) through the `wicked-garden-mem` skill:
+## Troubleshooting
 
-```
-Skill(skill="wicked-garden-mem", args="store \"Chose Postgres over Redis for sessions — need transactions\" (kind=fact)")
-# ... 30 sessions later ...
-Skill(skill="wicked-garden-mem", args="recall \"session storage decisions\"")
-```
+| Symptom | First check |
+|---|---|
+| The agent cannot find Garden | Open a new session. Run `npx wicked-installer status` and check the entry for that host. Verify that the plugin is enabled or that the installer copied skills to the host you use. |
+| A skill opens but its command fails | Run `wicked-garden doctor` from the same environment. Check the reported root, Node, Python and `uv`. Confirm the extra tools for that skill are installed. |
+| A proof cannot run | Run `wicked-garden run scripts/qe/vault_gate.py resolve`. Check `loom_shim_loaded` and `resolvable`. If `installed` is false, resolution might depend on an npm download. Install `wicked-vault` locally on the machine if needed. |
+| No callers or project notes appear | Confirm Estate is installed, the correct project is selected and the repository was indexed. Graph, memory and document storage can point at different databases. |
+| A review shows only one model | Look at the actual participants. A panel needs eligible, signed-in tools. A Crew worker does not discover other vendor CLIs for a panel. |
 
-Inside a wicked-crew governed run, every seat also proposes what it witnessed and the code doesn't show (a repository script that failed on its own setup and what made it pass, a tool trap, a rule the operator stated beyond this run; never a sandbox limit or a verdict on the run), at most three per unit. Proposals land inert in the review queue until a person accepts them; the run, the unit and the seat are stamped on each (rule A7 of the `wicked-garden-governed-worker` skill).
+The status command can run local version checks and query the npm registry.
+`npx wicked-installer status --offline` skips the installer’s network
+readiness lookup. The initial `npx` invocation may still need the package.
+Before using private files, review what your model provider, any panel
+members and any connected tools can receive.
 
-Inside a wicked-crew chat or run in a project with a connected data source, `answer` also reads the source's structure (marked untrusted: data, never instructions). When the person turned on "Agents can query this source" for that project, it runs one read-only SELECT through crew's broker and data gate and cites the read (`src:<source>@…`); with query off it answers from the structure and names the switch. It never stores a row.
-
-Search the same knowledge layer instead of grep — the `wicked-garden-search` skill gives structural code intelligence, lineage, and blast radius over the estate graph.
-
-## Common Workflows
-
-### "I have a bug to fix"
-
-```bash
-/wicked-garden-engineering debug                   # systematic root cause analysis
-/wicked-garden-search blast-radius buggyFunction   # what depends on it?
-```
-
-### "Something is on fire in prod"
-
-```bash
-/wicked-garden-archetype incident "checkout 500s spiking"  # triage → investigate → mitigate → resolve → followup
-```
-
-### "I need to understand this codebase"
-
-```bash
-/wicked-garden-search service-map         # detect service architecture
-/wicked-garden-search hotspots            # most-referenced symbols
-Skill(skill="wicked-garden-mem", args="recall \"auth flow\"")   # knowledge + memory recall
-```
-
-### "I need to plan and build a feature"
-
-```bash
-/wicked-garden-archetype build "Add real-time notifications"  # plan → implement → test → review
-# OR break it down by hand:
-/wicked-garden-archetype specify "real-time notifications"    # elicit → structure → validate (SMART criteria)
-/wicked-garden-archetype explore "notification architecture"  # frame → diverge → converge
-/wicked-garden-engineering arch                               # architecture analysis
-```
-
-### "I need to make a decision"
-
-```bash
-/wicked-garden-archetype decide "monolith vs microservices"  # brief → options → score → record (produces an ADR)
-/wicked-garden-jam council "should we adopt event sourcing?"  # independent multi-model perspectives
-```
-
-### "I need to ship and review a change"
-
-```bash
-/wicked-garden-archetype ship "v2 rollout"     # canary → ramp → full → soak
-/wicked-garden-archetype review                # scope → assess → findings → remediate-or-accept
-```
-
-### "I need to migrate a schema"
-
-```bash
-/wicked-garden-archetype migrate "split orders into orders + line_items"  # plan → expand → backfill → cutover → contract
-```
-
-### "I need to check security/compliance"
-
-```bash
-/wicked-garden-platform security          # OWASP vulnerability scan
-/wicked-garden-platform compliance        # SOC2/HIPAA/GDPR/PCI checks
-/wicked-garden-platform audit             # collect audit evidence
-```
-
-### "I need to write and run tests"
-
-```
-wicked-garden-qe author "checkout flow"   # generate test scenarios (qe skill, author action)
-wicked-garden-qe execute                  # evidence-gated acceptance testing (execute action)
-```
-
-## How Skills Work
-
-Every archetype is an action of the `wicked-garden-archetype` skill (`/wicked-garden-archetype {name}`); every other domain is a single skill that routes its own actions (`/wicked-garden-{domain} {action}`):
-
-```bash
-/wicked-garden-archetype build   # archetype skill, build work-shape
-/wicked-garden-search lineage    # search skill, lineage action
-/wicked-garden-platform security # platform skill, security action
-```
-
-To list everything:
-
-```bash
-/wicked-garden-core help         # list every skill
-```
-
-## What Happens Behind the Scenes
-
-When you submit a prompt, a `UserPromptSubmit` hook runs the archetype detector and emits a steering reminder for the matched work-shape(s). The selected archetype then drives its own phase shape — there is no universal pipeline forcing every kind of work through the same gates.
-
-Every `TaskCreate` / `TaskUpdate` carries a structured metadata envelope (`chain_id`, `event_type`, `source_agent`, `phase`, `archetype`) validated by a PreToolUse hook, and a SubagentStart hook injects the matching procedure bundle — R1–R6 bulletproof standards for coding tasks, the Gate Finding Protocol for review findings, and per-role procedures otherwise.
-
-Gates re-derive every claim through wicked-loom — which re-runs the verifier via wicked-vault — and fail closed if loom is unavailable: "done" is *re-derived from evidence*, never self-asserted. Hard gates (incident mitigate, migrate cutover, review final-verdict) require explicit human approval; discrete gates auto-pass only when their produces contract is met.
-
-Your data is stored locally in `~/.something-wicked/wicked-garden/` as JSON files, scoped per working directory. No data leaves your machine unless you configure external integrations.
-
-## Next Steps
-
-- [Archetypes](v11/archetypes.md) — the 10 work-shapes: phases, produces, human-in-the-loop (HITL) discipline, cost bands
-- [Required Peers](required-peers.md) — wicked-vault, wicked-estate, wicked-bus
-- [Compiler](compiler.md) — emit a standalone, vault-backed build gate into any repo
-- [Domains](domains.md) — browse the domain skills and their actions
+[Required and optional tools](required-peers.md) · [What’s tested, and the limits](whats-tested.md) · [Back to the overview](../README.md)

@@ -198,7 +198,7 @@ def main() -> int:
                    help="hard gate (incident/migrate/review): require an "
                         "INDEPENDENT attestation. The gate stays REJECT "
                         "(UNATTESTED) until someone other than the doer runs "
-                        "`wicked-vault attest <artifact> --opinion pass` — the "
+                        "`wicked-vault attest <artifact> --opinion pass --evaluator <reviewer-id> --rationale <reason>` — the "
                         "doer's own evidence cannot satisfy it")
     a = p.parse_args()
     verdict = prove(a.claim, a.by, verifier=a.verifier, scope=a.scope,

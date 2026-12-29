@@ -22,8 +22,9 @@ phase looks different.
 
 The review gate **re-derives** these through the garden's in-process gate engine (`scripts/qe/vault_gate.py` → `scripts/loom/`, which shells `wicked-vault cross-check`): the evidence is re-hashed and its verifier
 re-run, never trusting a cached "done". The gate engine ships inside wicked-garden; wicked-vault (the evidence backend) is the one **required** peer (installed by the `wicked-garden-core` skill's `setup` action); if the engine cannot resolve — or the vault behind it is absent — the gate **fails closed** (`gate: "unavailable"`, `satisfied: false`) rather
-than self-asserting a PASS. `--no-require` opts a throwaway/low-rigor run
-back to the doctrine-light claim-only path.
+than self-asserting a PASS.
+`--no-require` permits an unverified claim-only fallback
+only when the checker cannot run. It cannot stand in for required evidence.
 
 ## HITL
 
@@ -50,13 +51,14 @@ method." Absent? Discover it the usual way — and consider
    `wicked-garden run scripts/qe/evidence_tracker.py init <project_dir> --archetype build`.
    Pre-populates `shipped-code` and `test-report` as pending.
    Then, if a vault is resolvable
-   (`wicked-garden run scripts/qe/vault_gate.py resolve` → `available: true`), declare the
+   (`wicked-garden run scripts/qe/vault_gate.py resolve` → `resolvable: true`), declare the
    re-derivable contract for this phase so the review gate has a bar to
    check against:
    `wicked-vault init` (once per repo) then
    `wicked-vault declare-contract --scope <scope> --phase build --spec contract.json`
    — `required_evidence` should pin `tests-pass` to a deterministic
-   verifier (e.g. `exit_code_eq:0`). Skip silently if no vault.
+   verifier (e.g. `exit_code_eq:0`). Use the returned `argv_prefix` for
+   `wicked-vault` if needed. If unavailable, report the missing check.
 2. If picking up open conditions from a prior `review` archetype, read
    `wicked-garden run scripts/qe/conditions_manifest.py status <project_dir>` and pin
    each one to a build task so they don't get lost.
@@ -105,10 +107,9 @@ method." Absent? Discover it the usual way — and consider
 4. Record the test run as re-derivable evidence (vault present):
    `wicked-vault record --scope <scope> --phase build --claim tests-pass
    --kind test-run --source "<the test command>" --criteria "<the bar>"
-   --verifier exit_code_eq:0 --run`. The `--run` captures the command's
-   real exit code now and the gate re-runs it later — a claim you can't
-   re-derive is not evidence. No vault → fall back to
-   `evidence_tracker.py claim`.
+   --verifier exit_code_eq:0 --run`. The gate checks the recorded exit code.
+   Record a fresh run after changes. With no vault, you can log an unverified
+   claim in the initialized tracker with `wicked-garden run scripts/qe/evidence_tracker.py claim <project_dir> --name test-report --artifact <report-path> --claimed-by <worker>`.
 
 ### review
 
@@ -125,18 +126,18 @@ method." Absent? Discover it the usual way — and consider
 Build is done when the produces-gate is satisfied AND the PR is merged.
 Check the gate — don't self-assert it.
 
-**Frictionless (recommended for a single decisive claim):** skip the
-init/declare/record/gate ritual and re-derive in one call —
+**Single claim only:** Use a separate scope if this phase already has a contract.
+The following command declares its own one-claim contract and records a new run.
 `wicked-garden run scripts/qe/prove.py tests-pass --by "<your test command>" --scope <scope> --phase build`
-(exit 0 = re-derived PASS; exit 1 = REJECT; exit 3 = backend down / fail-closed).
+Exit 0 means a re-derived PASS, 1 indicates rejection or error, and 3 means the gate is unavailable.
 Run it before you tell anyone the build is done.
 
 **Full contract (multi-claim):** declare a contract then
 `wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase build`
 (exit 0 = satisfied). Either way it is a re-derived PASS over the declared
 contract. A REJECT means the recorded evidence does not clear its
-contract — fix the work, not the claim. An `unavailable` verdict means
-the required vault isn't installed — run the `wicked-garden-core` skill's `setup` action. If the
+contract. If the gate is `unavailable`, inspect its error, the launcher and the
+vault installation. See the `wicked-garden-core` skill's `setup` action. If the
 change is high-blast-radius, hand off to `ship`.
 
 ## Anti-patterns

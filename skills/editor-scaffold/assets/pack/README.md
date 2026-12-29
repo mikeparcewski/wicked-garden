@@ -26,10 +26,14 @@ options tab, full screen and its modes). On a slow host, give it longer to load 
 
 __PAGE_EDIT_CHECK__## Install it
 
-Through the `editor-plugin` workflow's install step, or by hand:
+If Crew requires sign-in, use the `editor-plugin` workflow and review its install
+request. The manual command below sends no personal Crew token. For a local
+manual install, run it on the Crew host and replace the URL placeholder with
+that service’s origin.
 
 ```
 wicked-garden run scripts/editor/install.py --dir . --crew-url <the daemon URL>
 ```
 
-It then shows in studio under Settings → Developer → Editor plugins, and opens in the editor dev host.
+After registration, find the editor on Studio’s **Plugins** page. Choose
+**Open the editor test page** to try it.

@@ -27,8 +27,9 @@ The mitigate gate **re-derives** these through the garden's in-process gate engi
 re-run, never trusting a cached "mitigated". The honesty move here is the
 mitigation pin — a claimed mitigation that doesn't actually make the
 symptom check pass must REJECT. The gate engine ships inside wicked-garden; wicked-vault (the evidence backend) is the one **required** peer (installed by the `wicked-garden-core` skill's `setup` action); if the engine cannot resolve — or the vault behind it is absent — the gate **fails closed** (`gate: "unavailable"`, `satisfied: false`) rather than
-self-asserting a PASS. `--no-require` opts a throwaway/low-rigor run back
-to the doctrine-light claim-only path.
+self-asserting a PASS.
+`--no-require` permits an unverified claim-only fallback
+only when the checker cannot run. It cannot stand in for required evidence.
 
 ## HITL
 
@@ -45,14 +46,14 @@ confirming the bleeding stopped. Don't skip to followup before resolve.
 3. Open an incident channel + tracking ticket. The ticket is the
    single source of truth for the timeline.
 4. If a vault is resolvable
-   (`wicked-garden run scripts/qe/vault_gate.py resolve` → `available: true`), declare the
+   (`wicked-garden run scripts/qe/vault_gate.py resolve` → `resolvable: true`), declare the
    re-derivable contract so the mitigate gate has a bar to check against:
    `wicked-vault init` (once per repo) then
    `wicked-vault declare-contract --scope <scope> --phase incident --spec contract.json`.
-   `required_evidence` pins `mitigation` to a deterministic re-run of the
-   symptom check (`exit_code_eq:0`), and `rca` / `followup-list` to
-   presence/structure `regex_match` (required RCA sections present;
-   followup list non-empty). Skip silently if no vault.
+   Use the resolved `argv_prefix` for `wicked-vault` if needed. First pin
+   `mitigation` to the symptom check (`exit_code_eq:0`). Set `require_attestation: true`
+   on every required claim. Add `rca` and `followup-list` to the contract during
+   followup, when those artifacts exist. Report any unavailable gate.
 
 ### investigate
 
@@ -63,8 +64,8 @@ confirming the bleeding stopped. Don't skip to followup before resolve.
    have a mitigation hypothesis in 15 min, escalate; don't keep
    investigating.
 4. Capture the **symptom check** — the command that reproduces the break
-   (it fails now). This becomes the deterministic verifier the mitigate
-   gate re-runs: a real mitigation makes this same command pass.
+   (it fails now). Record a new run of that command after mitigation.
+   The gate checks its captured exit code.
 
 ### mitigate
 
@@ -85,10 +86,9 @@ confirming the bleeding stopped. Don't skip to followup before resolve.
    gate: the vault refuses an `attest` over evidence recorded under a
    weak/ambient identity (fail-closed since 0.4.0), so without an explicit
    actor the independent attestation fails closed and the gate can never
-   PASS. The `--run`
-   captures the symptom check's real exit code now and the gate re-runs it
-   later — a mitigation you can't re-derive is not evidence. No vault →
-   fall back to `evidence_tracker.py claim`.
+   PASS. The `--run` flag executes the symptom check now. Obtain
+   independent judgment and check the mitigation gate as described below.
+   A tracker claim cannot satisfy this gate.
 4. Update the incident channel: "MITIGATED via {action} at {time}".
 
 ### resolve
@@ -106,34 +106,35 @@ confirming the bleeding stopped. Don't skip to followup before resolve.
 2. Use `wicked-garden-qe-incident-to-scenario-synthesizer` to convert the
    incident into a regression scenario that would catch the same break.
 3. Track action items in github. Don't bury them in a Slack thread.
-4. Record the docs evidence (vault present; **wicked-vault ≥ 0.8.0** <!-- vault-floor -->):
+4. Extend `contract.json` with `rca` and `followup-list`, preserving the mitigation
+   requirement. Pin the matching patterns and require independent attestation
+   for both new claims. Repeat `declare-contract` for the same scope and phase.
+   Record the docs evidence (vault present; **wicked-vault ≥ 0.8.0** <!-- vault-floor -->):
    `wicked-vault record --scope <scope> --phase incident --claim rca
    --kind doc --artifact docs/postmortems/INC-{N}.md
-   --criteria "required RCA sections present"
+   --criteria "Root Cause heading present"
    --verifier "regex_match:## Root Cause"
    --actor "${WICKED_VAULT_ACTOR:-garden-prove}"` and
    `wicked-vault record --scope <scope> --phase incident
    --claim followup-list --kind doc --artifact <followup-list>
-   --criteria "followup list non-empty"
+   --criteria "task-list marker present"
    --verifier "regex_match:- \[" --actor "${WICKED_VAULT_ACTOR:-garden-prove}"`.
    The **`--actor`** keeps this incident's evidence attestable by an
    independent reviewer (the vault refuses weak identities since 0.4.0).
-   No vault → `evidence_tracker.py claim`.
+   Confirm the RCA content and the owner of every item during review.
 
 ## When to stop
 
-`mitigate` is a **hard gate** — confirm the bleeding stopped before
-moving past it, and don't self-grade the mitigation. Check the gate WITH
-judgment:
-`wicked-garden run scripts/qe/prove.py <claim> --by "<command>" --scope <scope> --phase incident --with-attestations` (frictionless, single claim — re-derive, don't assert) — or the full multi-claim contract via `wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase incident --with-attestations` **`--with-attestations`** keeps this gate `UNATTESTED`/`REJECT` until an INDEPENDENT evaluator (not the doer) runs `wicked-vault attest <artifact-id> --opinion pass` — find it via `wicked-vault list --scope <scope> --phase incident`. The doer's own evidence cannot satisfy a hard gate.
-(exit 0 = satisfied). This re-runs the symptom check (the mitigation pin)
-and requires an **independent attestation** — an evaluator who is *not*
-the responder confirms the mitigation holds and the RCA is adequate,
-recorded via `wicked-vault:analyze-evidence`. It fails closed on a
-self-grade. A REJECT means the symptom check still fails or the
-attestation is missing/negative — fix the work, not the claim. An
-`unavailable` verdict means the required vault isn't installed — run
-the `wicked-garden-core` skill's `setup` action.
+`mitigate` is a **hard gate**. Confirm recovery before moving past it and
+check the full contract again after recording the RCA and followup list.
+`wicked-vault list --scope <scope> --phase incident` identifies the artifacts.
+An independent evaluator must inspect each required artifact. For a passing review,
+the evaluator runs `wicked-vault attest <artifact-id> --opinion pass --evaluator <reviewer-id> --rationale "<reason>"`.
+The evaluator must be distinct from the creator. Check the same contract with
+`wicked-garden run scripts/qe/vault_gate.py gate <project_dir> --scope <scope> --phase incident --with-attestations`
+(exit 0 = satisfied). This checks the stored evidence. A new symptom check
+requires a fresh capture and review. If the gate is unavailable, inspect its
+error and restore the backend. A self-grade cannot satisfy the gate.
 
 Incident is done when the gate is satisfied and the followup list is
 owned and tracked. Hand off to `build` (forward-fix work), `migrate`

@@ -147,10 +147,10 @@ jobs:
 
 ### Out of disk space
 
-**Fix:** Clean up before build:
-```yaml
-- run: docker system prune -af
-```
+Check Docker disk usage with `docker system df`. On a shared or self-hosted runner,
+ask the owner which resources belong to this job before removing anything.
+Use a fresh disposable runner if ownership is unclear. A machine-wide cleanup
+can delete another job’s stopped containers and cached images.
 
 ## Debugging
 

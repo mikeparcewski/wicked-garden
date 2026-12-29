@@ -91,24 +91,24 @@ grep -r "\.read\(\)\|\.load\(\)" --include="*.py" /path/to/codebase
 
 #### Common PII Patterns
 
-Search for PII in code and logs:
+Search approved log files for possible matches. These examples list filenames only. Check matches privately. An empty result cannot rule out sensitive data.
 
 ```bash
 # Email addresses
-grep -r "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}" \
-  --include="*.log" /path/to/logs
+grep -rlE --include="*.log" \
+  '[[:alnum:]._%+-]+@[[:alnum:].-]+[.][[:alpha:]]{2,}' /path/to/logs
 
 # Phone numbers (US format)
-grep -r "\b\d{3}[-.]?\d{3}[-.]?\d{4}\b" \
-  --include="*.log" /path/to/logs
+grep -rlE --include="*.log" \
+  '(^|[^0-9])[0-9]{3}[-.]?[0-9]{3}[-.]?[0-9]{4}([^0-9]|$)' /path/to/logs
 
 # SSN patterns
-grep -r "\b\d{3}-\d{2}-\d{4}\b" \
-  --include="*.log" /path/to/logs
+grep -rlE --include="*.log" \
+  '(^|[^0-9])[0-9]{3}-[0-9]{2}-[0-9]{4}([^0-9]|$)' /path/to/logs
 
 # Credit card patterns
-grep -r "\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b" \
-  --include="*.log" /path/to/logs
+grep -rlE --include="*.log" \
+  '(^|[^0-9])[0-9]{4}[- ]?[0-9]{4}[- ]?[0-9]{4}[- ]?[0-9]{4}([^0-9]|$)' /path/to/logs
 ```
 
 #### PII Protection Checklist

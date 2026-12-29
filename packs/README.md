@@ -1,29 +1,30 @@
-# Editor plugin packs that ship with wicked-garden
+# Garden editor packs
 
-Each directory is a `wicked-pack.json` spec-2 pack built with the editor-plugin builder
-(the `wicked-garden-editor-scaffold` skill), the same way the `editor-plugin` workflow builds any plugin.
-None of them uses the reserved `wicked` vendor: that prefix belongs to the editors bundled inside studio.
+[The MCP inspector](garden-mcp-inspector/README.md) is a working example of a Studio
+editor pack. Its [manifest](garden-mcp-inspector/wicked-pack.json) uses specification 2.
+The editor opens an `mcp-server` artifact. Studio hosts the interface and mediates the
+connection to the selected server.
 
-| Pack | Opens | What it is |
-|---|---|---|
-| `garden-mcp-inspector` | `mcp-server` | The MCP inspector: list a server's tools, resources and prompts, call them, and read the JSON-RPC log. The host connects the server and draws Connect, Restart and the call line. |
+## Check a pack without starting Studio
 
-## How it was made
+From the Garden source root, with Node and Python installed, run the bundled checker.
 
-```
-wicked-garden run scripts/editor/scaffold.py --vendor garden --id garden-mcp-inspector --title "MCP inspector" \
-  --kinds mcp-server --permissions artifact.read,mcp.session,ui.fullscreen --surfaces <its surfaces JSON> \
-  --out packs/garden-mcp-inspector
+```sh
+node install.mjs pack check packs/garden-mcp-inspector
 ```
 
-Then the inspector went into the entry's YOUR EDITOR part, and `pin.py` re-pinned the hash. `tests/editor/test_garden_packs.py`
-re-runs that scaffold with the pack's own declaration and requires everything but the entry's hash to match.
+Look for the error and warning counts. Exit 0 means no errors were found. Check the
+requested permissions before deciding whether to install anything. This check does
+not start an MCP server or exercise the editor in a browser.
 
-## Install one
+## Build an editor of your own
 
-```
-wicked-garden run scripts/editor/install.py --dir "$(wicked-garden path packs/garden-mcp-inspector)" --crew-url <the daemon URL>
-```
+Use [the scaffold](../scripts/editor/scaffold.py) with your own vendor, editor ID,
+artifact kinds, permissions and surface definitions. The `wicked` prefix is reserved.
+[The scaffold test](../tests/editor/test_garden_packs.py) compares the shipped example
+with the generated structure. After reviewing any changes to your entry, use
+[the pinning tool](../scripts/editor/pin.py) to update its digest and check again.
 
-The daemon re-runs `pack check` and the conformance cases before it lists the editor. Installing grants
-`mcp.session` for this build only, and studio's MCP inspector page then opens it.
+For written instructions that agents can share, start with the
+[skill pack guide](../docs/extending.md). The Garden catalog and Crew’s editor
+registry are separate installation targets.

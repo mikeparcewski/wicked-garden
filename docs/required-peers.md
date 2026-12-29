@@ -1,103 +1,123 @@
-# Peers — one required, the rest opt-in
+# Required and optional tools
 
-Wicked Garden is a **curated toolkit**, and like any toolkit you can use the
-parts you want. Only one thing is non-negotiable: the **evidence gate**. A gate
-that can't re-derive its own evidence is the single thing the toolkit refuses to
-fake — so its backend peer is required. Everything else is an **opt-in layer**:
-install it for the capability it unlocks, skip it and the rest of the kit still
-works.
+Start with the [installer](getting-started.md#installation). Choose the
+capability you need and check the corresponding tool in the same
+environment as the agent. The standard Garden selection includes the
+evidence checker. Other tools depend on the task.
 
-> **History:** v12 briefly made all five peers required infrastructure. That
-> maximized the honesty guarantee and minimized adoption — you couldn't try the
-> toolkit without standing up five things first. We walked it back: the gate
-> stays required (that's the floor), the rest became opt-in layers. The gate
-> *engine* (loom) was then absorbed into wicked-garden itself (v12.27.0,
-> `scripts/loom/`), which took the required-peer count from two to one.
+| For this task | What you need |
+|---|---|
+| Read a skill or checklist | An agent that can load the skill file. The [host guide](getting-started.md#what-each-agent-gets) describes how the files arrive. |
+| Run Garden scripts | Node.js 20 or later, Python 3.10 through 3.15 and the `wicked-garden` launcher. A particular script may use additional packages. |
+| Complete Claude Code setup and check claims | `wicked-vault` **≥ 0.8.0** <!-- vault-floor --> and Garden’s built-in checker module. |
+| Find callers, preview a graph-based rename, recall project notes | [Estate](https://github.com/mikeparcewski/wicked-estate). Install both executables. Code queries also need a current index. |
+| Run acceptance checks and keep test history | A compatible `wicked-ledger` package and a writable evidence location. The test skills themselves ship with Garden. |
+| Replay browser tests | The [runner](../scripts/qe/runner/package.json) needs Node 22.5 or later, Playwright with Chromium and its own ledger dependency. Install the application’s own dependencies and start the target first. |
+| Record a demo | A local app, Node 20 or later and the [recorder tools](#prepare-the-demo-recorder). Read the [recording limits](whats-tested.md#documents-and-recordings). |
+| Run security, load or mutation tests | The relevant scanner, load tool or mutation tool for your stack. Review what a test will send and where it will run. |
+| Run a shared job with a reviewer | [Crew](https://github.com/mikeparcewski/wicked-crew), eligible signed-in agents and job rules. Crew includes Studio. |
+| Record optional events | `wicked-bus`. Missing event delivery does not prevent the other steps from running. |
 
-## Required — the evidence gate (setup blocks without this)
+## Prepare the demo recorder
 
-| Peer | What it does | Install |
-|------|--------------|---------|
-| **wicked-vault** | The honest-evidence backend the gate re-derives against: record → re-hash + re-run the verifier → cross-check. Never trusts a cached status. | `npm i -g wicked-vault` — puts the `wicked-vault` binary on PATH (optionally run `wicked-vault-install` afterwards to copy the vault skills into your AI CLIs). Declared floor: **≥ 0.8.0** <!-- vault-floor --> (below 0.8.0, upgrade with `npm i -g wicked-vault@latest` — the peer registry's health probe, `loom doctor` / the peer-health command, reports a below-floor vault as `drift` and fails its check). Resolved at runtime via `WICKED_VAULT_BIN` → config → `PATH` → `node_modules` → `npx wicked-vault`. |
+Run setup on the machine that records the demo. The [recorder checks](../scripts/demo/demo-record.mjs#L67)
+look for Python 3.8 or later, FFmpeg, ffprobe and a working Chromium browser.
+Playwright needs [WebSocket routing](../scripts/demo/readonly.mjs#L95),
+available in 1.48 and later. Use the browser revision that matches your
+Playwright installation.
 
-The core skill's `setup` action (`/wicked-garden-core setup`) **blocks** without
-it — a toolkit whose headline is "done is re-derived, not asserted" cannot ship
-the gate as optional.
+Run `wicked-garden run scripts/demo/setup.mjs` if you need the browser
+dependencies and can download them. The [setup script](../scripts/demo/setup.mjs#L25)
+installs packages and Chromium. For a prepared environment, point
+`WICKED_DEMO_DEPS` at the directory with the demo’s `node_modules` and
+`PLAYWRIGHT_BROWSERS_PATH` at its browser cache. Apply the settings before
+starting the recorder. Use a local app with sample data for the first take.
 
-### Where the vault floor lives (single source)
+## Check the launcher
 
-The floor is **declared** by the loom peer registry —
-`scripts/loom/manifest.py` (`PEERS["vault"].version_pin`, a MAJOR.MINOR floor),
-kept in lockstep with `plugin.json`'s `wicked_vault_version` — and **checked**
-by its health probe (`loom doctor` reports a below-floor peer as `drift`,
-ok=false, and exits non-zero). Those two are the
-single source of truth; every doc restatement of the number is tagged with a
-`<!-- vault-floor -->` marker (README's bash-comment restatement can't carry an
-HTML comment, so grep the number too). **To bump the floor:** change
-`manifest.py` + `plugin.json`, then
-`grep -rn "vault-floor\|0\.8\.0" README.md CONTRIBUTING.md docs/ skills/` and
-update every tagged restatement in the same commit.
+```sh
+wicked-garden doctor
+wicked-garden root
+wicked-garden path skills/build-guide/SKILL.md
+```
 
-## The built-in gate engine (loom) — nothing to install
+Install the launcher with `npm install -g wicked-garden` if it is missing.
+The [launcher](../scripts/wicked-garden.mjs#L104) first checks an explicit
+`WICKED_GARDEN_ROOT`, then a valid `CLAUDE_PLUGIN_ROOT` and then the
+package it ships with. An invalid explicit root causes an error. Crew
+can point the launcher to the snapshot for the job.
 
-The gate/resolve engine garden drives — peer resolution (`loom resolve`),
-synchronous fail-closed evidence gating (`loom gate`), peer health
-(`loom doctor`) — is **absorbed into wicked-garden** as `scripts/loom/` and
-dispatched in-process by `scripts/_loom.py` (Phase B of the ecosystem
-rationalization). It is the *sole* re-derivation engine — without it the
-produces-gate fails closed — and it ships inside every garden install, so a
-missing internal loom module means a broken garden install, not a missing peer.
-The old `loom flow run/status/resume` runtime is retired — that job moved to
-wicked-crew.
+For Python, the launcher prefers a virtual environment under the chosen
+root. With a lockfile and `uv` available, it can use a cached environment
+outside that root. It can also use a system interpreter. Check the
+[Python dependencies](../pyproject.toml) if a script reports a missing
+import. A script runs from the caller’s working directory, so start in
+the project you intend to check.
 
-> **Decision (recon OQ-4, 2026-08-29):** the standalone `wicked-loom` npm
-> package (published at 0.4.0, not deprecated) is **not a sanctioned install
-> path** for garden users — do not install it. This doc used to pin it
-> `^0.2.0`; the pin is deleted rather than bumped, because the engine ships
-> in-package. `WICKED_LOOM_BIN` remains a debugging escape hatch only (it
-> points the dispatcher at an external loom binary; set-but-empty is the
-> kill-switch), and `WICKED_LOOM_CUTOVER=off` is the emergency disable — both
-> fail closed, never open.
+## Check the evidence backend
 
-## Opt-in layers (setup recommends; never blocks)
+```sh
+wicked-vault --version
+wicked-garden run scripts/qe/vault_gate.py resolve
+```
 
-Add what you want. Each unlocks one capability; the rest of the toolkit (the gate,
-the code graph, wicked-patch, the council, the rubric skill-refs) runs without any
-of them.
+Read the JSON as well as the command’s exit code. `loom_shim_loaded`
+reports whether Garden loaded its built-in module. `resolvable` means
+the resolver found a way to invoke the checker. `installed` reports a
+concrete installation. A fallback through `npx` may still require a package
+download. Run the [sample check](getting-started.md#check-a-claim) before
+relying on it.
 
-> **Retired peer (Phase 6c):** `wicked-testing` used to be the acceptance-testing <!-- historical -->
-> layer here. It is retired — its writer/executor/**independent reviewer**
-> pipeline ships **in-catalog** as the `qe` domain (`wicked-garden-qe` + the
-> `wicked-garden-qe-*` specialists), and the acceptance *gate* concept lives in
-> wicked-crew's `/runs/:id/acceptance` route. Nothing to install.
+Install or upgrade the evidence checker with `npm install -g wicked-vault`
+if needed. The version requirement appears in the
+[plugin manifest](../.claude-plugin/plugin.json) and the
+[peer registry](../scripts/loom/manifest.py#L93). The
+[resolution and gate code](../scripts/loom/) ships with Garden. There
+is no separate engine package to install. If the built-in module fails to
+load, repair or update Garden.
 
-| Layer | What it unlocks | Skip it and… | Install |
-|-------|-----------------|--------------|---------|
-| **wicked-estate** | The memory/knowledge **and** code-graph layer — cross-session memory + cited knowledge recall (the `wicked-garden-mem` skill), plus the graph (ADR 0005): `wicked-estate index` builds a 75-language static graph + injected edges (garden's archetype rules in `.wicked-estate-extractors/`); the estate MCP tools (`BlastRadius`/`Lineage`/`RankHotspots`) power `blast-radius`/`lineage`/`hotspots` and wicked-patch. One binary pair, no external engine. | hooks fail open; you lose cross-session memory + knowledge recall, and blast-radius/lineage/hotspots/wicked-patch degrade to text-search that **misses injected relationships**; the rest of the toolkit works. | `npx wicked-installer install wicked-estate` — downloads the prebuilt, sha256-verified `wicked-estate` + `wicked-estate-mcp` binaries onto `~/.local/bin` (macOS, glibc Linux x64/arm64, Windows x64; other platforms build with cargo into `$CARGO_HOME/bin` or `~/.cargo/bin`) (env overrides: `WICKED_ESTATE_BIN` / `WICKED_ESTATE_MCP_BIN`) |
-| **wicked-bus** | The audit-trail layer — append-only events recording what happened. | nothing breaks — emission is already fire-and-forget / fail-open; events just aren't recorded. | `npm i -g wicked-bus && npx wicked-bus-install` (npm `2.3.2`) |
-| **wicked-understanding** *(retired 2026-08 — repo archived, absorbed into wicked-garden)* | The repo-playbooks layer it provided — analyzes the repo at HEAD into task playbooks (`fix-bug`/`add-feature`/`verify`/`write-tests`/`scaffold`) that tell the agent *how to work in this repo*: the file that owns the bug, the wiring step, the test command, the gotcha. Pairs with the knowledge layer — estate is the *what*, this is the *how*. | the agent re-derives the method from scratch each task; the rest of the toolkit works. | Nothing to install — retired; row kept as a record <!-- historical --> |
+The normal [gate](../scripts/qe/vault_gate.py#L270) rejects a claim it
+cannot check. Its optional `gate --no-require` mode allows a fallback when
+the backend cannot run. A result labelled `claim-only` has
+`re_derived: false`, even when it says `satisfied: true`. Keep the default
+requirement for a decision that depends on verified evidence.
 
-The SessionStart bootstrap hook probes for all peers and **warns** (non-blocking)
-when one isn't resolvable — informational for the opt-in layers, a real flag for
-the gate's vault.
+## Add Estate for context
 
-## The stance: gate required, layers optional, runtime resilient
+Select **Wicked Estate** in the installer or run this command.
 
-- **The gate is the floor.** The vault is required (and the loom engine is
-  built-in) because the toolkit's central promise — re-derived, fail-closed
-  "done" — is meaningless without them. This is the one place we trade adoption
-  for honesty on purpose.
-- **The layers are a toolkit, not a checklist.** Estate/bus/understanding each
-  add a capability; none is a prerequisite for the others. Install the toolkit
-  and reach for the layers you need. Breadth is the point of a toolkit — but
-  breadth you can *adopt incrementally*, not a five-thing prerequisite wall.
-- **Resilient at runtime.** Even the required gate degrades cleanly: a transient
-  outage never crashes a session, and the kill-switches (`WICKED_VAULT_BIN=""`,
-  `WICKED_LOOM_CUTOVER=off`) disable cleanly and **fail closed** — they never let a
-  gate treat missing evidence as a pass. `WICKED_LOOM_CUTOVER=off` is an emergency
-  disable (e.g. a wedged environment): gating pauses and fails closed until the
-  engine is restored, rather than thrashing.
+```sh
+npx wicked-installer install wicked-estate
+```
 
-The line is simple: **fake-able honesty is worse than no honesty**, so the gate is
-required. Everything else earns its place by being useful when you reach for it —
-which is exactly what makes it a toolkit and not a monolith.
+Confirm that the same account can run `wicked-estate` and
+`wicked-estate-mcp`. From the intended repository, ask the search skill to
+index it or use `wicked-estate index .`. Check the configured graph before
+running a rename. Text search alone cannot reconstruct a graph-based patch.
+
+The [Estate client](../scripts/_estate_client.py#L219) selects the graph
+and other stores separately. A team graph configured with
+`WICKED_STORE_URL` does not configure shared memory or knowledge.
+Those use `WICKED_MEMORY_DB` and `WICKED_KNOWLEDGE_DB`.
+The business rule extraction job requires a local code graph.
+
+## Test history and event logging
+
+The [ledger resolver](../scripts/qe/lib/ledger-pkg.mjs) checks the explicit
+`WICKED_LEDGER_PKG_DIR` first. Crew can supply its copy to a job. In a
+standalone project, use a compatible package available to the runtime or
+the target repository. An unusable explicit pin stops resolution.
+The [plugin](../.claude-plugin/plugin.json) declares `wicked-ledger` at
+`^0.6.0`. The [browser runner](../scripts/qe/runner/package.json) declares
+`^0.7.0`. Install the runner’s dependencies separately. Check the versions
+your individual skill resolves before changing project dependencies.
+
+To add the optional event log, install `wicked-bus` and use
+`npx wicked-bus-install` if you want its skills in supported hosts.
+The [event client](../scripts/_bus.py#L577) can try `npx wicked-bus status`
+when the executable is missing. Set `WICKED_BUS_DISABLED=1` to disable
+delivery and that lookup. A local project does not imply offline
+execution. Your agent, review providers, package managers and connected
+tools can make outbound requests.
+
+[What’s tested, and the limits](whats-tested.md) · [Back to the guide](README.md)

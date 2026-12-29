@@ -67,7 +67,13 @@ def test_the_mcp_inspector_pack_is_what_the_scaffold_makes(tmp_path):
     ours = json.loads(json.dumps(m))
     ours["editors"][0].pop("sha256")
     assert ours == made
-    assert (out / "README.md").read_bytes() == (PACK / "README.md").read_bytes()
+    # The README is this example's own guide, not the scaffold's: it names every permission and says how to
+    # check, preview, install and remove the pack.
+    assert (out / "README.md").is_file()
+    guide = (PACK / "README.md").read_text(encoding="utf-8")
+    assert [p["id"] for p in e["permissions"] if f"`{p['id']}`" not in guide] == []
+    assert [c for c in ("pack/check.py", "--dry-run", "editor/conformance.py", "editor/install.py", f"--uninstall {e['id']}")
+            if c not in guide] == []
     # The entry's declaration is the scaffold's stamp, byte for byte (it must equal the manifest's, case 13).
     stamped = SURFACES_RE.search((out / ENTRY.relative_to(PACK)).read_text(encoding="utf-8"))
     shipped = SURFACES_RE.search(ENTRY.read_text(encoding="utf-8"))

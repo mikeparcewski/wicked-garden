@@ -1,34 +1,104 @@
-# Extending the catalog — shipping a third-party pack
+# Share your own skill pack
 
-Garden is **the** catalog, not a closed product: the built-in domains follow a
-naming contract anyone can follow, and the runtime discovers conformant
-third-party **packs** without a garden PR. Your fintech-risk domain, your
-games-QA fleet, your compliance cast — they sit beside the built-ins, under
-the same evidence discipline.
+Start with one procedure your team uses often. Decide what the agent should
+do, what it should check and where it needs a person. The example below
+gives Claude Code a procedure for changing a database schema. You can check
+the pack locally before you install it.
 
-This is the complete pack-author guide. Everything here is executable today;
-the sections at the end state plainly which parts of the contract are still
-minimal.
+[First pack](#your-first-pack) · [Worker roles](#add-a-specialist) ·
+[Editors](#spec-2-editors-and-blocks) · [Registration](#install-and-register)
 
-## What a pack is
+## Your first pack
 
-A directory (npm package, git checkout, or plain folder) with:
+In an empty working directory, create these two files under the paths
+shown. The directory name of the skill matches its `name` in frontmatter.
 
+**`acme-db-pack/wicked-pack.json`**
+
+```json
+{
+  "spec": 1,
+  "name": "acme-db",
+  "vendor": "acme",
+  "version": "0.1.0",
+  "description": "How we roll out a schema change.",
+  "skills_dir": "skills",
+  "domains": [{ "name": "db" }]
+}
 ```
+
+**`acme-db-pack/skills/acme-db/SKILL.md`**
+
+```markdown
+---
+name: acme-db
+metadata:
+  role: router
+description: |
+  How we roll out a schema change.
+  Use when: "add a column", "rename a column", "drop a table".
+---
+
+# Schema changes
+
+1. Add the new column. Keep the old one.
+2. Write to both. Fill the old rows in batches.
+3. Move the readers. Wait one release.
+4. Ask the owner of each report. Only then drop the old column.
+
+Never do two of these in one release.
+```
+
+Run the checker from the directory containing `acme-db-pack`.
+
+```sh
+npx wicked-garden pack check ./acme-db-pack
+```
+
+A successful check means the files fit the pack format. Read the procedure
+and any shell commands before installing. For this sample, ask the agent
+to describe a change to a test schema and wait before editing. A written
+step asking for approval relies on the person and agent following it.
+Enforce required approvals separately in the job or repository.
+
+## Add a specialist
+
+The complete examples under `tests/fixtures/` need a [Garden source checkout](https://github.com/mikeparcewski/wicked-garden).
+
+For a larger pack, give each domain one entry skill (a router) and
+optionally add workers. The [manifest schema](../schemas/wicked-pack.schema.json)
+describes the fields. The [SEO fixture](../tests/fixtures/packs/acme-seo/)
+shows a complete older pack with two workers.
+
+```text
 acme-seo-pack/
-├── wicked-pack.json                      # the manifest (see schema)
+├── wicked-pack.json
 └── skills/
-    ├── acme-seo/SKILL.md                 # ONE router per domain (user-invocable)
-    ├── acme-seo-keyword-analyst/SKILL.md # fork worker (context: fork)
-    ├── acme-seo-content-auditor/SKILL.md # fork worker (context: fork)
-    └── acme-seo-content-auditor/refs/…   # tier-3 refs (optional)
+    ├── acme-seo/SKILL.md
+    ├── acme-seo-keyword-analyst/SKILL.md
+    └── acme-seo-content-auditor/
+        ├── SKILL.md
+        └── refs/
 ```
 
-Schema: [`schemas/wicked-pack.schema.json`](../schemas/wicked-pack.schema.json).
-A complete working example (used as garden's own e2e fixture):
-[`tests/fixtures/packs/acme-seo/`](../tests/fixtures/packs/acme-seo/).
+- Name each router `{vendor}-{domain}` and set `metadata.role: router`.
+  Give each worker the name `{vendor}-{domain}-{role}` and set
+  `metadata.role: worker`. An older pack can use legacy role hints.
+  Use the [portable format](cross-cli-skill-format.md) for new work.
+- Match each skill directory to its frontmatter name. Use lowercase
+  letters, digits and hyphens, up to 64 characters. The `wicked-` prefix
+  is reserved.
+- Keep router and module files within the pack checker’s 200-line limit.
+  Worker and floor roles are exempt from that particular rule. Descriptions
+  over 120 words and reference files over 350 lines trigger warnings.
+- Where two skills have overlapping names or duties, explain when to use
+  each. The checker looks for reciprocal references in `NOT THIS WHEN`
+  blocks.
+- A worker definition helps Garden find a specialist. It cannot create a
+  separate process or grant tool permissions on its own. Confirm what the
+  agent host and workflow actually provide.
 
-### The manifest
+### A larger manifest
 
 ```json
 {
@@ -43,7 +113,7 @@ A complete working example (used as garden's own e2e fixture):
       "name": "seo",
       "specialist": {
         "role": "seo-engineering",
-        "description": "SEO specialist — keyword strategy and evidence-backed audits.",
+        "description": "SEO specialist for keyword strategy and audits.",
         "enhances": ["design", "build", "review"]
       },
       "produces": [
@@ -56,31 +126,7 @@ A complete working example (used as garden's own e2e fixture):
 }
 ```
 
-## The rules (the same ones the built-ins follow)
-
-1. **One router per domain.** A single user-invocable skill named
-   `{vendor}-{domain}` fronts the domain; sub-capabilities are *actions* of
-   the router, never sibling top-level skills. ≤ 200-line body.
-2. **Workers are `{vendor}-{domain}-{role}`** with `context: fork` in
-   frontmatter — isolated subagent contexts with their own tool boundaries.
-3. **Your prefix is your vendor name.** `wicked-*` (and `wicked-garden-*`)
-   is reserved for the first-party catalog; the conformance gate rejects
-   squatting, and the resolver indexes garden first so a pack can never
-   shadow a first-party name.
-4. **kebab-case, ≤ 64 chars; three-tier disclosure** — frontmatter ~100
-   words, SKILL.md ≤ 200 lines (fork workers exempt — they load into an
-   isolated context), refs/ 200–300 lines each.
-5. **NOT-THIS-WHEN reciprocity.** If two of your skills are twins
-   (executor vs advisor), each names the other in a `NOT THIS WHEN:` block —
-   the gate enforces reciprocity inside your pack.
-6. **Evidence via vault.** Your pack's "done" goes through the same gate:
-   record evidence with `wicked-vault record … --actor <doer>` and let the
-   produces-gate re-derive it. A pack never ships its own gate logic
-   (`"gate": "vault"` is the only backend).
-7. **Events** (if you emit them): 4-segment
-   `wicked.<domain>.<noun>.<past-verb>` — bus SPEC.md is the authority.
-
-### Spec 2: editors and blocks
+## Spec 2 editors and blocks
 
 Manifest `spec: 2` keeps every spec-1 field and adds two arrays. A spec-1 pack stays valid as it is.
 
@@ -150,7 +196,7 @@ refuses outside script, stylesheet and frame references. Request host operations
 MessagePort API.
 
 Garden's conformance runner serves the candidate exactly this way (the prelude, the hash-only and inline-only
-script policies, no URL frames, the 200-script limit), so what passes conformance runs the same after install.
+script policies, no URL frames and the 200-script limit). Check the installed editor against the host and grants you plan to use.
 Any script the browser refuses in the editor's frame, or in a document inside it, fails case `9-liveness`
 (`r1-handshake` for a run plugin). Cases 10 and 11 measure focus and animation from an isolated world, so an
 editor cannot answer them by replacing DOM functions.
@@ -182,8 +228,7 @@ the pack root. Every directory on the way and the image itself must be a real en
 the file's content must match its extension. Paths are relative to the manifest, so keep them unchanged
 when copying an editor into another pack. These fields are cosmetic: malformed values produce warning
 `PK089` and the pack still passes. Valid fields remain usable when another cosmetic field is bad.
-Garden stages accepted image files with the entry. Crew does not put them on studio's Plugins page for a pack
-editor yet: it drops both fields until mikeparcewski/wicked-crew#1702 lands (the editor installs either way).
+Garden stages accepted image files with the entry. Confirm that your installed versions of Studio and Crew display the optional fields.
 
 #### Pin, check, and run conformance
 
@@ -214,24 +259,31 @@ A pack that also ships skills or blocks installs through one consent. The plan
   `wicked-garden:<skill dir>`);
 - every block, with its preset's phases.
 
-The approved install stages the skills tree and each block's preset beside the editor. It hands crew
-the approved skill and block lists, and crew adds them in the same install, or refuses and installs
-nothing. A block preset's `phases` must be catalog phases (the sample uses `critique`); crew refuses
+The approved install stages the skills tree and each block’s preset beside the editor. It sends
+Crew the approved skill and block lists. Read the install result to see which parts succeeded. A block preset's `phases` must be catalog phases (the sample uses `critique`); crew refuses
 any other phase and names the options. A skill or preset file edited after the plan refuses the
 approved install, so the operator is asked again.
 
+For both manual examples below, run on the Crew host and set
+`WICKED_CREW_URL` to that service’s origin before previewing. The manual
+installer sends no personal Crew token. If Crew requires sign-in, these
+commands can preview a plan but cannot register the editor. The governed
+`editor-plugin` workflow asks you to approve its own pack before installing it.
+
 ```bash
-wicked-garden run scripts/editor/install.py --dir tests/fixtures/packs/acme-terms --crew-url <crew-origin> --dry-run
-wicked-garden run scripts/editor/install.py --dir tests/fixtures/packs/acme-terms --crew-url <crew-origin> \
-  --target <the choices[].id you approved, e.g. daemon_Ab3…> --json
+wicked-garden run scripts/editor/install.py --dir tests/fixtures/packs/acme-terms --crew-url "$WICKED_CREW_URL" --dry-run
+wicked-garden run scripts/editor/install.py --dir tests/fixtures/packs/acme-terms --crew-url "$WICKED_CREW_URL" \
+  --target "$APPROVED_CHOICE_ID" --json
 ```
 
-Packs with skills or blocks require the plan's choice id as `--target`. It carries the digest of what
-you reviewed, so the installer refuses a pack that has changed since the plan.
+For a pack with skills or blocks, review the plan first and set
+`APPROVED_CHOICE_ID` to the selected `choices[].id` before the second
+command. The identifier binds approval to the files you reviewed. If a
+file changes, request and review a fresh plan.
 
-This needs a crew with the skills and blocks approval step (mikeparcewski/wicked-crew#1703). An
-older crew refuses such a pack with HTTP 501 `pack_ships_skills_or_blocks`. On an older crew,
-install the editor by itself, as below.
+This needs a version of Crew that supports approval for skills and blocks.
+If the server returns HTTP 501 with `pack_ships_skills_or_blocks`, install
+the editor on its own as described below.
 
 #### Install the editor-only pack
 
@@ -259,8 +311,8 @@ Run pack check and conformance on that copy, then inspect the install plan and i
 chosen existing crew host:
 
 ```bash
-wicked-garden run scripts/editor/install.py --dir ./acme-terms-editor --crew-url <crew-origin> --dry-run
-wicked-garden run scripts/editor/install.py --dir ./acme-terms-editor --crew-url <crew-origin> --json
+wicked-garden run scripts/editor/install.py --dir ./acme-terms-editor --crew-url "$WICKED_CREW_URL" --dry-run
+wicked-garden run scripts/editor/install.py --dir ./acme-terms-editor --crew-url "$WICKED_CREW_URL" --json
 ```
 
 The installer stages the manifest, entry, accepted declared images, the skills tree and block presets
@@ -268,117 +320,80 @@ The installer stages the manifest, entry, accepted declared images, the skills t
 `<root>/<name>/current/`, where the root is `--install-root`, else `$WICKED_EDITOR_INSTALL_ROOT`, else
 `$WICKED_HOME/editors`, else `~/.wicked/editors`. Crew re-runs pack check and conformance against the staged copy
 before recording the editor; a refusal restores the previous installation. `--target daemon-off`
-installs it disabled. Manage it in studio Settings → Developer → Editor plugins. For a governed build,
-use Settings → Developer → Create an editor plugin: the `editor-plugin` workflow presents its install
-consent, and the approved install step applies the plan.
+installs it disabled. Manage the editor on Studio’s **Plugins** page. For a governed build,
+choose **Create a plugin** on that page. The `editor-plugin` workflow presents its install
+request, and the approved install step applies the plan.
 
-## Validate: the shipped conformance gate
+## Check the install result
 
-```bash
-npx wicked-garden pack check ./acme-seo-pack          # human output
-npx wicked-garden pack check ./acme-seo-pack --json   # CI
-```
+Read `outcome` and the installed entries in the
+[editor installer](../scripts/editor/install.py#L34) response. Exit 1 can
+mean that the server refused the install, that some parts succeeded, or
+that the client never received an answer.
 
-Exit 0 = conformant (warnings allowed), 1 = errors. The gate checks the
-manifest, router/worker shape, naming, disclosure tiers, NOT-THIS-WHEN
-reciprocity, produces contracts (archetype names must exist in garden's
-catalog), peer-floor syntax, and for spec 2 every editor (inside the pack, one `.html` file, its
-hash, its size, nothing loaded from outside it, kinds, sizes, permissions) and block (preset file,
-produced kind, pack skills), plus cosmetic card-field warnings (PK089): each rule has an actionable message. It runs anywhere Python ≥ 3.10 exists; no garden install
-required (`scripts/pack/check.py` ships in the npm package).
+- On a refusal, the installer restores the previous confirmed copy when
+  available.
+- `partial` means the editor is installed and there is more to resolve,
+  such as skills that were not published. Read the error, fix the cause
+  and retry.
+- `unknown` means the request may still finish. Check the registry before
+  assuming that nothing changed. The installer keeps the staged copy and
+  any previously confirmed version for recovery.
+- A grant error can leave the editor usable while requiring a later prompt.
+  Verify the effective grants in the host.
 
-## Install + register
+## Install and register
 
-Registration is what makes the runtime *see* the pack. Any of:
+For an ordinary skill pack, run these commands only after reviewing the
+source. The first command performs the local conformance check. The second
+acquires the pack, checks it, installs the skills and registers it. The last
+two commands show what Garden can discover and whether peer versions meet
+declared requirements.
 
-```bash
-# acquire + install + validate + register in one step (wicked-installer —
-# the same code path garden's own `pack install` delegates to):
-npx wicked-installer pack add acme-seo-pack          # npm package name
-npx wicked-installer pack add ./acme-seo-pack        # local directory
-
-# or register an on-disk pack directly with garden:
-npx wicked-garden pack register ./acme-seo-pack --source https://github.com/acme/acme-seo-pack
-
-# see what the runtime sees:
+```sh
+npx wicked-garden pack check ./acme-db-pack --json
+npx wicked-installer pack add ./acme-db-pack
 npx wicked-garden pack list --json
-npx wicked-garden pack unregister acme-seo
+npx wicked-garden pack floors
 ```
 
-Registration is **fail-closed**: a pack that fails the conformance gate does
-not register (`--force` exists, on your own head). Discovery itself also
-picks packs up from, in priority order:
+The standard installer copies ordinary pack skills into the active Claude
+Code configuration folders. A pack supplied as a native Claude Code plugin
+uses its own loading path. The basic pack installer does not place these
+skills in every host that supports Garden. A Studio editor with approved
+skills uses the separate Crew process described above.
 
-1. `WICKED_PACK_PATH` (pathsep-separated pack roots or dirs of packs),
-2. the registered-pack file (`~/.something-wicked/wicked-garden/packs/registered.json`),
-3. Claude Code plugin dirs (`~/.claude/plugins/*`, `~/.claude/plugins/cache/*/*`)
-   containing a `wicked-pack.json`,
-4. `<project>/.wicked/packs/*`.
+For an existing local folder, `npx wicked-garden pack register ./acme-db-pack`
+adds a registry record. A normal registration runs conformance before
+writing the record. `npx wicked-garden pack unregister acme-db` removes the
+record. To remove a pack installed through the installer, use
+`npx wicked-installer pack remove acme-db`. Check for other discovery
+paths if the pack still appears.
 
-So a pack shipped **as a Claude Code plugin** is discovered automatically —
-the harness loads your skills, garden registers your routing. A pack that is
-not a plugin needs its skills visible to the harness some other way
-(`~/.claude/skills/`, which `wicked-installer pack add` handles for Claude
-Code today).
+### Discovery, routing and trust
 
-## What registration gets you
+The [registry](../scripts/_pack_registry.py#L250) considers these paths in order.
 
-- **Catalog**: `pack list` surfaces the pack, its domains, specialists,
-  produces contracts, and provenance. No garden file is edited — 
-  `components.json`/`specialist.json` stay first-party-only and the sync
-  tooling ignores packs by design.
-- **Crew routing** (the specialist seam): workers resolve through
-  `scripts/crew/specialist_resolver.py` by full name
-  (`acme-seo-keyword-analyst`), bare role (`keyword-analyst`), with the
-  specialist domain `{vendor}-{domain}` (`acme-seo`). Specialist-engagement
-  tracking (the SubagentStop hook) accepts pack domains that declare a
-  `specialist` block.
-- **Steering data**: declared `produces` contracts are validated and exposed
-  (`_pack_registry.pack_produces()`); see honesty notes below.
-- **Peer floors**: checked at SessionStart (cheap, fail-open) and on demand
-  via `npx wicked-garden pack floors`.
+1. `WICKED_PACK_PATH`, a platform-separated list of roots or directories of packs.
+2. The registration file at `~/.something-wicked/wicked-garden/packs/registered.json`,
+   or the file named by `WICKED_PACK_REGISTRY`.
+3. Applicable directories under `~/.claude/plugins/` and the marketplace cache.
+4. Child packs of the current project’s `.wicked/packs/` directory.
 
-## Honesty notes — where the contract is still minimal
+Discovery reads a manifest. It does not perform every conformance check or
+load a skill into an agent. The [specialist resolver](../scripts/crew/specialist_resolver.py)
+looks up built-in workers first. Registered packs can contribute workers and
+their declared evidence requirements to the catalog. Those requirements
+are **not automatically attached** to a plan. Configure the checks your
+workflow should run and confirm the result in the job.
 
-The parts above are implemented and e2e-tested
-(`tests/packs/test_e2e_toy_pack.py`). Three parts are deliberately minimal;
-their current state, plainly:
+The [pack checker](../scripts/pack/check.py) exits 0 for a conforming pack,
+including one with warnings, and 1 on errors. It checks naming, roles,
+declared contracts, version syntax and editor files. A forced registration
+can bypass that check. Peer version findings are advisory. Registration
+records hashes and declared provenance, which cannot authenticate a publisher.
+Treat packs as dependencies that can instruct an agent to run commands.
 
-**Trust & provenance (minimal).** Packs *declare* provenance; registration
-*records* it plus a sha256 of the manifest and a content hash of the skills
-tree. That detects post-registration drift — it does **not** prove
-authorship. There is no signing, no central marketplace listing, and no
-review process. Skills carry shell: **install packs only from sources you
-trust**, exactly as you would an npm dependency. A signed/marketplace model
-is future work (wicked-installer's `registry.json` is the named seam).
-
-**Produces-contracts (data layer implemented; steering attach designed).**
-Your declared produces are validated (PK040/PK041), surfaced in the catalog,
-and the gate engine consumes a produces id directly — running
-`loom gate <produces-id>` (i.e. `wicked-vault cross-check --phase seo-audit`)
-against evidence your workers record works today, and your router should
-instruct exactly that (see the fixture router). What does *not* happen yet:
-the archetype steering engine (`scripts/crew/archetypes_v11.py`) does not
-automatically append pack produces to an archetype's gate set when your
-domain is engaged. That attach point is the named seam:
-`archetypes_v11.steering_directives()` merging
-`_pack_registry.pack_produces()` into each matched archetype's
-`produces` list — filtered by *engaged* specialist domains (the
-specialist-engagement ledger), because attaching unconditionally would
-gate every `review` on every installed pack's contract. Until that
-lands, pack gates are explicit-invocation, not auto-steered.
-
-**Peer floors (implemented, deliberately fail-open).** Floors are syntax-
-checked by the gate, compared at SessionStart against garden's own version
-(zero subprocesses), and fully probed by `pack floors` (`--version` probes
-for binary peers like `wicked-vault`). Violations *warn*; nothing blocks.
-An unprobeable peer reports `unknown`, never a violation.
-
-## Checklist before you publish
-
-- [ ] `npx wicked-garden pack check .` exits 0
-- [ ] every worker declares `context: fork`; the router does not
-- [ ] evidence-writing workers record via `wicked-vault record … --actor <worker-name>`
-- [ ] `peers` floors reflect what you actually tested against
-- [ ] `provenance.source` points at the canonical repo
-- [ ] ship `wicked-pack.json` at the package root (npm: include it in `files`)
+[Sample pack tests](../tests/packs/test_e2e_toy_pack.py) ·
+[Registration tests](../tests/packs/test_pack_registry.py) ·
+[What’s tested, and the limits](whats-tested.md#packs-and-tool-servers)

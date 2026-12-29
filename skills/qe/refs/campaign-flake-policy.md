@@ -98,14 +98,25 @@ calculus** but never from sight:
   `{id, cause, owner, deadline, reason, observed_grades}` — rides
   `certification.excluded`, and `certification.gate_summary` is a ready-made
   one-liner embedding every exclusion with its reason.
-- **Acceptance payload**: pass the envelope to the gate CLI —
+- **Acceptance payload**: include every QE ledger run ID for the campaign,
+  including retries.
 
   ```bash
   wicked-garden run scripts/qe/lib/campaign-scoreboard.mjs \
-    --repo-root . --json --out scoreboard.json
+    --repo-root . --runs "<comma-separated-QE-run-ids>" --json --out scoreboard.json
+  ```
+
+  Stop if assembly fails or `detail[].run_id` omits any expected run. Check
+  the independent grades and exclusions. Choose a reviewed gate verdict
+  (`PASS`, `FAIL`, `CONDITIONAL` or `SYSTEM_ERROR`). Use `PASS` only if
+  `certification.disposition` is `certified` and `certification.blockers`
+  is empty. The scoreboard can exit zero with blockers. `--exclusions-from`
+  does not check the disposition, and `PASS` can emit a deployment signal.
+
+  ```bash
   wicked-garden run scripts/qe/lib/gate.mjs \
-    --project-id <id> --run-id <id> --verdict PASS \
-    --verdict-summary "$(node -e 'console.log(require("./scoreboard.json").certification.gate_summary)')" \
+    --project-id "<project-id>" --run-id "<QE-run-id-with-evidence>" \
+    --verdict "<reviewed-gate-verdict>" --verdict-summary "<reviewed-summary>" \
     --exclusions-from scoreboard.json
   ```
 
