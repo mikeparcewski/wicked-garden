@@ -51,6 +51,9 @@ wicked-garden run scripts/mcp/scaffold.py --name <server-name> [--lang typescrip
   (a repo root or a subdirectory of one), but every file the scaffold would write must be
   absent: it refuses naming the first collision and writes nothing. Then
   `npm install && npm run build`.
+  In a governed run, read the phase and dependency rules below before running commands.
+  The scaffold phase stops after writing and inspecting files. An offline build uses
+  dependencies supplied by the engine.
 - `--lang node|python` writes one dependency-free file (`<dir>/server.mjs` or
   `<dir>/server.py`) — for a one-file server with no build step. Same no-overwrite rule. It
   has no `mcp-server.config.json`, so `install` (step 5) does not install it: scaffold
@@ -101,75 +104,21 @@ external `$ref`s are not followed.
 - **No daemon answering → exit 2**: the conversion service is the wicked-crew daemon; write
   the tools by hand (branch B). Never invent tools.
 
-## 3. Add tools: the contract
+## 3. Add tools
 
-**TypeScript (the skeleton's contract):**
+Read the [tool contract](refs/tool-contract.md) before adding or changing tools.
+It covers the generated and hand-written paths, configuration, request limits,
+authentication, telemetry, schemas and the broker's classification table.
 
-- Register every tool through `defineTool(server, config, tool)` (`src/tools/registry.ts`). It
-  wraps `execute` in a `mcp.tool.call` span, a request-scoped child logger (`getLogger()`
-  inside the handler), the `mcp.tool.calls` / `mcp.tool.duration` / `mcp.tool.errors`
-  instruments, the per-tool rate limit (`rateLimitPerMin`) and `canAccess: requireSession`.
-  Throw `UserError` for a failure the caller should see — it comes back as `isError`.
-- **Generated tools (branch A)** come from `tools.json`: `src/tools/generated.ts` registers
-  each entry with its JSON Schema (wrapped in fastmcp's `jsonSchemaAdapter` — fastmcp rejects
-  a raw JSON Schema and the server would not start) and the annotations its class implies;
-  an upstream error reaches the caller bounded, with the credential scrubbed; calls go through
-  `src/rest.ts` — pinned to `baseUrl`, allowlisted arguments only, no redirects, auth and
-  hop-by-hop headers never settable by an argument. **Hand-written tools (branch B)** follow
-  `src/tools/example.ts`: a zod schema validated before the handler runs, honest annotations.
-- **One secret variable**, `<SERVER>_TOKEN` (the bearer token, API key, basic password or
-  OAuth2 client secret, as `auth.scheme` says). Every non-secret parameter — scheme, header,
-  basic user, token URL, scopes, client id, base URL, rate limit — is committed in
-  `mcp-server.config.json`. A missing secret fails at startup naming the variable. One
-  variable is the contract because crew's broker and registry inject exactly one.
-- **A query-parameter API key** (an OpenAPI `apiKey` scheme with `in: query`) is config, not a
-  hand extension: `"auth": {"scheme": "api-key", "queryParam": "<name>", ...}`. The server adds
-  it to the URL after the boundary check, no argument can set it, and it is scrubbed (raw and
-  URL-encoded) from upstream error bodies exactly like a header credential — every credential
-  the server sends goes through one carrier, `upstreamCredentials`.
-- **Logging goes to stderr only** (loglayer; the console transport is bound to stderr),
-  with trace ids stamped by the OpenTelemetry plugin and secrets redacted by name.
-- **Telemetry is off by default:** the SDK arms its OTLP exporters only when
-  `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
-- httpStream (`MCP_TRANSPORT=httpStream`) requires `MCP_SERVER_BEARER`; a request without it
-  is refused with 401.
-- Copy `test/contract/example.test.ts` once per tool; `npm test` runs them plus
-  `test/conformance.test.ts`.
-
-**Node/Python one-file servers:** each tool is one entry in the `TOOLS` table:
-`description`, `inputSchema` (JSON Schema, `type: object`), `annotations` and a `handler`. A
-handler returns text; a bad call raises `ToolError`, which comes back as `isError`.
-
-**Every template — the rules the broker relies on:**
-
-**The broker derives each tool's class from its annotations** (an operator override in the
-registry wins), and the class decides its posture:
-
-| Annotations | Class |
-|---|---|
-| `readOnlyHint: true` | read |
-| an `annotations` object with `readOnlyHint` false or absent and `destructiveHint` true or absent | destructive |
-| an `annotations` object with `readOnlyHint: false` and `destructiveHint: false` | write |
-| no `annotations` object at all | **write** |
-
-- Set `readOnlyHint: true` only when the tool changes nothing anywhere: no files, no
-  remote state, no sent messages. The operator sees these annotations in the preview and
-  can override a class; a false read claim is found at review, not hidden by it.
-- Set `destructiveHint: false` only when the tool cannot delete or overwrite anything.
-- Set `idempotentHint: true` only when repeating a call is harmless, and
-  `openWorldHint: true` when the tool reaches a system outside the server.
-- Tool names: letters, digits, `_` and `-`. No `/` (it splits the subject) and no `__`.
-- Keep schemas stable. **A changed tool schema puts that tool back to unregistered** until
-  the operator previews and approves it again; a renamed tool is a new tool.
-
-**Secrets.** Read a credential from an environment variable (for example
-`ACME_API_TOKEN`). At registration the operator stores the value in the broker, which injects
-it into the server's environment at call time and nowhere else. Never log a secret, never
-return it in a result, never accept it as a tool argument, and never write it into the repo
-or a config file.
-
-**stdout carries protocol frames only.** Log to stderr (the template's `log()`); one stray
-`print` on stdout breaks the session.
+- For TypeScript use `defineTool`, the generated adapter or the hand-written example,
+  and one contract test per tool. Keep the one-file Node and Python servers on their
+  `TOOLS` table.
+- Describe effects accurately. Claim read-only only for tools that change nothing.
+  A changed schema requires a new operator preview and approval. A rename creates
+  a new tool.
+- Keep secrets in the injected environment. Never accept one as a tool argument or
+  put one in logs, results, configuration or the repository. TypeScript takes one
+  `<SERVER>_TOKEN` for the upstream. Reserve stdout for protocol frames and log to stderr.
 
 ## 4. Probe
 
@@ -293,8 +242,24 @@ You are in one when a wicked-crew phase directive or the `wicked-garden-governed
 skill was handed to you (`WICKED_RUN_ID` is set). This is the studio **Build a server**
 run. Follow `wicked-garden-governed-worker`, and:
 
-- Write the server into the run's deliverable directory with step 1. Implement the tools
-  the intent names, annotated per step 3.
+- Write the server into the run's deliverable directory with step 1 (in the **scaffold**
+  phase when the workflow has one). Implement the tools the intent names, annotated per
+  step 3.
+- **Dependencies.** When the engine provisioned dependencies for your phase, use them as
+  mounted and never reinstall over them. In an **offline or isolated seat** (your phase
+  directive or brief says the seat is offline, isolated or without network access; "use
+  mounted dependencies when provided" alone does not say that) never fetch anything: no
+  `npm install`, `npm ci`, `npx` download,
+  `pip install` or other download. That includes the `npm install` in step 1 and in the
+  scaffold report's run command. When something the phase needs is missing there, stop and
+  report the blocker by name. Do not work around it. In such a seat nothing is installed
+  without the operator's consent: dependencies arrive only through the engine's provisioning,
+  and the server is installed only by the `install` phase after its consent gate (step 5).
+  That phase's own staging (`npm ci`) is a Tool step, not yours. Without an explicit offline or isolated seat, and with nothing
+  provisioned (a studio **Build a server** run on a host that has network access), step 1
+  stands: install in the worktree (`wicked-garden-governed-worker`, C4).
+- Offline builds still require all checks. Run `npm run typecheck`,
+  `npm run lint`, `npm test`, `npm run build` and the probe.
 - A REST API with an OpenAPI document is `--rest` (step 1), not a layer to hand-build.
   Before you add a layer the template does not have (auth, sessions), check what the chosen stack already provides at the
   version the project pins: fastmcp for the TypeScript template, the Node or Python
@@ -302,8 +267,9 @@ run. Follow `wicked-garden-governed-worker`, and:
   another framework the run did not choose. Record the check in your output: the version,
   what you read, what it offers. Hand-written code that duplicates a built-in needs a
   stated reason, and the review phase flags it (`wicked-garden-governed-worker`, C8 and E5).
-- Probe it (step 4) and put the probe's JSON in your output as the evidence that it
-  answers. A probe failure is a finding to fix, not to report as done.
+- Probe it (step 4) in the phase that builds (**build**; a **scaffold** phase has nothing
+  built to probe) and put the probe's JSON in your output as the evidence that it answers.
+  A probe failure is a finding to fix, not to report as done. A missing probe is not done.
 - Do not register the server, add it to any CLI's MCP configuration, or start it outside
   the probe — outside the `mcp-server` workflow's `install` phase. Do not put a secret
   anywhere: name the environment variable instead.
@@ -321,14 +287,37 @@ run. Follow `wicked-garden-governed-worker`, and:
   document was given and whether to install when complete (the operator still decides at
   the install gate).
 - **source-discovery** — with an OpenAPI document, run the `openapi` action (step 2) and
-  report the tool count, the classes and every `skipped` operation; without one, inventory
-  the integration surface (endpoints, SDK calls) the tools will wrap.
+  report the tool count, the classes and every `skipped` operation. Use a fresh temporary
+  preview directory outside the scaffold target for `--out`. A preview in the target
+  would create `tools.json` too early and block scaffolding. Record the source and selected
+  operations for build. Without a document, inventory the integration surface the tools will wrap.
 - **design** — the tool table (name, schema, annotations, class), the auth plan (scheme and
   the one `<SERVER>_TOKEN`, every non-secret parameter in `mcp-server.config.json`) and the
   observability plan, each checked against the MCPS rules below.
-- **build** — scaffold (step 1; with `--rest` when scope recorded a REST API), then branch A (generated tools from `tools.json`) or branch
-  B (hand-written tools through `defineTool`), with a contract test per tool and
-  `npm test` green; probe it (step 4).
+- **scaffold** (when the workflow has this phase) — step 1 only: the stock skeleton in the
+  approved target, `--lang typescript`, with `--rest` when scope recorded a REST API. When
+  this phase exists, scope's "build passes `--rest`" means this phase. Stop on any collision,
+  and never copy the templates by hand over existing files. Check the generated package
+  name, scripts, configuration and tests by reading them in place, and keep the generated
+  manifest, `.gitignore` and tests intact. Do not install, build, test or probe here, and
+  skip the report's run command: no dependencies are provisioned yet. The engine's creator floor runs
+  the repository's checks at the end of this phase and stands in for your own checks here
+  (`wicked-garden-governed-worker`, C1). A red floor is a finding to fix, never a waiver.
+  Report the command, the scaffold JSON, the relative target, the server name and every
+  approved amendment for build. Claim no check you did not run.
+- **build** — after a **scaffold** phase: continue in its target. Do not run step 1 again (it
+  refuses existing files), do not copy templates by hand, and do not regenerate a
+  `tools.json` that already holds tools. Apply the approved amendments and configuration by
+  editing the files in place: change only what the design names (in
+  `mcp-server.config.json`, only the keys it names) and keep every approved edit. With no
+  **scaffold** phase (a workflow with one build phase), first scaffold (step 1; with
+  `--rest` when scope recorded a REST API). Either way, in this order: get the dependencies
+  as "Dependencies" above says. For branch A, run step 2 with the approved source and
+  operations in the generated project only when `tools.json` is the empty template.
+  Apply the approved edits to the generated tools. For branch B, write tools through
+  `defineTool`. Add a contract test per tool. Run
+  `npm run typecheck`, `npm run lint`, `npm test` green and `npm run build`; then probe it
+  (step 4) against `dist/server.js`. Paste each command, its exit code and the probe JSON.
 - **install-plan / install** — a Tool phase runs `install.py --from-run --dry-run --json`
   (the plan), then the operator's consent gate offers its choices with their files, then a
   Tool phase runs `install.py --from-run --target <the approved choice>` (step 5). Read its record: `smoke` (`ok` or `pending_credential`; `restSmoke` too for a `--rest` server), `registered`

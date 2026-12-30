@@ -368,6 +368,97 @@ def test_skill_and_template_readme_document_the_rest_option():
     assert "## REST API (optional)" in readme and "GET /api/openapi.json" in readme
 
 
+
+def _phase_map(skill: str) -> dict[str, str]:
+    """Each bullet of the skill's `mcp-server` phase map, by its bold id, whitespace flattened."""
+    phases = skill.split("**The `mcp-server` workflow, phase by phase:**", 1)[1].split("## ", 1)[0]
+    bullets = re.findall(r"^- \*\*([a-z /-]+)\*\*(.*?)(?=^- \*\*|\Z)", phases, re.M | re.S)
+    return {name: " ".join(body.split()) for name, body in bullets}
+
+
+def _governed(skill: str) -> str:
+    return " ".join(skill.split("## In a governed run", 1)[1].split("**The `mcp-server` workflow", 1)[0].split())
+
+
+def test_skill_phase_map_names_the_split_phases_in_the_engine_order():
+    """The phase ids are wicked-core's `mcp-server` preset ids (scaffold then build, two creators);
+    the skill must name them in that order so a seat reads one instruction per phase."""
+    phases = _phase_map(SKILL.read_text(encoding="utf-8"))
+    assert list(phases) == ["scope", "source-discovery", "design", "scaffold", "build", "install-plan / install"]
+
+
+def test_skill_openapi_preview_keeps_the_scaffold_target_free():
+    phases = _phase_map(SKILL.read_text(encoding="utf-8"))
+    assert "preview directory outside the scaffold target" in phases["source-discovery"]
+    assert "only when `tools.json` is the empty template" in phases["build"]
+
+
+def test_skill_scaffold_phase_writes_files_only_and_leaves_checks_to_the_floor():
+    scaffold = _phase_map(SKILL.read_text(encoding="utf-8"))["scaffold"]
+    assert "(when the workflow has this phase) — step 1 only" in scaffold
+    assert "with `--rest` when scope recorded a REST API" in scaffold
+    assert "Do not install, build, test or probe here, and skip the report's run command" in scaffold
+    assert "never copy the templates by hand over existing files" in scaffold
+    # the base skill's creator checks (C1) are answered by the engine's floor in this phase
+    assert "The engine's creator floor runs the repository's checks at the end of this phase" in scaffold
+    assert "stands in for your own checks here (`wicked-garden-governed-worker`, C1)" in scaffold
+    assert "never a waiver" in scaffold
+    assert "Check the generated package name, scripts, configuration and tests by reading them in place" in scaffold
+    assert "Claim no check you did not run." in scaffold
+
+
+def test_skill_build_phase_never_rescaffolds_and_keeps_every_check_and_the_probe():
+    build = _phase_map(SKILL.read_text(encoding="utf-8"))["build"]
+    assert "Do not run step 1 again" in build and "do not copy templates by hand" in build
+    assert "do not regenerate a `tools.json` that already holds tools" in build
+    assert "editing the files in place" in build and "keep every approved edit" in build
+    # today's single build phase still scaffolds first, then follows the same order
+    assert "With no **scaffold** phase (a workflow with one build phase), first scaffold (step 1;" in build
+    order = ["get the dependencies", "branch A", "`npm run typecheck`", "`npm run lint`",
+             "`npm test` green", "`npm run build`", "probe it (step 4)", "the probe JSON"]
+    at = [build.index(step) for step in order]
+    assert at == sorted(at), order
+
+
+def test_skill_no_fetch_rule_is_only_for_an_offline_or_isolated_seat():
+    """F2: a governed run without provisioned dependencies (studio Build a server on a host with
+    network) keeps step 1's install; only an explicit offline or isolated seat never fetches."""
+    skill = SKILL.read_text(encoding="utf-8")
+    flat = " ".join(skill.split())
+    governed = _governed(skill)
+    # the standalone developer path is unchanged
+    assert "absent: it refuses naming the first collision and writes nothing. Then `npm install && npm run build`." in flat
+    deps = governed.split("- **Dependencies.**", 1)[1].split("- ", 1)[0]
+    assert "In an **offline or isolated seat**" in deps
+    # the preset's build step says "Use mounted dependencies when provided" in every run; that
+    # conditional alone must not turn a host run with network access into an offline seat
+    assert '"use mounted dependencies when provided" alone does not say that' in deps
+    assert "never fetch anything: no `npm install`, `npm ci`, `npx` download, `pip install` or other download" in deps
+    assert "stop and report the blocker by name" in deps
+    assert "nothing is installed without the operator's consent" in deps
+    assert "the server is installed only by the `install` phase after its consent gate (step 5)" in deps
+    assert "Without an explicit offline or isolated seat, and with nothing provisioned" in deps
+    assert "step 1 stands: install in the worktree (`wicked-garden-governed-worker`, C4)" in deps
+    # never an unconditional ban, and never a skipped check
+    assert flat.count("never fetch") == 1
+    assert "you never run `npm install`" not in flat
+    assert ("Offline builds still require all checks. Run `npm run typecheck`, "
+            "`npm run lint`, `npm test`, `npm run build` and the probe.") in governed
+
+
+def test_skill_probe_rule_names_the_build_phase_and_keeps_the_studio_rest_line():
+    skill = SKILL.read_text(encoding="utf-8")
+    governed = _governed(skill)
+    assert "Probe it (step 4) in the phase that builds (**build**; a **scaffold** phase has nothing built to probe)" in governed
+    assert "A missing probe is not done." in governed
+    # studio's REST switch line is pinned byte for byte, its whole source line included
+    studio_line = ('  (then build passes `--rest`; studio\'s REST switch appends exactly the line "Also expose the '
+                   'tools as a REST API (mcp-scaffold --rest): HTTP routes and an OpenAPI description built from '
+                   'the same tools.") and the **target directory**: the root of a near-empty repo, or a')
+    assert skill.splitlines().count(studio_line) == 1
+    assert skill.count("Also expose the tools as a REST API (mcp-scaffold --rest)") == 1
+
+
 def _free_port() -> int:
     import socket
     with socket.socket() as sock:
@@ -527,3 +618,11 @@ def test_typescript_generated_tools_reach_fastmcp_as_a_standard_schema(tmp_path)
     conformance = (tmp_path / "test" / "conformance.test.ts").read_text(encoding="utf-8")
     assert "generated tools (branch A)" in conformance
 
+
+
+def test_tool_contract_is_available_from_the_skill():
+    link = "refs/tool-contract.md"
+    assert f"]({link})" in SKILL.read_text(encoding="utf-8")
+    contract = (SKILL.parent / link).read_text(encoding="utf-8")
+    for rule in ("defineTool", "readOnlyHint", "destructiveHint", "<SERVER>_TOKEN", "isError"):
+        assert rule in contract
