@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [12.76.1] — 2026-12-30
+
+### Changed
+
+- The MCP scaffold skill now tells a governed `mcp-server` run what to do when the workflow splits scaffolding from building. The scaffold phase writes the stock files only and leaves the checks to the engine. The build phase does not scaffold again, keeps approved edits, and still runs every check and the probe. A seat marked offline or isolated never downloads dependencies. If something is missing, it reports what is missing, and installation waits for the operator's consent. Standalone use and a workflow with one build phase work as before. These are instructions to the agent; no real run has shown their effect yet.
+
 ## [12.76.0] — 2026-12-28
 
 ### Added
