@@ -21,7 +21,7 @@
     "motion": "^15.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "wicked-web": "github:mikeparcewski/wicked-web#ca4d0c0d8d338948c1aba113ab39bb3899a0a775"
+    "wicked-web": "github:mikeparcewski/wicked-web#62cb3742b77d8fae9f765b3be808d7e88432838c"
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",
